@@ -1,12 +1,12 @@
 # Local runtime alignment
 
-Status: approved for local implementation. This checkpoint preserves the existing work and validates its configuration; the runtime behavior below still requires acceptance testing.
+Status: Milestone B in progress. The isolated Compose target, private local Clerk manifest, configuration checks, database identity verification, and restart-safe data volumes are validated. The application launcher still uses the P9 acceptance composition and therefore does not yet satisfy daily-runtime acceptance.
 
 ## Outcome and boundaries
 
 Daily development should start one isolated, persistent PostgreSQL primary, independent authority, Redis, API, web app, dispatcher, and offline worker. An approved Clerk development account should use owned ideas and active conversations without repeating P9 acceptance setup. Automated tests retain disposable fixtures. P9 acceptance and hosted staging retain their existing signed decisions, privacy checks, identities, and fail-closed rules.
 
-The current launcher and Docker tooling live in `scripts/dev-local.mjs` and `scripts/docker-local.mjs`. The Prisma CLI uses `prisma.config.mjs`; API runtime database construction remains separate. Local runtime composition is in `apps/api/src/workspace/read-only-composition.ts`, with readiness exposed through `apps/api/src/main.ts` and `apps/web/app/health/ready/route.ts`. Existing fixture helpers and SQL grants are reused for the isolated development target. No migration SQL or hosted configuration changes are part of this milestone.
+The current launcher, validated configuration, and Docker tooling live in `scripts/dev-local.mjs`, `scripts/dev-local-config.mjs`, and `scripts/docker-local.mjs`. `compose.dev.yaml` fixes the loopback target and persistent volumes. The Prisma CLI uses `prisma.config.mjs`; API runtime database construction remains separate. Local runtime composition is in `apps/api/src/workspace/read-only-composition.ts`, with readiness exposed through `apps/api/src/main.ts` and `apps/web/app/health/ready/route.ts`. Existing fixture helpers and SQL grants are reused for the isolated development target. No migration SQL or hosted configuration changes are part of this milestone.
 
 ## Implementation sequence
 
@@ -16,6 +16,12 @@ The current launcher and Docker tooling live in `scripts/dev-local.mjs` and `scr
 4. Run focused tests and the authenticated browser journey. Cover two owned conversations, foreign-account denial, operation beyond the prior acceptance expiry, restart persistence, readiness failures, and hosted-mode rejection.
 
 Broad renames and staging deployment are deferred until those behaviors are verified. Hosted writes and paid AI remain disabled.
+
+## Verified progress and remaining boundary
+
+The protected local manifests validate without printing values. `fl-dev-local` Compose starts the three existing containers with healthy checks. Read-only PostgreSQL control identity checks matched the protected genesis for both independent databases, and Redis responded after a stop/start cycle with all three volumes retained. The Clerk development credentials were copied into a separate ignored loopback manifest; its instance and keys must continue matching the protected source.
+
+An actual `npm run dev` attempt applied no pending migrations and built API, dispatcher, and worker, then stopped before API readiness because the P9 acceptance procedure requires exactly one selected conversation. The designated account currently has two. Removing one or selecting a fixed conversation would violate daily-development requirements. Milestone C must replace that acceptance-specific admission path with a verified, local-only operational policy and account-scoped generation across all owned active conversations. Keep hosted activation and signed P9 acceptance unchanged.
 
 ## Checkpoint classification
 

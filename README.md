@@ -29,13 +29,13 @@ See the [API authentication guide](apps/api/API-AUTHENTICATION.md) for the signe
 
 The approved scope and remaining acceptance checks are in [Local runtime alignment](Docs/lld/09-implementation-strategy/runtime-alignment.md).
 
-The dedicated development launcher is under implementation and has not passed the authenticated browser acceptance yet. Exercise its local startup with:
+The dedicated development launcher is under implementation and has not passed the authenticated browser acceptance yet. Its infrastructure and configuration checks are available; application startup remains dependent on the Milestone C local operational policy. Exercise its local startup with:
 
 ```powershell
 npm.cmd run dev
 ```
 
-Before the first run, start Docker Desktop with the `desktop-linux` context selected and ensure `.env.clerk-staging.local` contains the existing local Clerk test configuration. The launcher owns only the `fl-dev-local` Docker project, its separate persistent PostgreSQL/authority/Redis volumes, ignored local manifests, and a generated development operator key. It applies migrations, keeps one synthetic Clerk development identity and conversation bound idempotently, starts the loopback API and web processes, and runs the existing deterministic dispatcher/worker composition from `scripts/p9-local-runtime.mjs`. API and web readiness are checked before the command reports success. The development profile uses deterministic offline generation by default and cannot run with `FL_DEPLOYMENT` or production mode set.
+Before the first run, start Docker Desktop with the `desktop-linux` context selected and ensure `.env.clerk-staging.local` contains the existing Clerk Development test configuration. The launcher creates a separate Git-ignored loopback Clerk manifest without editing the staging source. It owns only the `fl-dev-local` Docker project, its persistent PostgreSQL/authority/Redis volumes and private local manifests. Compose health, database identity and Redis are checked before app startup. The current app launch still passes through P9 acceptance, which selects one conversation and expires; it is not the accepted daily runtime. The [alignment plan](Docs/lld/09-implementation-strategy/runtime-alignment.md) records the remaining local policy work.
 
 ```powershell
 npm.cmd run dev:status
