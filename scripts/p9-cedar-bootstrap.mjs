@@ -1,4 +1,4 @@
-/** Create only the fixed disposable P9 acceptance target. Stop on any existing resource or unexpected identity. */
+/** Create one explicitly selected disposable local target. Stop on existing resources or unexpected identity. */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
@@ -9,15 +9,17 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { parseEnv } from 'node:util';
 import pg from 'pg';
 import { Redis } from 'ioredis';
-import { p9AcceptanceTarget, p9RecheckTarget, p9OfflineTarget } from '../tests/fixtures/p9-targets.mjs';
+import { p9AcceptanceTarget, p9RecheckTarget, p9OfflineTarget, devLocalTarget } from '../tests/fixtures/p9-targets.mjs';
 import { createSuppressionLedger } from '../apps/api/dist/security/suppression-ledger.js';
+import { DOCKER_PROJECTS } from './docker-local.mjs';
 
 const recheck = process.env.FL_P9_CEDAR_ACCEPTANCE === '2';
-const offline = process.argv.includes('--offline');
+const dev = process.argv.includes('--dev');
+const offline = process.argv.includes('--offline') || dev;
 const resume = offline && process.argv.includes('--resume');
-const target = offline ? p9OfflineTarget : recheck ? p9RecheckTarget : p9AcceptanceTarget;
-const project = offline ? 'fl-p9-offline-acceptance' : recheck ? 'fl-p9-cedar-recheck' : 'fl-p9-cedar-acceptance';
-const root = offline ? '.env.p9-offline-' : recheck ? '.env.p9-cedar-recheck-' : '.env.p9-cedar-';
+const target = dev ? devLocalTarget : offline ? p9OfflineTarget : recheck ? p9RecheckTarget : p9AcceptanceTarget;
+const project = dev ? DOCKER_PROJECTS.daily : offline ? 'fl-p9-offline-acceptance' : recheck ? 'fl-p9-cedar-recheck' : DOCKER_PROJECTS.acceptance;
+const root = dev ? '.env.dev-local-' : offline ? '.env.p9-offline-' : recheck ? '.env.p9-cedar-recheck-' : '.env.p9-cedar-';
 const files = [root + 'primary.operator.local', root + 'primary.runtime.local', root + 'api.local', root + 'worker.local'];
 const roles = {
   fl_p6_workspace: 'FL_P6_WORKSPACE_PASSWORD', fl_p6_provision: 'FL_P6_PROVISION_PASSWORD',
@@ -58,31 +60,40 @@ async function waitForStore(pool) {
 
 const pools = [];
 let redis;
+let phase = 'authorization';
+const step = value => { phase = value; };
 try {
   assert.ok(process.env.NODE_ENV !== 'production' && process.env.FL_DEPLOYMENT === undefined &&
+    (!dev || process.env.FL_DEV_LOCAL_BOOTSTRAP === '1') &&
     (offline ? process.env.FL_P9_CEDAR_ACCEPTANCE === undefined :
       process.env.FL_P9_CEDAR_BOOTSTRAP_CONFIRM === 'create-one-disposable-cedar-target'),
     'Local bootstrap authorization required');
   assert.ok([undefined, '1', '2'].includes(process.env.FL_P9_CEDAR_ACCEPTANCE), 'Invalid Cedar profile');
+  step('ignored local manifest audit');
   for (const [index, file] of files.entries()) {
     assert.ok(existsSync(file) === (resume && index === 0) && spawnSync('git', ['check-ignore', '-q', '--', file]).status === 0,
       'Cedar local configuration already exists or is not ignored');
   }
+  step('Docker engine verification');
   assert.equal(docker(['info', '--format', '{{.OSType}}']), 'linux');
+  const existingProjectResources = Boolean(docker(['ps', '-a', '--filter', 'name=' + project, '--format', '{{.ID}}']) ||
+    docker(['volume', 'ls', '--filter', 'name=' + project, '-q']));
   if (!resume) {
-    assert.ok(!docker(['ps', '-a', '--filter', 'name=' + project, '--format', '{{.ID}}']) &&
-      !docker(['volume', 'ls', '--filter', 'name=' + project, '-q']), 'Local Docker resources already exist');
+    step('disposable resource and port audit');
+    assert.ok(!existingProjectResources, 'Local Docker resources already exist');
     await Promise.all([target.primaryPort, target.authorityPort, target.redisPort].map(verifyPort));
   }
-  const historicalFiles = offline ? ['.env.p6.runtime.local'] :
+  step('historical cluster identity audit');
+  const historicalFiles = dev ? ['.env.p6.runtime.local', '.env.p9-offline-primary.runtime.local'] : offline ? ['.env.p6.runtime.local'] :
     ['.env.p9-primary.runtime.local', ...(recheck ? ['.env.p9-cedar-primary.runtime.local'] : [])];
   const historicalClusters = new Set();
-  for (const file of historicalFiles) {
+  for (const file of historicalFiles.filter(existsSync)) {
     const priorEnv = parseEnv(await readFile(file, 'utf8'));
     const prior = JSON.parse(Buffer.from(priorEnv.FL_P6_GENESIS, 'base64url').toString('utf8')).record;
     historicalClusters.add(prior.primary.cluster);
     historicalClusters.add(prior.authority.cluster);
   }
+  step('local credential preparation');
   const names = [...Object.values(roles), 'FL_P6_PRIMARY_ADMIN_PASSWORD', 'FL_SUPPRESSION_ADMIN_PASSWORD',
     'FL_SUPPRESSION_READER_PASSWORD', 'FL_SUPPRESSION_WRITER_PASSWORD', 'FL_P6_INTEGRITY_KEY', 'FL_P6_CHALLENGE_KEY',
     'FL_P6_SUBJECT_KEY_V1', 'FL_P6_GENESIS_KEY', 'FL_P9_REDIS_PASSWORD'];
@@ -90,13 +101,15 @@ try {
   assert.ok(Object.keys(env).length === names.length && names.every(name => /^[a-f0-9]{64}$/.test(env[name] ?? '')),
     'Invalid local bootstrap credentials');
   if (!resume) await save(files[0], env);
+  step('Compose startup');
   const compose = (await readFile('tests/fixtures/p9-cedar-acceptance.compose.yaml', 'utf8'))
     .replaceAll('fl-p9-cedar-acceptance', project).replaceAll(p9AcceptanceTarget.database, target.database)
     .replaceAll(String(p9AcceptanceTarget.primaryPort), String(target.primaryPort))
     .replaceAll(String(p9AcceptanceTarget.authorityPort), String(target.authorityPort))
     .replaceAll(String(p9AcceptanceTarget.redisPort), String(target.redisPort));
-  if (!resume) docker(['compose', '--project-directory', 'tests/fixtures', '-f', '-', 'up', '-d', '--pull', 'never'],
+  if (resume || !existingProjectResources) docker(['compose', '--project-directory', 'tests/fixtures', '-f', '-', 'up', '-d', '--pull', 'never'],
     { ...process.env, ...env }, compose);
+  step('Compose resource identity audit');
   for (const [service, port, internal, path] of [
     ['primary', target.primaryPort, '5432/tcp', '/var/lib/postgresql/data'],
     ['authority', target.authorityPort, '5432/tcp', '/var/lib/postgresql/data'],
@@ -109,6 +122,7 @@ try {
       resource.Mounts.some(mount => mount.Name === `${project}_${service}-data` && mount.Destination === path),
     'Cedar Docker isolation could not be verified');
   }
+  step('database readiness');
   const pool = (port, database, user, password) => {
     const client = new pg.Pool({ host: '127.0.0.1', port, database, user, password, connectionTimeoutMillis: 1000 });
     pools.push(client);
@@ -127,11 +141,13 @@ try {
     ]);
     assert.ok(app.accounts === 0 && Number(ledgerState.occupied) === 0, 'Local genesis is no longer fresh');
   }
+  step('non-destructive migration');
   const pgUrl = (port, database, user, password) => `postgresql://${user}:${password}@127.0.0.1:${port}/${database}`;
-  const migration = spawnSync(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy', '--config', 'prisma.config.ts'],
+  const migration = spawnSync(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy', '--config', 'prisma.config.mjs'],
     { env: { ...process.env, SHADOW_DATABASE_URL: '', MIGRATION_DATABASE_URL: pgUrl(target.primaryPort, target.database, 'postgres',
       env.FL_P6_PRIMARY_ADMIN_PASSWORD) }, stdio: 'ignore', timeout: 60_000 });
   assert.ok(migration.status === 0, 'Cedar migrations did not apply');
+  step('restricted role and grant setup');
   for (const [role, name] of Object.entries(roles)) {
     if (resume && (await primary.query('SELECT 1 FROM pg_roles WHERE rolname=$1', [role])).rowCount) continue;
     await primary.query(`CREATE ROLE ${role} LOGIN NOINHERIT PASSWORD '${env[name]}'`);
@@ -145,6 +161,7 @@ try {
   await primary.query('ALTER ROLE fl_p6_provision NOLOGIN PASSWORD NULL');
   await authority.query(`REVOKE CONNECT, TEMPORARY ON DATABASE postgres,template1 FROM PUBLIC;
     GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO ledger_reader`);
+  step('authority coverage setup');
   const mac = (key, data) => createHmac('sha256', Buffer.from(key, 'hex')).update(JSON.stringify(data)).digest('hex');
   const epoch = randomUUID(), subjectVersions = [1];
   const namespace = 'hmac-sha256-v1:' + mac(env.FL_P6_CHALLENGE_KEY, ['deletion-challenge-namespace-v1']);
@@ -155,6 +172,7 @@ try {
     integrityKey: Buffer.from(env.FL_P6_INTEGRITY_KEY, 'hex') });
   const snapshot = await ledger.runtimeSnapshot();
   assert.deepEqual(await ledger.inventory(), []);
+  step('Redis readiness');
   const redisUrl = `redis://:${env.FL_P9_REDIS_PASSWORD}@127.0.0.1:${target.redisPort}/0`;
   redis = new Redis(redisUrl, { lazyConnect: true, connectTimeout: 1000, retryStrategy: () => null, maxRetriesPerRequest: 0 });
   redis.on('error', () => {});
@@ -172,12 +190,14 @@ try {
   await save(files[2], api);
   await save(files[3], { ...shared, FL_P9_RETAINED_VERSIONS: '1', FL_P9_REDIS_URL: redisUrl,
     FL_P9_AUTHORITY_DATABASE_URL: pgUrl(target.authorityPort, 'suppression_proof', 'ledger_reader', env.FL_SUPPRESSION_READER_PASSWORD),
-    FL_P9_DISPATCH_DATABASE_URL: pgUrl(target.primaryPort, target.database, 'fl_p9_dispatch', env.CEDAR_DISPATCH_PASSWORD),
-    FL_P9_VERIFIER_DATABASE_URL: pgUrl(target.primaryPort, target.database, 'fl_p9_context_verifier', env.CEDAR_VERIFIER_PASSWORD),
-    FL_P9_WORKER_DATABASE_URL: pgUrl(target.primaryPort, target.database, 'fl_p9_worker', env.CEDAR_WORKER_PASSWORD) });
+    FL_P9_DISPATCH_DATABASE_URL: pgUrl(target.primaryPort, target.database, 'fl_p9_dispatch', env.FL_P9_DISPATCH_PASSWORD),
+    FL_P9_VERIFIER_DATABASE_URL: pgUrl(target.primaryPort, target.database, 'fl_p9_context_verifier', env.FL_P9_VERIFIER_PASSWORD),
+    FL_P9_WORKER_DATABASE_URL: pgUrl(target.primaryPort, target.database, 'fl_p9_worker', env.FL_P9_WORKER_PASSWORD) });
   console.log(JSON.stringify({ primary: primaryId, authority: authorityId, redis: 'READY' }));
-} catch {
-  console.error('Cedar bootstrap stopped. Inspect only the Cedar project before attempting recovery.');
+} catch (error) {
+  const detail = error?.code === 'ERR_ASSERTION' && typeof error.message === 'string' ? `: ${error.message}` :
+    /^[0-9A-Z]{5}$/.test(error?.code ?? '') ? ` (SQLSTATE ${error.code})` : '';
+  console.error(`Local bootstrap stopped during ${phase}${detail}. Inspect only the selected project before attempting recovery.`);
   process.exitCode = 1;
 } finally {
   redis?.disconnect();

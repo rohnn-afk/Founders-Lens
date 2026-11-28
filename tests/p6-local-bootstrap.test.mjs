@@ -146,7 +146,7 @@ test('P6 persistent genesis and restricted roles', { skip: !bootstrap && !verify
       assert.equal(before, 0);
       const migrationUrl = new URL('postgresql://postgres@127.0.0.1:55437/founders_lens_p6_local');
       migrationUrl.password = env.FL_P6_PRIMARY_ADMIN_PASSWORD;
-      const applied = spawnSync(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy', '--config', 'prisma.config.ts'],
+      const applied = spawnSync(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy', '--config', 'prisma.config.mjs'],
         { env: { ...env, MIGRATION_DATABASE_URL: migrationUrl.href }, stdio: 'ignore', timeout: 60_000 });
       assert.ok(applied.status === 0, 'Approved baseline migration failed');
       await primary.query(`BEGIN;

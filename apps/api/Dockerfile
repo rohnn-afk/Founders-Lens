@@ -13,7 +13,7 @@ COPY apps/dispatcher/package.json apps/dispatcher/package.json
 
 FROM workspace AS build
 RUN npm ci --workspace=@founders-lens/api --include-workspace-root --include=dev
-COPY tsconfig.base.json prisma.config.ts ./
+COPY tsconfig.base.json prisma.config.mjs ./
 COPY apps/api/tsconfig.json apps/api/tsconfig.json
 COPY apps/api/prisma/schema.prisma apps/api/prisma/schema.prisma
 COPY apps/api/src apps/api/src

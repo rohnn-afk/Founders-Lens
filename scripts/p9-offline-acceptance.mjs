@@ -6,8 +6,8 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { parseEnv } from 'node:util';
 import { setTimeout as wait } from 'node:timers/promises';
-import { p6Operator, signIdeaEditClearance, signP6Clearance, signP8Clearances, signP9Clearances } from '../tests/fixtures/p6-local-operator.mjs';
-import { p9OfflineTarget } from '../tests/fixtures/p9-targets.mjs';
+import { p6Operator, seedP9Conversation, signIdeaEditClearance, signP6Clearance, signP8Clearances, signP9Clearances, withP6Provisioning } from '../tests/fixtures/p6-local-operator.mjs';
+import { p9OfflineTarget, devLocalTarget } from '../tests/fixtures/p9-targets.mjs';
 import { freeGroqPolicy } from '../apps/worker/dist/groq-free-policy.js';
 
 const fixturePrompt = 'Fictional startup Lantern Locker rents reusable picnic kits. What should we test first?';
@@ -17,7 +17,8 @@ const children = [];
 try {
   const [phase, conversation, ...extra] = process.argv.slice(2);
   const free = phase === 'groq-free';
-  const development = phase === 'development' || free;
+  const dev = process.env.FL_DEV_LOCAL === '1';
+  const development = phase === 'development' || free || dev;
   assert.ok(extra.length === 0 && (phase === 'workspace' && conversation === undefined ||
     (phase === 'generation' || development) && (conversation === undefined ||
       /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(conversation.trim()))), 'Invalid acceptance phase');
@@ -41,9 +42,30 @@ try {
       FL_P9_MAX_ADMISSIONS: '1', FL_P9_REQUESTS_PER_MINUTE: '1' });
   }
   const secretInput = await manifest('.env.clerk-staging.local');
-  const local = await manifest('.env.p9-offline-api.local');
-  const worker = await manifest('.env.p9-offline-worker.local');
-  const context = await p6Operator({ after: fn => cleanup.push(fn) }, { isolated: true, offline: true });
+  const target = dev ? devLocalTarget : p9OfflineTarget;
+  const local = await manifest(dev ? '.env.dev-local-api.local' : '.env.p9-offline-api.local');
+  const worker = await manifest(dev ? '.env.dev-local-worker.local' : '.env.p9-offline-worker.local');
+  assert.ok(!dev || process.env.FL_DEV_LOCAL_BOOTSTRAP === '1', 'Development runtime authorization required');
+  const context = await p6Operator({ after: fn => cleanup.push(fn) }, { isolated: true, offline: true, dev });
+  if (dev) {
+    // Validate identity before maintenance disables runtime logins.
+    const [subject] = context.subjectKeys.derive(secretInput.CLERK_INSTANCE_ID, secretInput.CLERK_TEST_USER_ID);
+    const { rows } = await context.primary.query('SELECT id FROM public."UserAccount" WHERE "clerkInstanceId"=$1 AND "clerkSubject"=$2 AND status=\'ACTIVE\'',
+      [secretInput.CLERK_INSTANCE_ID, secretInput.CLERK_TEST_USER_ID]);
+    if (rows.length === 0) await withP6Provisioning(context, async pool => {
+      await pool.query('INSERT INTO public."UserAccount" (id,"clerkSubject","clerkInstanceId","subjectKey","subjectKeyVersion","updatedAt") VALUES ($1,$2,$3,$4,$5,$6)',
+        [randomUUID(), secretInput.CLERK_TEST_USER_ID, secretInput.CLERK_INSTANCE_ID, subject.digest, subject.version, new Date()]);
+    });
+    const conversations = await context.primary.query(`SELECT c.id FROM public."Conversation" c
+      JOIN public."Idea" i ON i.id=c."ideaId" JOIN public."UserAccount" a ON a.id=i."ownerId"
+      WHERE a."clerkInstanceId"=$1 AND a."clerkSubject"=$2 AND c.status='ACTIVE' AND i.status='ACTIVE'`,
+      [secretInput.CLERK_INSTANCE_ID, secretInput.CLERK_TEST_USER_ID]);
+    if (conversations.rows.length === 0) {
+      const account = (await context.primary.query('SELECT id FROM public."UserAccount" WHERE "clerkInstanceId"=$1 AND "clerkSubject"=$2 AND status=\'ACTIVE\'',
+        [secretInput.CLERK_INSTANCE_ID, secretInput.CLERK_TEST_USER_ID])).rows[0].id;
+      await seedP9Conversation(context, account, 'Daily development workspace');
+    }
+  }
   const { rows: accounts } = await context.primary.query(`SELECT id FROM public."UserAccount"
     WHERE "clerkInstanceId"=$1 AND "clerkSubject"=$2 AND status='ACTIVE'`,
   [secretInput.CLERK_INSTANCE_ID, secretInput.CLERK_TEST_USER_ID]);
@@ -52,8 +74,8 @@ try {
   assert.ok(keys.every(Boolean), 'Protected operator key paths required');
   const settings = {
     NODE_ENV: 'development', FL_P9_OFFLINE_ACCEPTANCE: '1', FL_P9_LOCAL_RUNTIME: 'deterministic',
-    FL_LOCAL_PRIMARY_PORT: String(p9OfflineTarget.primaryPort), FL_LOCAL_AUTHORITY_PORT: String(p9OfflineTarget.authorityPort),
-    FL_LOCAL_PRIMARY_DATABASE: p9OfflineTarget.database,
+    FL_LOCAL_PRIMARY_PORT: String(target.primaryPort), FL_LOCAL_AUTHORITY_PORT: String(target.authorityPort),
+    FL_LOCAL_PRIMARY_DATABASE: target.database,
     FL_P9_ISOLATED: '1', P9_GEMINI_MODEL: 'gemini-3.1-flash-lite', FL_P9_PRICE_VERSION: 'v1:offline-fixture',
     FL_P9_MAX_MICROS_PER_MILLION_TOKENS: '1500000', FL_P9_BUDGET_MICROS: '6912', FL_P9_ACCOUNT_TOKEN_BUDGET: '4608',
     FL_P9_MAX_ADMISSIONS: '1', FL_P9_REQUESTS_PER_MINUTE: '1'
@@ -146,6 +168,7 @@ try {
   process.once('SIGTERM', stop);
   process.exitCode = await Promise.race(runs);
 } catch (error) {
+  if (/^[0-9A-Z]{5}$/.test(error?.code ?? '')) console.error(`Local verification database error: SQLSTATE ${error.code}`);
   console.error(error instanceof assert.AssertionError ? error.message :
     error?.code === 'EADDRINUSE' ? 'Port 3001 is in use. Stop the current local workspace launcher before restarting.' :
     error?.code === 'ENOENT' ? 'A required local manifest or operator key file is missing. Check the local runtime runbook.' :

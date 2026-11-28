@@ -280,7 +280,7 @@ export async function localReadOnlyWorkspace(env: NodeJS.ProcessEnv) {
       mountDocumentedRouter(router, generationRoutes(generation, authenticate, { statusOnly: true, events: isolated }));
     }
     if (conversations) mountDocumentedRouter(router, localConversationRoutes(conversations, authenticate));
-    return { router, close };
+    return { router, close, ready: clearance.assertClearance };
   } catch (error) {
     await close();
     throw error;

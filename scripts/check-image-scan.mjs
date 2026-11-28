@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 const repository = 'rohnn-afk/Founders-Lens';
 const runtimePaths = ['.dockerignore', 'apps/api', 'apps/web/package.json',
   'apps/worker/package.json', 'apps/dispatcher/package.json', 'package-lock.json',
-  'prisma.config.ts', 'tsconfig.base.json', 'scripts/build-api-image.sh'];
+  'prisma.config.mjs', 'tsconfig.base.json', 'scripts/build-api-image.sh'];
 const operatorCommands = ['signer:check', 'signer:start', 'signer:stop', 'signer:status', 'deploy:staging-api'];
 const fingerprint = value => createHash('sha256').update(value).digest('hex');
 const git = args => execFileSync('git', args, { encoding: 'utf8' }).replaceAll('\r\n', '\n');

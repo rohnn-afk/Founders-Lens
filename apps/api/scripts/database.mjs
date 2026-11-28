@@ -121,7 +121,7 @@ async function prismaDeploy(values, url) {
   const env = { ...process.env, ...values, MIGRATION_DATABASE_URL: url, CHECKPOINT_DISABLE: '1' };
   delete env.DEBUG;
   const result = await new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy', '--config', 'prisma.config.ts'],
+    const child = spawn(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy', '--config', 'prisma.config.mjs'],
       { cwd: root, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '';
     child.stdout.on('data', chunk => { output += chunk; });

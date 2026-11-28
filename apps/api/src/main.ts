@@ -44,10 +44,13 @@ async function startApi(localPort: number) {
     return undefined;
   });
   let stopping = false;
-  const readiness = hosted && (async () => {
+  const readiness = hosted ? async () => {
     if (stopping) throw new Error('API is stopping');
     await hosted.ready();
-  });
+  } : local ? async () => {
+    if (stopping) throw new Error('API is stopping');
+    await local.ready();
+  } : undefined;
   const server = createApp(local?.router, readiness, docs).listen(staging?.port ?? localPort, staging?.bindHost ?? '127.0.0.1', () => {
     const address = server.address();
     if (address && typeof address !== 'string') {
