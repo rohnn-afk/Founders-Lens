@@ -28,7 +28,7 @@ const lifecycle = `FROM "GenerationAttempt" g JOIN "Conversation" c ON c.id=g."c
     AND d.kind='DELETE_ACCOUNT' AND d."ownerSubjectKey"=a."subjectKey" AND d."subjectKeyVersion"=a."subjectKeyVersion")
   AND NOT EXISTS (SELECT 1 FROM "DataOperation" d WHERE d.kind='DELETE_IDEA' AND d."ideaId"=i.id)`;
 
-type Selection = readonly string[] | { accountId: string; conversationId: string };
+type Selection = readonly string[] | { accountId: string; conversationId?: string };
 const isFixtureSelection = (value: Selection): value is readonly string[] => Array.isArray(value);
 
 /** Restrict local discovery before taking any outbox leases. */
@@ -36,13 +36,15 @@ export function outboxRepository(pool: Pool, selection: Selection) {
   const fixture = isFixtureSelection(selection);
   const ids = fixture ? [...selection] : [];
   if (fixture ? !ids.length || !ids.every(isUuid) || new Set(ids).size !== ids.length :
-    !isUuid(selection.accountId) || !isUuid(selection.conversationId)) throw new Error('Invalid outbox selection');
-  const filters = fixture ? [ids] : [selection.accountId, selection.conversationId];
+    !isUuid(selection.accountId) || (selection.conversationId !== undefined && !isUuid(selection.conversationId))) {
+    throw new Error('Invalid outbox selection');
+  }
+  const filters = fixture ? [ids] : [selection.accountId, selection.conversationId ?? null];
   const selectScope = fixture ? 'e.id=ANY($1::uuid[])' : `e.kind='p9.generation.requested'
     AND e."aggregateType"='GenerationAttempt' AND EXISTS (
       SELECT 1 FROM "GenerationAttempt" g JOIN "Conversation" c ON c.id=g."conversationId"
       JOIN "Idea" i ON i.id=c."ideaId"
-      WHERE g.id=e."aggregateId" AND c.id=$2::uuid AND i."ownerId"=$1::uuid)`;
+      WHERE g.id=e."aggregateId" AND ($2::uuid IS NULL OR c.id=$2::uuid) AND i."ownerId"=$1::uuid)`;
   function allowed(id: string) {
     if (!isUuid(id) || (fixture && !ids.includes(id))) throw new Error('Unknown outbox event');
   }

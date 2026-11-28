@@ -1,6 +1,6 @@
 # Local runtime alignment
 
-Status: Milestone B in progress. The isolated Compose target, private local Clerk manifest, configuration checks, database identity verification, and restart-safe data volumes are validated. The application launcher still uses the P9 acceptance composition and therefore does not yet satisfy daily-runtime acceptance.
+Status: Milestones B–D accepted locally. The daily launcher starts the shared API, web, dispatcher, and offline worker directly after validating isolated Compose infrastructure and the protected Clerk development configuration. Browser, rollover, and restart evidence is recorded below; hosted and P9 acceptance paths remain separate.
 
 ## Outcome and boundaries
 
@@ -21,7 +21,11 @@ Broad renames and staging deployment are deferred until those behaviors are veri
 
 The protected local manifests validate without printing values. `fl-dev-local` Compose starts the three existing containers with healthy checks. Read-only PostgreSQL control identity checks matched the protected genesis for both independent databases, and Redis responded after a stop/start cycle with all three volumes retained. The Clerk development credentials were copied into a separate ignored loopback manifest; its instance and keys must continue matching the protected source.
 
-An actual `npm run dev` attempt applied no pending migrations and built API, dispatcher, and worker, then stopped before API readiness because the P9 acceptance procedure requires exactly one selected conversation. The designated account currently has two. Removing one or selecting a fixed conversation would violate daily-development requirements. Milestone C must replace that acceptance-specific admission path with a verified, local-only operational policy and account-scoped generation across all owned active conversations. Keep hosted activation and signed P9 acceptance unchanged.
+The daily launcher now uses `FL_DEV_LOCAL_POLICY=1` only with the verified loopback primary and independent authority identities, the designated Clerk account, and the offline provider. It does not consume P9 signed decisions or a fixed conversation ID. Each operational check re-verifies primary and authority state; product authentication, ownership, suppression, idempotency, and transaction boundaries remain in the shared services. Dispatcher and worker discovery is limited to the designated account and independently checks each attempt's resource scope.
+
+On 2026-11-29 local time, `npm run dev` reached API and web readiness with no pending migrations. An authenticated browser submitted one synthetic offline prompt in each of two owned conversations and confirmed the replies remained visible after reload. Read-only local PostgreSQL inspection found two distinct completed generation attempts, one committed assistant message per conversation, and two published outbox events. The Next.js development server initially entered a reload loop; a fresh generated cache restored stable navigation. The launcher now stops the Windows web process tree so it cannot leave an orphaned Next.js server after shutdown.
+
+At 2026-11-28 19:36:25 UTC, more than five minutes after startup, the live API still returned 200 for liveness and readiness and 401 for unauthenticated ideas. Readiness rechecks the local primary and authority clearance. After a full stop and restart of the application and the three Compose containers, both completed attempts and assistant messages remained in PostgreSQL; no migrations were pending. The updated Windows launcher then stopped with ports 3000 and 3001 closed and no orphaned Next.js child. Hosted writes, paid AI, and staging deployment remain outside this change.
 
 ## Checkpoint classification
 

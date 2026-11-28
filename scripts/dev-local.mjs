@@ -3,16 +3,16 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { execFileSync, spawn } from 'node:child_process';
-import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { connect, createServer } from 'node:net';
 import { DOCKER_PROJECTS, projectStatus, startDaily, stopDaily } from './docker-local.mjs';
 import { DEV_TARGET, ensureDevClerkManifest, loadDevConfig, verifyDevInfrastructure } from './dev-local-config.mjs';
+import pg from 'pg';
 
 const stateDir = '.dev-local';
 const stateFile = `${stateDir}/state.json`;
-const keyFile = `${stateDir}/operator-private.pem`;
-const publicKeyFile = `${stateDir}/operator-public.pem`;
 const childProcesses = [];
+let webProcess;
 let controlServer;
 let shuttingDown;
 const devManifestFiles = ['.env.dev-local-primary.operator.local', '.env.dev-local-primary.runtime.local',
@@ -37,21 +37,67 @@ async function waitFor(url, expected = 200) {
 async function ready(url) {
   return (await fetch(url).catch(() => undefined))?.status === 200;
 }
-async function ensureKeys() {
+async function persistentValue(path, validate, generate) {
   await mkdir(stateDir, { recursive: true });
-  if (existsSync(keyFile) && existsSync(publicKeyFile)) return;
-  if (existsSync(keyFile) || existsSync(publicKeyFile)) {
-    fail('Development operator key pair is incomplete. Restore the missing key from backup; existing keys were preserved.');
+  if (!existsSync(path)) await writeFile(path, generate() + '\n', { mode: 0o600, flag: 'wx' });
+  const value = (await readFile(path, 'utf8')).trim();
+  if (!validate(value)) fail('Persistent local runtime value is invalid; restore it from backup.');
+  return value;
+}
+async function accountBinding(config, identities) {
+  const { SubjectKeys } = await import('../apps/api/dist/security/subject-key.js');
+  const { createSuppressionLedger } = await import('../apps/api/dist/security/suppression-ledger.js');
+  const { requireClearance } = await import('../apps/api/dist/security/suppression-authority.js');
+  const subject = new SubjectKeys(1, new Map([[1, Buffer.from(config.api.FL_P6_SUBJECT_KEY_V1, 'hex')]]))
+    .derive(config.clerk.CLERK_INSTANCE_ID, config.clerk.CLERK_TEST_USER_ID)[0];
+  const primary = new pg.Client({ host: '127.0.0.1', port: DEV_TARGET.primaryPort,
+    database: DEV_TARGET.primaryDatabase, user: 'postgres', password: config.operator.FL_P6_PRIMARY_ADMIN_PASSWORD,
+    connectionTimeoutMillis: 3000 });
+  const reader = new pg.Pool({ host: '127.0.0.1', port: DEV_TARGET.authorityPort,
+    database: DEV_TARGET.authorityDatabase, user: 'ledger_reader',
+    password: config.operator.FL_SUPPRESSION_READER_PASSWORD, connectionTimeoutMillis: 3000 });
+  try {
+    await primary.connect();
+    const current = await primary.query(`SELECT system_identifier::text || ':' || d.oid::text AS identity
+      FROM pg_catalog.pg_control_system(), pg_catalog.pg_database d WHERE d.datname=current_database()`);
+    if (current.rows[0]?.identity !== identities.primary) fail('Local primary identity changed');
+    const ledger = createSuppressionLedger(reader, { epoch: config.api.FL_P6_AUTHORITY_EPOCH,
+      challengeNamespace: config.api.FL_P6_AUTHORITY_NAMESPACE, subjectVersions: [1],
+      integrityKey: Buffer.from(config.api.FL_P6_INTEGRITY_KEY, 'hex') });
+    const snapshot = await ledger.runtimeSnapshot();
+    if (snapshot.authorityIdentity !== identities.authority) fail('Local authority identity changed');
+    await requireClearance(ledger.authority, { kind: 'ACCOUNT', instanceId: config.clerk.CLERK_INSTANCE_ID,
+      subjectKeyVersion: 1, subjectKey: subject.digest, incarnation: 'ALL' });
+    const tombstone = await primary.query(`SELECT 1 FROM "IdentityTombstone"
+      WHERE "clerkInstanceId"=$1 AND "subjectKey"=$2 AND "subjectKeyVersion"=1`,
+    [config.clerk.CLERK_INSTANCE_ID, subject.digest]);
+    if (tombstone.rowCount) fail('Designated local identity has a deletion tombstone');
+    const select = () => primary.query(`SELECT id,"clerkInstanceId","subjectKey","subjectKeyVersion",status
+      FROM "UserAccount" WHERE "clerkSubject"=$1`, [config.clerk.CLERK_TEST_USER_ID]);
+    let row = (await select()).rows[0];
+    if (!row) {
+      await primary.query(`INSERT INTO "UserAccount" (id,"clerkSubject","clerkInstanceId","subjectKey",
+        "subjectKeyVersion","updatedAt") VALUES ($1,$2,$3,$4,1,clock_timestamp()) ON CONFLICT DO NOTHING`,
+      [randomUUID(), config.clerk.CLERK_TEST_USER_ID, config.clerk.CLERK_INSTANCE_ID, subject.digest]);
+      row = (await select()).rows[0];
+    }
+    if (!row || row.clerkInstanceId !== config.clerk.CLERK_INSTANCE_ID || row.subjectKey !== subject.digest ||
+      row.subjectKeyVersion !== 1 || row.status !== 'ACTIVE') fail('Designated local account binding is unavailable');
+    return row.id;
+  } finally {
+    await Promise.allSettled([primary.end(), reader.end()]);
   }
-  const pair = generateKeyPairSync('ed25519');
-  await writeFile(keyFile, pair.privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600, flag: 'wx' });
-  await writeFile(publicKeyFile, pair.publicKey.export({ type: 'spki', format: 'pem' }), { mode: 0o600, flag: 'wx' });
 }
 async function loadState() { return JSON.parse(await readFile(stateFile, 'utf8')); }
 function processAlive(pid) {
   try { process.kill(pid, 0); return true; } catch { return false; }
 }
 async function cleanupChildren() {
+  // On Windows, npm and Next.js each spawn another process. Terminating the
+  // wrapper first can orphan the server, so stop its tree while it still lives.
+  if (process.platform === 'win32' && webProcess?.pid && webProcess.exitCode === null) {
+    try { execFileSync('taskkill', ['/PID', String(webProcess.pid), '/T', '/F'], { stdio: 'ignore' }); } catch {}
+  }
   for (const child of childProcesses) {
     if (!child.pid || child.exitCode !== null || child.signalCode !== null) continue;
     try { child.kill('SIGTERM'); } catch {}
@@ -98,7 +144,6 @@ async function start() {
   if (await ready('http://127.0.0.1:3001/health/live') || await ready('http://127.0.0.1:3000/health/live')) {
     fail('A local application port is already in use. Stop that process before starting the daily runtime.');
   }
-  await ensureKeys();
   await ensureDevClerkManifest();
   const env = { ...process.env, FL_DEV_LOCAL_BOOTSTRAP: '1' };
   if (!existsSync('.env.dev-local-primary.operator.local')) {
@@ -108,7 +153,7 @@ async function start() {
   }
   const config = await loadDevConfig();
   startDaily(config.operator);
-  await verifyDevInfrastructure(config);
+  const identities = await verifyDevInfrastructure(config);
   const migrationUrl = new URL(`postgresql://postgres@127.0.0.1:${DEV_TARGET.primaryPort}/${DEV_TARGET.primaryDatabase}`);
   migrationUrl.password = config.operator.FL_P6_PRIMARY_ADMIN_PASSWORD;
   await run(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy', '--config', 'prisma.config.mjs'], {
@@ -117,17 +162,40 @@ async function start() {
   const npmCli = process.env.npm_execpath;
   if (!npmCli || !existsSync(npmCli)) fail('Start this runtime through npm run dev so the npm entrypoint is available.');
   await run(process.execPath, [npmCli, 'run', 'build', '--workspace=@founders-lens/api', '--workspace=@founders-lens/dispatcher', '--workspace=@founders-lens/worker'], env);
-  const acceptanceEnv = { ...env, ...config.api, ...config.clerk, FL_DEV_LOCAL: '1', FL_DEV_LOCAL_BOOTSTRAP: '1',
-    P6_OPERATOR_PRIVATE_KEY_FILE: `${process.cwd()}\\${keyFile}`, P6_OPERATOR_PUBLIC_KEY_FILE: `${process.cwd()}\\${publicKeyFile}` };
-  const api = spawn(process.execPath, ['scripts/p9-offline-acceptance.mjs', 'workspace'], { env: acceptanceEnv, stdio: 'inherit', windowsHide: true });
+  const accountId = await accountBinding(config, identities);
+  const cursor = await persistentValue(`${stateDir}/cursor-key`, value => /^[a-f0-9]{64}$/.test(value),
+    () => randomBytes(32).toString('hex'));
+  const redisRun = await persistentValue(`${stateDir}/redis-run`, value => /^[0-9a-f-]{36}$/.test(value), randomUUID);
+  const base = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA', 'COMSPEC']
+    .filter(name => process.env[name]).map(name => [name, process.env[name]]));
+  const localPolicy = { NODE_ENV: 'development', FL_DEV_LOCAL_POLICY: '1', FL_P9_ISOLATED: '1',
+    FL_P9_LOCAL_DEVELOPMENT: '1', FL_P9_LOCAL_RUNTIME: 'deterministic',
+    FL_LOCAL_PRIMARY_PORT: String(DEV_TARGET.primaryPort), FL_LOCAL_AUTHORITY_PORT: String(DEV_TARGET.authorityPort),
+    FL_LOCAL_PRIMARY_DATABASE: DEV_TARGET.primaryDatabase,
+    FL_DEV_PRIMARY_IDENTITY: identities.primary, FL_DEV_AUTHORITY_IDENTITY: identities.authority,
+    FL_DEV_ACCOUNT_ID: accountId, P9_GEMINI_MODEL: 'gemini-3.1-flash-lite', FL_P9_PROVIDER: 'gemini',
+    FL_P9_PRICE_VERSION: 'v1:offline-fixture', FL_P9_MAX_MICROS_PER_MILLION_TOKENS: '1500000',
+    FL_P9_BUDGET_MICROS: '150000000', FL_P9_ACCOUNT_TOKEN_BUDGET: '100000000',
+    FL_P9_MAX_ADMISSIONS: '100', FL_P9_REQUESTS_PER_MINUTE: '6' };
+  const apiEnv = { ...base, ...config.api, ...config.clerk, ...localPolicy, FL_P6_CURSOR_KEY: cursor,
+    API_PORT: '3001', FL_P6_READ_ONLY: '1', FL_P7_CREATE_IDEA: '1', FL_IDEA_EDIT: '1',
+    FL_P8_CONVERSATIONS: '1', FL_P9_SUBMIT: '1' };
+  const api = spawn(process.execPath, ['apps/api/dist/main.js'], { env: apiEnv, stdio: 'inherit', windowsHide: true });
   childProcesses.push(api);
   await waitFor('http://127.0.0.1:3001/health/ready');
-  const webEnv = { ...process.env, ...config.clerk };
+  const workerEnv = { ...base, ...config.worker, ...localPolicy, FL_P9_REDIS_RUN: redisRun };
+  const worker = spawn(process.execPath, ['scripts/p9-local-runtime.mjs'], { env: workerEnv, stdio: 'inherit', windowsHide: true });
+  childProcesses.push(worker);
+  await new Promise(resolve => setTimeout(resolve, 1500));
+  if (worker.exitCode !== null) fail('Local dispatcher or worker stopped during startup.');
+  const webEnv = { ...base, ...config.clerk };
   // The daily browser uses the application's existing loopback defaults.
   delete webEnv.NEXT_PUBLIC_FL_WEB_ORIGIN;
   delete webEnv.NEXT_PUBLIC_FL_API_ORIGIN;
   delete webEnv.FL_INTERNAL_API_ORIGIN;
-  const web = spawn(process.execPath, [npmCli, 'run', 'dev:web'], { env: webEnv, stdio: 'inherit', windowsHide: true });
+  const web = spawn(process.execPath, ['scripts/next.mjs', 'dev', '--hostname', '127.0.0.1'],
+    { env: webEnv, stdio: 'inherit', windowsHide: true });
+  webProcess = web;
   childProcesses.push(web);
   await waitFor('http://127.0.0.1:3000/health/ready');
   const controlToken = randomBytes(32).toString('hex');

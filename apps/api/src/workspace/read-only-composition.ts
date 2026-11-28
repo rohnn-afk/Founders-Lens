@@ -7,6 +7,7 @@ import { Router, type Request, type RequestHandler } from 'express';
 import pg from 'pg';
 import { PrismaClient } from '../generated/prisma/client.js';
 import { createRuntimeRecoveryClearance, type RuntimeRecoveryDecision } from '../privacy/runtime-recovery-clearance.js';
+import { createLocalDevelopmentClearance, localDevelopmentSelected } from '../privacy/local-development-clearance.js';
 import { createClerkBoundary } from '../security/clerk.js';
 import { clerkConfig } from '../security/config.js';
 import { SecurityError } from '../security/errors.js';
@@ -34,7 +35,7 @@ const localOrigin = 'http://127.0.0.1:3000';
 
 /** Limit local browser access to the exact configured ideas endpoint and methods. */
 export function workspaceIdeasCors(allowCreate: boolean, conversations?: { create: boolean; save: boolean },
-  generationConversation?: string, origin = localOrigin, allowEdit = false): RequestHandler {
+  generationConversation?: string | true, origin = localOrigin, allowEdit = false): RequestHandler {
   const editEnabled = allowEdit && origin === localOrigin;
   return (request, response, next) => {
     const path = request.path;
@@ -67,7 +68,8 @@ export function workspaceIdeasCors(allowCreate: boolean, conversations?: { creat
       'Access-Control-Expose-Headers': 'X-Request-Id, X-Workspace-Idea-Creation, X-Workspace-Conversations, X-Workspace-Generation, X-Workspace-Conversation-Creation, X-Workspace-Message-Save' +
         (editEnabled ? ', X-Workspace-Idea-Editing, ETag' : '') });
     if (request.method === 'GET' && ideas && editEnabled) response.set('X-Workspace-Idea-Editing', 'enabled');
-    if (request.method === 'GET' && generationConversation && path === '/conversations/' + generationConversation) {
+    if (request.method === 'GET' && generationConversation &&
+      (generationConversation === true ? /^\/conversations\/[^/]+$/.test(path) : path === '/conversations/' + generationConversation)) {
       response.set('X-Workspace-Generation', 'enabled');
     }
     if (request.method === 'GET' && allowCreate) response.set('X-Workspace-Idea-Creation', 'enabled');
@@ -96,6 +98,7 @@ export async function localReadOnlyWorkspace(env: NodeJS.ProcessEnv) {
   const origin = localOrigin;
   if (env['FL_P6_READ_ONLY'] !== '1' || env['NODE_ENV'] === 'production') return;
   const isolated = env['FL_P9_ISOLATED'] === '1';
+  const daily = localDevelopmentSelected(env);
   const offlineDevelopment = localDevelopmentEnabled(env);
   const freePrompts = offlineDevelopment && env['FL_P9_LOCAL_RUNTIME'] === 'groq-free' ? syntheticFreePrompts(env) : undefined;
   const target = localRuntimeTarget(env);
@@ -150,10 +153,13 @@ export async function localReadOnlyWorkspace(env: NodeJS.ProcessEnv) {
   try {
     const authority = createSuppressionLedger(authorityPool, { epoch: required('FL_P6_AUTHORITY_EPOCH'),
       challengeNamespace: required('FL_P6_AUTHORITY_NAMESPACE'), subjectVersions: [1], integrityKey: key('FL_P6_INTEGRITY_KEY') });
-    const operatorPublicKey = createPublicKey({ key: Buffer.from(required('FL_P6_OPERATOR_PUBLIC_KEY'), 'base64'),
+    const operatorPublicKey = daily ? undefined : createPublicKey({ key: Buffer.from(required('FL_P6_OPERATOR_PUBLIC_KEY'), 'base64'),
       type: 'spki', format: 'der' });
-    const clearance = createRuntimeRecoveryClearance({ decision: required('FL_P6_RECOVERY_DECISION'),
-      operatorPublicKey, primary, authority, subjectKeys });
+    const permission = (connection: pg.Pool, purpose: RuntimeRecoveryDecision['purpose'], name: string) => daily
+      ? createLocalDevelopmentClearance({ env, primary: connection, authority, purpose })
+      : createRuntimeRecoveryClearance({ decision: required(name), operatorPublicKey: operatorPublicKey!,
+        primary: connection, authority, subjectKeys, purpose });
+    const clearance = permission(primary, 'founders-lens:local-workspace:read-only', 'FL_P6_RECOVERY_DECISION');
     await clearance.assertClearance();
     const repo = new PrismaIdentityRepository(prisma);
     const identity = new IdentityService(config.instanceId, subjectKeys, new ClerkIdentityProvider(clerk.client),
@@ -164,11 +170,9 @@ export async function localReadOnlyWorkspace(env: NodeJS.ProcessEnv) {
     let create: Pick<WorkspaceService, 'createIdea'> | undefined;
     if (env['FL_P7_CREATE_IDEA'] === '1') {
       try {
-        const decision = required('FL_P7_CREATE_IDEA_DECISION');
         writePool = pool(primaryPort, primaryDatabase, 'fl_p7_idea_create', required('FL_P7_IDEA_CREATE_PASSWORD'));
         writePool.on('error', () => {});
-        const writeClearance = createRuntimeRecoveryClearance({ decision, operatorPublicKey,
-          primary: writePool, authority, subjectKeys, purpose: 'founders-lens:local-workspace:create-idea' });
+        const writeClearance = permission(writePool, 'founders-lens:local-workspace:create-idea', 'FL_P7_CREATE_IDEA_DECISION');
         await writeClearance.assertClearance();
         writeClient = new PrismaClient({ adapter: new PrismaPg(writePool), log: [], errorFormat: 'minimal' });
         const writer = new WorkspaceService(new WorkspaceRepository(writeClient), cursor, authority.authority);
@@ -183,8 +187,7 @@ export async function localReadOnlyWorkspace(env: NodeJS.ProcessEnv) {
       try {
         editPool = pool(primaryPort, primaryDatabase, 'fl_idea_edit', required('FL_IDEA_EDIT_PASSWORD'));
         editPool.on('error', () => {});
-        const editClearance = createRuntimeRecoveryClearance({ decision: required('FL_IDEA_EDIT_DECISION'), operatorPublicKey,
-          primary: editPool, authority, subjectKeys, purpose: 'founders-lens:local-workspace:edit-idea' });
+        const editClearance = permission(editPool, 'founders-lens:local-workspace:edit-idea', 'FL_IDEA_EDIT_DECISION');
         await editClearance.assertClearance();
         editClient = new PrismaClient({ adapter: new PrismaPg(editPool), log: [], errorFormat: 'minimal' });
         const editor = new WorkspaceService(new WorkspaceRepository(editClient), cursor, authority.authority);
@@ -200,15 +203,14 @@ export async function localReadOnlyWorkspace(env: NodeJS.ProcessEnv) {
         const target = pool(primaryPort, primaryDatabase, 'fl_p8_conversations', required('FL_P8_CONVERSATIONS_PASSWORD'));
         conversationPool = target;
         target.on('error', () => {});
-        const permission = async (name: string, purpose: RuntimeRecoveryDecision['purpose']) => {
-          const verifier = createRuntimeRecoveryClearance({ decision: required(name), operatorPublicKey,
-            primary: target, authority, subjectKeys, purpose });
+        const conversationPermission = async (name: string, purpose: RuntimeRecoveryDecision['purpose']) => {
+          const verifier = permission(target, purpose, name);
           await verifier.assertClearance();
           return verifier.verifiedDeadline;
         };
-        const read = await permission('FL_P8_READ_DECISION', 'founders-lens:local-workspace:read-conversations');
-        const create = await permission('FL_P8_CREATE_DECISION', 'founders-lens:local-workspace:create-conversation').catch(() => undefined);
-        const save = await permission('FL_P8_SAVE_DECISION', 'founders-lens:local-workspace:save-user-message').catch(() => undefined);
+        const read = await conversationPermission('FL_P8_READ_DECISION', 'founders-lens:local-workspace:read-conversations');
+        const create = await conversationPermission('FL_P8_CREATE_DECISION', 'founders-lens:local-workspace:create-conversation').catch(() => undefined);
+        const save = await conversationPermission('FL_P8_SAVE_DECISION', 'founders-lens:local-workspace:save-user-message').catch(() => undefined);
         conversationClient = new PrismaClient({ adapter: new PrismaPg(target), log: [], errorFormat: 'minimal' });
         conversations = localConversationOperations(conversationClient, authority.authority, cursorKey,
           { read, ...(create && { create }), ...(save && { save }) });
@@ -220,34 +222,33 @@ export async function localReadOnlyWorkspace(env: NodeJS.ProcessEnv) {
     let submission: SubmissionService | undefined;
     let generation: ReturnType<typeof createGenerationService> | undefined;
     let generationReadDeadline: (() => Promise<number>) | undefined;
-    let generationConversation: string | undefined;
+    let generationConversation: string | true | undefined;
     if (env['FL_P9_SUBMIT'] === '1') {
       try {
         if (env['GROQ_API_KEY']) throw new Error('Unexpected credential in API environment');
         const target = pool(primaryPort, primaryDatabase, 'fl_p9_submit', required('FL_P9_SUBMIT_PASSWORD'));
         submissionPool = target;
         target.on('error', () => {});
-        const admission = createRuntimeRecoveryClearance({ decision: required('FL_P9_SUBMIT_DECISION'),
-          operatorPublicKey, primary: target, authority, subjectKeys, purpose: 'founders-lens:local-generation:submit' });
+        const admission = permission(target, 'founders-lens:local-generation:submit', 'FL_P9_SUBMIT_DECISION');
         const submitDecision = await admission.verifiedDecision();
-        const status = createRuntimeRecoveryClearance({ decision: required('FL_P9_STATUS_DECISION'),
-          operatorPublicKey, primary: target, authority, subjectKeys, purpose: 'founders-lens:local-generation:status' });
+        const status = permission(target, 'founders-lens:local-generation:status', 'FL_P9_STATUS_DECISION');
         const statusDecision = await status.verifiedDecision();
         if (submitDecision.recoveryRun !== statusDecision.recoveryRun) throw new Error('Generation decisions differ');
-        const approvedConversation = required('FL_P9_SYNTHETIC_CONVERSATION');
+        const approvedConversation = daily ? undefined : required('FL_P9_SYNTHETIC_CONVERSATION');
         const { policy, allows } = localGenerationPolicy({
           model: localGenerationModel(env), priceVersion: required('FL_P9_PRICE_VERSION'),
           maximumMicrosPerMillionTokens: required('FL_P9_MAX_MICROS_PER_MILLION_TOKENS'),
           budgetMicros: required('FL_P9_BUDGET_MICROS'), tokenBudget: required('FL_P9_ACCOUNT_TOKEN_BUDGET'),
           requestsPerMinute: required('FL_P9_REQUESTS_PER_MINUTE'), maximumAdmissions: required('FL_P9_MAX_ADMISSIONS'),
-          accountId: required('FL_P9_SYNTHETIC_ACCOUNT'), conversationId: approvedConversation,
+          accountId: daily ? required('FL_DEV_ACCOUNT_ID') : required('FL_P9_SYNTHETIC_ACCOUNT'),
+          ...(approvedConversation && { conversationId: approvedConversation }),
           ...(!offlineDevelopment && { syntheticTextSha256: required('FL_P9_SYNTHETIC_TEXT_SHA256') })
-        }, offlineDevelopment, freePrompts !== undefined);
+        }, offlineDevelopment, freePrompts !== undefined, daily);
         submissionClient = new PrismaClient({ adapter: new PrismaPg(target), log: [], errorFormat: 'minimal' });
         generation = createGenerationService(createGenerationRepository(submissionClient, policy),
           authority.authority, status.verifiedDeadline, approvedConversation);
         generationReadDeadline = status.verifiedDeadline;
-        generationConversation = approvedConversation;
+        generationConversation = approvedConversation ?? true;
         submission = createSubmissionService(createSubmissionRepository(submissionClient, offlineDevelopment), authority.authority, {
           executionAdmission: admission.verifiedDecision, clock: () => new Date(), policy, cursorSecret: cursorKey,
           allowSubmission: (principal, conversationId, content) => allows(principal.localUserId, conversationId, content) &&
@@ -269,14 +270,16 @@ export async function localReadOnlyWorkspace(env: NodeJS.ProcessEnv) {
         throw new SecurityError('UNAUTHENTICATED');
       }
       await clearance.assertClearance();
-      return identity.resolve(verified, request.res ? requestContext(request.res).requestId : randomUUID());
+      const principal = await identity.resolve(verified, request.res ? requestContext(request.res).requestId : randomUUID());
+      if (daily && principal.localUserId !== required('FL_DEV_ACCOUNT_ID')) throw new SecurityError('ACCOUNT_UNAVAILABLE');
+      return principal;
     };
     mountDocumentedRouter(router, workspaceIdeaListRoutes({ ideas(principal, query) {
       return workspace.ideas(principal, query, clearance.assertClearance);
     } }, authenticate, create, edit));
     if (submission && generation && generationReadDeadline && generationConversation) {
       mountDocumentedRouter(router, submissionRoutes(submission, authenticate, { readDeadline: generationReadDeadline,
-        readConversation: generationConversation }));
+        ...(typeof generationConversation === 'string' && { readConversation: generationConversation }) }));
       mountDocumentedRouter(router, generationRoutes(generation, authenticate, { statusOnly: true, events: isolated }));
     }
     if (conversations) mountDocumentedRouter(router, localConversationRoutes(conversations, authenticate));

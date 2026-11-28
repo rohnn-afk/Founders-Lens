@@ -27,15 +27,15 @@ See the [API authentication guide](apps/api/API-AUTHENTICATION.md) for the signe
 
 ## Daily local development
 
-The approved scope and remaining acceptance checks are in [Local runtime alignment](Docs/lld/09-implementation-strategy/runtime-alignment.md).
+The approved scope and acceptance evidence are in [Local runtime alignment](Docs/lld/09-implementation-strategy/runtime-alignment.md).
 
-The dedicated development launcher is under implementation and has not passed the authenticated browser acceptance yet. Its infrastructure and configuration checks are available; application startup remains dependent on the Milestone C local operational policy. Exercise its local startup with:
+Start the isolated daily development runtime with:
 
 ```powershell
 npm.cmd run dev
 ```
 
-Before the first run, start Docker Desktop with the `desktop-linux` context selected and ensure `.env.clerk-staging.local` contains the existing Clerk Development test configuration. The launcher creates a separate Git-ignored loopback Clerk manifest without editing the staging source. It owns only the `fl-dev-local` Docker project, its persistent PostgreSQL/authority/Redis volumes and private local manifests. Compose health, database identity and Redis are checked before app startup. The current app launch still passes through P9 acceptance, which selects one conversation and expires; it is not the accepted daily runtime. The [alignment plan](Docs/lld/09-implementation-strategy/runtime-alignment.md) records the remaining local policy work.
+Before the first run, start Docker Desktop with the `desktop-linux` context selected and ensure `.env.clerk-staging.local` contains the existing Clerk Development test configuration. The launcher creates a separate Git-ignored loopback Clerk manifest without editing the staging source. It owns only the `fl-dev-local` Docker project and its persistent PostgreSQL, authority and Redis volumes. It checks their identities and health before starting the API, web app, dispatcher and offline worker. Open `http://127.0.0.1:3000/app` and sign in with the designated Clerk Development account. Daily startup uses a verified local operational policy and does not require a P9 signed decision or a selected conversation.
 
 ```powershell
 npm.cmd run dev:status

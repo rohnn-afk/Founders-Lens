@@ -39,7 +39,7 @@ async function startApi(localPort: number) {
   const staging = deployment === 'staging' ? stagingConfig(process.env) : undefined;
   const hosted = staging && await stagingWorkspace(process.env, staging);
   const local = hosted ?? await localReadOnlyWorkspace(process.env).catch(error => {
-    if (process.env['FL_P9_OFFLINE_ACCEPTANCE'] === '1') throw error;
+    if (process.env['FL_P9_OFFLINE_ACCEPTANCE'] === '1' || process.env['FL_DEV_LOCAL_POLICY'] !== undefined) throw error;
     console.error('Local workspace clearance unavailable.');
     return undefined;
   });

@@ -36,8 +36,10 @@ export function localGenerationModel(env: NodeJS.ProcessEnv) {
 /** Count released, settled and unresolved admission rows toward the invocation cap.
  * A dedicated synthetic account's budget stays consumed across runtime restarts.
  */
-export function localGenerationPolicy(input: unknown, contextualOffline = false, groqFree = false) {
-  const options = contextualOffline ? config.omit({ syntheticTextSha256: true }).parse(input) : config.parse(input);
+export function localGenerationPolicy(input: unknown, contextualOffline = false, groqFree = false, daily = false) {
+  if (daily && (!contextualOffline || groqFree)) throw new Error('Daily generation requires offline context');
+  const options = daily ? config.omit({ syntheticTextSha256: true, conversationId: true }).parse(input)
+    : contextualOffline ? config.omit({ syntheticTextSha256: true }).parse(input) : config.parse(input);
   if (groqFree && (!contextualOffline || options.model !== 'openai/gpt-oss-20b')) {
     throw new Error('Invalid Groq Free admission scope');
   }
@@ -54,11 +56,12 @@ export function localGenerationPolicy(input: unknown, contextualOffline = false,
   return {
     policy: { unit: 'tokens', operationType: groqFree ? 'groq_free_evaluation' as const : 'generation' as const,
       quotaUnits, reservationUnits: reservation,
-      requestsPerMinute: options.requestsPerMinute, maximumAdmissions: options.maximumAdmissions,
+      requestsPerMinute: options.requestsPerMinute,
+      ...(daily ? {} : { maximumAdmissions: options.maximumAdmissions }),
       currentTurnBytes: 1200, deadlineMs: 60_000, receiptTtlMs: 300_000 },
     /** Bind admission to the operator-approved exact synthetic text and owned conversation. */
     allows(accountId: string, conversationId: string, content: string) {
-      return accountId === options.accountId && conversationId === options.conversationId &&
+      return accountId === options.accountId && (daily || ('conversationId' in options && conversationId === options.conversationId)) &&
         (contextualOffline || ('syntheticTextSha256' in options &&
           createHash('sha256').update(content).digest('hex') === options.syntheticTextSha256));
     }

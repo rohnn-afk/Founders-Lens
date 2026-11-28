@@ -20,7 +20,7 @@ type LockedScope = Pick<z.infer<typeof scope>, 'accountId' | 'ideaId' | 'convers
 /** Resolve the exact attempt and account binding without granting access to message content. */
 export function createExecutionAuthorizer(primary: Pool, authority: SuppressionAuthority,
   verifyDecision: () => Promise<RuntimeRecoveryDecision>, purpose: 'dispatch' | 'execute',
-  approved?: { accountId: string; conversationId: string }) {
+  approved?: { accountId: string; conversationId?: string }) {
   return async (attemptId: string) => {
     if (!z.uuid().safeParse(attemptId).success) throw new SecurityError('DEPENDENCY_UNAVAILABLE');
     const query = {
@@ -48,7 +48,8 @@ export function createExecutionAuthorizer(primary: Pool, authority: SuppressionA
       values: [attemptId], query_timeout: 1500
     };
     const { rows: [row] } = await primary.query<LockedScope & { executionScope: unknown; target: string }>(query);
-    if (!row || (approved && (row.accountId !== approved.accountId || row.conversationId !== approved.conversationId))) {
+    if (!row || (approved && (row.accountId !== approved.accountId ||
+      (approved.conversationId !== undefined && row.conversationId !== approved.conversationId)))) {
       throw new SecurityError('DEPENDENCY_UNAVAILABLE');
     }
     return verifyExecutionScope(row.executionScope, row, authority, async () => {
@@ -104,7 +105,7 @@ export async function verifyExecutionScope(value: unknown, current: LockedScope,
  */
 export function createContextGrantIssuer(primary: Pool, authority: SuppressionAuthority,
   verifyDecision: () => Promise<RuntimeRecoveryDecision>, claimant: string,
-  approved?: { accountId: string; conversationId: string }) {
+  approved?: { accountId: string; conversationId?: string }) {
   if (!/^[a-z][a-z0-9_]{0,62}$/.test(claimant)) throw new Error('Invalid context login');
   const authorize = createExecutionAuthorizer(primary, authority, verifyDecision, 'execute', approved);
   return async (attempt: string, lease: number, contextVersion: number) => {

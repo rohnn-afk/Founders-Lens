@@ -7,6 +7,7 @@ import { parseEnv } from 'node:util';
 import pg from 'pg';
 import { createExecutionAuthorizer, createContextGrantIssuer } from '../apps/api/dist/generation/execution-scope.js';
 import { createRuntimeRecoveryClearance } from '../apps/api/dist/privacy/runtime-recovery-clearance.js';
+import { createLocalDevelopmentClearance, localDevelopmentSelected } from '../apps/api/dist/privacy/local-development-clearance.js';
 import { createSuppressionLedger } from '../apps/api/dist/security/suppression-ledger.js';
 import { generationReservationTokens, localGenerationModel, localGenerationPolicy } from '../apps/api/dist/generation/local-policy.js';
 import { localDevelopmentEnabled, syntheticFreePrompts } from '../apps/api/dist/generation/local-runtime-config.js';
@@ -47,13 +48,14 @@ export async function startLocalGeneration(env, report = () => {}, { determinist
   const live = gemini || groq || free;
   const test = env.FL_P9_DISPOSABLE === '1';
   const isolated = env.FL_P9_ISOLATED === '1';
+  const daily = localDevelopmentSelected(env);
   const offlineDevelopment = localDevelopmentEnabled(env);
   const freePolicy = free ? freeGroqPolicy(env) : undefined;
   const freePrompts = free ? syntheticFreePrompts(env) : undefined;
   if (env.NODE_ENV === 'production' || (!live && env.FL_P9_LOCAL_RUNTIME !== 'deterministic') ||
     env.FL_DEPLOYMENT !== undefined ||
     env.GROQ_API_KEY ||
-    (test && isolated) ||
+    (test && isolated) || (daily && live) ||
     (live && (test || !isolated || (!free && env.FL_P9_MAX_ADMISSIONS !== '1'))) ||
     (free && !offlineDevelopment) ||
     (gemini && env.FL_P9_GEMINI_CONFIRM !== 'approve-one-synthetic-invocation') ||
@@ -70,9 +72,12 @@ export async function startLocalGeneration(env, report = () => {}, { determinist
     if (!env[key]) throw new Error('Missing local runtime configuration');
     return env[key];
   };
-  const approved = { accountId: required('FL_P9_SYNTHETIC_ACCOUNT'), conversationId: required('FL_P9_SYNTHETIC_CONVERSATION') };
+  const approved = { accountId: required(daily ? 'FL_DEV_ACCOUNT_ID' : 'FL_P9_SYNTHETIC_ACCOUNT'),
+    ...(!daily && { conversationId: required('FL_P9_SYNTHETIC_CONVERSATION') }) };
   const run = required('FL_P9_REDIS_RUN');
-  if (![run, approved.accountId, approved.conversationId].every(isUuid)) throw new Error('Invalid local runtime scope');
+  if (![run, approved.accountId, ...('conversationId' in approved ? [approved.conversationId] : [])].every(isUuid)) {
+    throw new Error('Invalid local runtime scope');
+  }
   const textHash = offlineDevelopment ? undefined : required('FL_P9_SYNTHETIC_TEXT_SHA256');
   const budget = gemini || groq || model === 'openai/gpt-oss-20b' ? localGenerationPolicy({
     model, priceVersion: required('FL_P9_PRICE_VERSION'),
@@ -80,7 +85,7 @@ export async function startLocalGeneration(env, report = () => {}, { determinist
     budgetMicros: required('FL_P9_BUDGET_MICROS'), tokenBudget: required('FL_P9_ACCOUNT_TOKEN_BUDGET'),
     requestsPerMinute: required('FL_P9_REQUESTS_PER_MINUTE'), maximumAdmissions: required('FL_P9_MAX_ADMISSIONS'),
     ...approved, ...(!offlineDevelopment && { syntheticTextSha256: textHash })
-  }, offlineDevelopment, free).policy : undefined;
+  }, offlineDevelopment, free, daily).policy : undefined;
   const groqKey = groq || free ? parseEnv(await readFile(new URL('../.env.p9-groq-worker.local', import.meta.url), 'utf8')).GROQ_API_KEY : undefined;
   const fallback = textHash ? syntheticOnlyProvider(gemini ? geminiFounderProvider(env, undefined, report)
     : groq ? groqFounderProvider(groqKey, undefined, report) : deterministicProvider ?? deterministicFounderProvider(), textHash)
@@ -92,7 +97,8 @@ export async function startLocalGeneration(env, report = () => {}, { determinist
   const resources = [];
   function pool(url, path) {
     if (url.pathname !== path || !/^[a-z][a-z0-9_]{0,62}$/.test(url.username)) throw new Error('Invalid database login');
-    const result = new pg.Pool({ connectionString: url.href, max: 3, connectionTimeoutMillis: 1500,
+    const result = new pg.Pool({ host: url.hostname, port: Number(url.port), database: url.pathname.slice(1),
+      user: url.username, password: url.password, max: 3, connectionTimeoutMillis: 1500,
       statement_timeout: 2500, query_timeout: 3000 });
     result.on('error', () => report('P9_DATABASE_CONNECTION_LOST'));
     resources.push(result);
@@ -127,11 +133,14 @@ export async function startLocalGeneration(env, report = () => {}, { determinist
     if (!/^[a-f0-9]{64}$/.test(integrity)) throw new Error('Invalid authority integrity configuration');
     const ledger = createSuppressionLedger(authorityReader, { epoch: required('FL_P6_AUTHORITY_EPOCH'),
       challengeNamespace: required('FL_P6_AUTHORITY_NAMESPACE'), integrityKey: Buffer.from(integrity, 'hex'), subjectVersions: versions });
-    const publicKey = createPublicKey({ key: Buffer.from(required('FL_P6_OPERATOR_PUBLIC_KEY'), 'base64'), format: 'der', type: 'spki' });
-    const permission = purpose => createRuntimeRecoveryClearance({
-      decision: required('FL_P9_' + purpose.toUpperCase() + '_DECISION'), operatorPublicKey: publicKey,
-      primary: verifier, authority: ledger, retainedSubjectVersions: versions, purpose: 'founders-lens:local-generation:' + purpose
-    }).verifiedDecision;
+    const publicKey = daily ? undefined : createPublicKey({ key: Buffer.from(required('FL_P6_OPERATOR_PUBLIC_KEY'), 'base64'), format: 'der', type: 'spki' });
+    const permission = purpose => daily
+      ? createLocalDevelopmentClearance({ env, primary: verifier, authority: ledger,
+        purpose: 'founders-lens:local-generation:' + purpose }).verifiedDecision
+      : createRuntimeRecoveryClearance({
+        decision: required('FL_P9_' + purpose.toUpperCase() + '_DECISION'), operatorPublicKey: publicKey,
+        primary: verifier, authority: ledger, retainedSubjectVersions: versions, purpose: 'founders-lens:local-generation:' + purpose
+      }).verifiedDecision;
     const dispatchPermission = permission('dispatch'), executionPermission = permission('execute');
     const [dispatch, execution] = await Promise.all([dispatchPermission(), executionPermission()]);
     if (dispatch.primaryTarget !== execution.primaryTarget || dispatch.authorityIdentity !== execution.authorityIdentity ||
@@ -144,9 +153,9 @@ export async function startLocalGeneration(env, report = () => {}, { determinist
     }
     const scope = await verifier.query(`SELECT c.id FROM public."Conversation" c
       JOIN public."Idea" i ON i.id=c."ideaId" JOIN public."UserAccount" a ON a.id=i."ownerId"
-      WHERE c.id=$1 AND a.id=$2 AND c.status='ACTIVE' AND i.status='ACTIVE' AND a.status='ACTIVE'`,
-    [approved.conversationId, approved.accountId]);
-    if (scope.rowCount !== 1) throw new Error('Approved local scope unavailable');
+      WHERE ($1::uuid IS NULL OR c.id=$1) AND a.id=$2 AND c.status='ACTIVE' AND i.status='ACTIVE' AND a.status='ACTIVE'`,
+    [approved.conversationId ?? null, approved.accountId]);
+    if (!daily && scope.rowCount !== 1) throw new Error('Approved local scope unavailable');
     limiter = freePolicy && await openGroqFreeQuota(redis, required('FL_GROQ_ORGANIZATION_SCOPE'), freePolicy);
     const provider = limiter ? groqFounderProvider(groqKey, undefined, report, { policy: freePolicy, quota: limiter.quota }) : fallback;
     const work = generationRepository(workerPool, { bindClaimant: true, singleInvocation: true, metered: true,
@@ -196,13 +205,15 @@ export async function startLocalGeneration(env, report = () => {}, { determinist
       () => Promise.reject(new Error('Independent verification required')), outcome => report(outcome), {
         verifyExecution: createExecutionAuthorizer(verifier, ledger.authority, dispatchPermission, 'dispatch', approved)
       });
-    const duration = Math.min(dispatch.expiresAt, execution.expiresAt) - Date.now();
-    if (duration <= 0) throw new Error('Local execution window expired');
-    expiryTimer = setTimeout(() => {
-      report('P9_PERMISSION_EXPIRED');
-      // The CLI's finally block observes the same memoized shutdown promise.
-      void close().catch(() => {});
-    }, duration);
+    if (!daily) {
+      const duration = Math.min(dispatch.expiresAt, execution.expiresAt) - Date.now();
+      if (duration <= 0) throw new Error('Local execution window expired');
+      expiryTimer = setTimeout(() => {
+        report('P9_PERMISSION_EXPIRED');
+        // The CLI's finally block observes the same memoized shutdown promise.
+        void close().catch(() => {});
+      }, duration);
+    }
     // Redis may have acknowledged delivery before a claimant exited. Recover
     // only expired leases from the approved conversation, through the same
     // authorization and single-invocation fences as normal delivery.
@@ -214,11 +225,11 @@ export async function startLocalGeneration(env, report = () => {}, { determinist
             JOIN public."Conversation" c ON c.id=g."conversationId"
             JOIN public."Idea" i ON i.id=c."ideaId"
             JOIN public."UsageLedger" u ON u."reservationId"=g.id AND u."accountId"=i."ownerId"
-            WHERE c.id=$1 AND i."ownerId"=$2 AND u.unit='tokens' AND u."operationType"=$3
+            WHERE ($1::uuid IS NULL OR c.id=$1) AND i."ownerId"=$2 AND u.unit='tokens' AND u."operationType"=$3
               AND (g."leaseUntil" IS NULL OR g."leaseUntil"<=clock_timestamp())
               AND (g.status='RUNNING' OR
                 (g.status IN ('PENDING','CANCEL_REQUESTED') AND g."deadlineAt"<=clock_timestamp()))
-            ORDER BY g."leaseUntil",g.id LIMIT 4`, [approved.conversationId, approved.accountId, budget?.operationType ?? 'generation']);
+            ORDER BY g."leaseUntil",g.id LIMIT 4`, [approved.conversationId ?? null, approved.accountId, budget?.operationType ?? 'generation']);
           for (const row of rows) {
             if (abort.signal.aborted) break;
             if (row.expired) await work.expireMetered(row.id, approved);
