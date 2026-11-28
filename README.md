@@ -24,3 +24,44 @@ Product and engineering documents:
 Start the API with `npm run dev:api`. Swagger UI is at [http://127.0.0.1:3001/docs](http://127.0.0.1:3001/docs), and the OpenAPI 3.1 document is at [http://127.0.0.1:3001/openapi.json](http://127.0.0.1:3001/openapi.json). The default local shell shows health routes. A workspace runtime adds its admitted operations at startup.
 
 See the [API authentication guide](apps/api/API-AUTHENTICATION.md) for the signed-in developer workflow and documentation modes. See [Deployment](DEPLOYMENT.md) for the staging URLs and release gates.
+
+## Daily local development
+
+The approved scope and remaining acceptance checks are in [Local runtime alignment](Docs/lld/09-implementation-strategy/runtime-alignment.md).
+
+The dedicated development launcher is under implementation and has not passed the authenticated browser acceptance yet. Exercise its local startup with:
+
+```powershell
+npm.cmd run dev
+```
+
+Before the first run, start Docker Desktop with the `desktop-linux` context selected and ensure `.env.clerk-staging.local` contains the existing local Clerk test configuration. The launcher owns only the `fl-dev-local` Docker project, its separate persistent PostgreSQL/authority/Redis volumes, ignored local manifests, and a generated development operator key. It applies migrations, keeps one synthetic Clerk development identity and conversation bound idempotently, starts the loopback API and web processes, and runs the existing deterministic dispatcher/worker composition from `scripts/p9-local-runtime.mjs`. API and web readiness are checked before the command reports success. The development profile uses deterministic offline generation by default and cannot run with `FL_DEPLOYMENT` or production mode set.
+
+```powershell
+npm.cmd run dev:status
+npm.cmd run dev:stop
+```
+
+The P6 and P9 acceptance environments remain separate. Use `scripts/p9-local-runtime.md` and `scripts/p9-offline-acceptance.mjs` when you need signed operator-key acceptance coverage; do not reuse their databases, volumes, manifests or keys for daily development.
+
+### Docker lifecycle and safe cleanup
+
+Canonical local projects are `fl-dev-local` for daily development and `fl-p9-cedar-acceptance` for the retained acceptance environment. The root `founders-lens-local` and `fl-p6-local` projects are also persistent. Audit before removing anything:
+
+```powershell
+npm.cmd run docker:status
+```
+
+Disposable integration-test containers and unused volumes can be cleaned automatically from the audited allowlist:
+
+```powershell
+npm.cmd run docker:cleanup:test
+```
+
+This never removes daily development, P6, the retained acceptance environment, historical acceptance projects, databases, authority records, or operator keys. To remove a historical acceptance project, first inspect `docker:status`, then name the exact project and confirm explicitly:
+
+```powershell
+npm.cmd run docker:cleanup:legacy -- fl-p9-offline-acceptance --confirm
+```
+
+Do not use broad `docker system prune`, `docker volume prune`, or `docker rm $(docker ps -aq)` commands in this repository. Development does not build or publish release images; release-image builds remain CI-only.
