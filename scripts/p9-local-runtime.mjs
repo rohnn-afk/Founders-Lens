@@ -178,7 +178,7 @@ export async function startLocalGeneration(env, report = () => {}, { determinist
           previous: context.previous.filter(turn => freePrompts.has(turn.user.text)).map(({ user }) => ({ user })) } : context;
         const result = await provider.generate(founderPrompt(admittedContext, offlineDevelopment && !free), signal);
         if (live || deterministicProvider) return result;
-        report('P9_DETERMINISTIC_INVOCATION');
+        report(daily ? 'DEV_LOCAL_OFFLINE_INVOCATION' : 'P9_DETERMINISTIC_INVOCATION');
         // Fixed synthetic observation for the deterministic runtime, never a Gemini receipt.
         return { ...result, responseId: 'p9-deterministic-observation',
           usage: { inputTokens: 17, outputTokens: 9, totalTokens: 26 } };
@@ -246,7 +246,7 @@ export async function startLocalGeneration(env, report = () => {}, { determinist
       }
     }
     running = Promise.all([pump.run(abort.signal), recoverExpiredLeases()]);
-    report('P9_LOCAL_READY');
+    report(daily ? 'DEV_LOCAL_READY' : 'P9_LOCAL_READY');
     return { close, finished: running };
   } catch (error) {
     try { await close(); } catch { report('P9_SHUTDOWN_FAILED'); }
