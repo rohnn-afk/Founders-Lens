@@ -77,3 +77,33 @@ are scoped to loopback and carry no hosted authority.
    window by withdrawing write admission and restoring the approved read-only
    digest. Verify denied writes, working reads and unchanged public-demo access.
    Handle any retained test data through the existing privacy procedure.
+
+Target only `founders-lens-staging-api` and the authenticated workspace at
+`https://founders-lens-workspace-staging.onrender.com`. The primary is Neon
+`quiet-brook-02876602`, branch `br-bitter-king-ar3i0jto`, database
+`founders_lens_staging` (`7711730470614474440:24576`). The independent authority
+is `neondb` (`7711490023970028889:16397`), with epoch
+`a115d5fa-0d57-465f-819d-d7515d798100`. Reverify these identities over direct,
+hostname-verified TLS before applying approved grants.
+
+The current staging router, signer and mailbox support reads only. A reviewed
+write candidate must default to disabled and independently require an exact
+allowlisted internal account resolved by Clerk, plus matching signed create and
+edit admission for that account and the live authority scope. Do not reuse
+the signed read pair or the local write switches. Use distinct restricted writer
+logins based on the reviewed column grants in
+`tests/fixtures/p7-idea-create-grants.sql` and `tests/fixtures/idea-edit-grants.sql`.
+Those SQL files target a local database. Review the exact hosted grants and
+effective privileges before provisioning either login.
+
+During the approved window, sign in with the designated staging account, create
+one synthetic idea, edit its title or summary, then reload and verify the change.
+The operator verifies same-key replay, stale-version rejection and denied writes
+for non-allowlisted accounts. Before the window closes, disable write admission
+and restore the verified read-only digest. The baseline from staging commit
+`f938df6aea749e2fc07c7ac59825bd22e21bd151` is
+`ghcr.io/rohnn-afk/founders-lens-api@sha256:b3e05becb303508e05a5784830a2ec516d4fccd05a2d5974e44d5cc05e0e605b`.
+Confirm the rollback digest and its security approval before opening the window.
+Repeat the write-denial and read
+checks, verify the public demo, and revoke the temporary writer access under the
+approved rollback scope.
