@@ -3,17 +3,18 @@
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { execFileSync, spawn } from 'node:child_process';
-import { generateKeyPairSync } from 'node:crypto';
-import { parseEnv } from 'node:util';
-import { devLocalTarget } from '../tests/fixtures/p9-targets.mjs';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { connect, createServer } from 'node:net';
 import { DOCKER_PROJECTS, projectStatus, startDaily, stopDaily } from './docker-local.mjs';
+import { DEV_TARGET, ensureDevClerkManifest, loadDevConfig, verifyDevInfrastructure } from './dev-local-config.mjs';
 
 const stateDir = '.dev-local';
 const stateFile = `${stateDir}/state.json`;
 const keyFile = `${stateDir}/operator-private.pem`;
 const publicKeyFile = `${stateDir}/operator-public.pem`;
 const childProcesses = [];
-let infrastructureStarted = false;
+let controlServer;
+let shuttingDown;
 const devManifestFiles = ['.env.dev-local-primary.operator.local', '.env.dev-local-primary.runtime.local',
   '.env.dev-local-api.local', '.env.dev-local-worker.local'];
 
@@ -53,56 +54,75 @@ function processAlive(pid) {
 async function cleanupChildren() {
   for (const child of childProcesses) {
     if (!child.pid || child.exitCode !== null || child.signalCode !== null) continue;
+    try { child.kill('SIGTERM'); } catch {}
+  }
+  await new Promise(resolve => setTimeout(resolve, 2000));
+  for (const child of childProcesses) {
+    if (!child.pid || child.exitCode !== null || child.signalCode !== null) continue;
     try {
       if (process.platform === 'win32') execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
-      else child.kill('SIGTERM');
+      else child.kill('SIGKILL');
     } catch {}
   }
-  try {
-    if (infrastructureStarted) stopDaily();
-  } catch {}
+}
+async function shutdown() {
+  if (shuttingDown) return shuttingDown;
+  shuttingDown = (async () => {
+    await cleanupChildren();
+    controlServer?.close();
+    stopDaily();
+    await writeFile(stateFile, JSON.stringify({ status: 'stopped', stoppedAt: new Date().toISOString() }) + '\n',
+      { mode: 0o600 });
+  })();
+  return shuttingDown;
+}
+function requestStop(state) {
+  return new Promise((resolve, reject) => {
+    if (!Number.isInteger(state.controlPort) || !/^[a-f0-9]{64}$/.test(state.controlToken ?? '')) {
+      reject(new Error('Daily runtime state is incomplete; no processes were stopped.')); return;
+    }
+    const socket = connect({ host: '127.0.0.1', port: state.controlPort });
+    socket.setTimeout(3000);
+    socket.once('connect', () => socket.write(state.controlToken));
+    socket.once('data', data => data.toString() === 'stopping' ? resolve() : reject(new Error('Daily runtime control rejected stop')));
+    socket.once('error', () => reject(new Error('Daily runtime control is unavailable; no processes were stopped.')));
+    socket.once('timeout', () => { socket.destroy(); reject(new Error('Daily runtime control timed out.')); });
+  });
 }
 async function start() {
   if (process.env.FL_DEPLOYMENT || process.env.NODE_ENV === 'production') fail('Daily development runtime is local-only.');
   if (existsSync(stateFile)) {
     const state = await loadState();
-    const processesAlive = (state.pids ?? []).length > 0 && (state.pids ?? []).every(processAlive);
-    if (processesAlive && await ready('http://127.0.0.1:3001/health/ready') &&
-      await ready('http://127.0.0.1:3000/health/ready')) {
-      fail('Daily development runtime is already running. Use npm run dev:status or npm run dev:stop.');
-    }
+    if ((state.pids ?? []).some(processAlive)) fail('Daily development processes are already running. Use npm run dev:status or npm run dev:stop.');
+  }
+  if (await ready('http://127.0.0.1:3001/health/live') || await ready('http://127.0.0.1:3000/health/live')) {
+    fail('A local application port is already in use. Stop that process before starting the daily runtime.');
   }
   await ensureKeys();
-  infrastructureStarted = true;
+  await ensureDevClerkManifest();
   const env = { ...process.env, FL_DEV_LOCAL_BOOTSTRAP: '1' };
   if (!existsSync('.env.dev-local-primary.operator.local')) {
     await run(process.execPath, ['scripts/p9-cedar-bootstrap.mjs', '--dev'], env);
   } else if (!devManifestFiles.every(existsSync)) {
     await run(process.execPath, ['scripts/p9-cedar-bootstrap.mjs', '--dev', '--resume'], env);
-  } else {
-    startDaily();
   }
-  const operator = parseEnv(await readFile('.env.dev-local-primary.operator.local', 'utf8'));
-  const migrationUrl = new URL(`postgresql://postgres@127.0.0.1:${devLocalTarget.primaryPort}/${devLocalTarget.database}`);
-  migrationUrl.password = operator.FL_P6_PRIMARY_ADMIN_PASSWORD;
+  const config = await loadDevConfig();
+  startDaily(config.operator);
+  await verifyDevInfrastructure(config);
+  const migrationUrl = new URL(`postgresql://postgres@127.0.0.1:${DEV_TARGET.primaryPort}/${DEV_TARGET.primaryDatabase}`);
+  migrationUrl.password = config.operator.FL_P6_PRIMARY_ADMIN_PASSWORD;
   await run(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy', '--config', 'prisma.config.mjs'], {
     ...env, MIGRATION_DATABASE_URL: migrationUrl.href, SHADOW_DATABASE_URL: ''
   });
   const npmCli = process.env.npm_execpath;
   if (!npmCli || !existsSync(npmCli)) fail('Start this runtime through npm run dev so the npm entrypoint is available.');
   await run(process.execPath, [npmCli, 'run', 'build', '--workspace=@founders-lens/api', '--workspace=@founders-lens/dispatcher', '--workspace=@founders-lens/worker'], env);
-  const runtime = parseEnv(await readFile('.env.dev-local-api.local', 'utf8'));
-  const clerk = parseEnv(await readFile('.env.clerk-staging.local', 'utf8'));
-  const acceptanceEnv = { ...env, ...runtime, ...clerk, FL_DEV_LOCAL: '1', FL_DEV_LOCAL_BOOTSTRAP: '1',
+  const acceptanceEnv = { ...env, ...config.api, ...config.clerk, FL_DEV_LOCAL: '1', FL_DEV_LOCAL_BOOTSTRAP: '1',
     P6_OPERATOR_PRIVATE_KEY_FILE: `${process.cwd()}\\${keyFile}`, P6_OPERATOR_PUBLIC_KEY_FILE: `${process.cwd()}\\${publicKeyFile}` };
   const api = spawn(process.execPath, ['scripts/p9-offline-acceptance.mjs', 'workspace'], { env: acceptanceEnv, stdio: 'inherit', windowsHide: true });
   childProcesses.push(api);
   await waitFor('http://127.0.0.1:3001/health/ready');
-  const webEnv = {
-  ...process.env,
-  ...clerk,
-  CLERK_AUTHORIZED_PARTIES: '["http://127.0.0.1:3000"]',
-};
+  const webEnv = { ...process.env, ...config.clerk };
   // The daily browser uses the application's existing loopback defaults.
   delete webEnv.NEXT_PUBLIC_FL_WEB_ORIGIN;
   delete webEnv.NEXT_PUBLIC_FL_API_ORIGIN;
@@ -110,33 +130,63 @@ async function start() {
   const web = spawn(process.execPath, [npmCli, 'run', 'dev:web'], { env: webEnv, stdio: 'inherit', windowsHide: true });
   childProcesses.push(web);
   await waitFor('http://127.0.0.1:3000/health/ready');
-  await writeFile(stateFile, JSON.stringify({ pids: childProcesses.map(child => child.pid), startedAt: new Date().toISOString() }) + '\n', { mode: 0o600 });
+  const controlToken = randomBytes(32).toString('hex');
+  controlServer = createServer(socket => {
+    let value = '';
+    socket.setTimeout(3000, () => socket.destroy());
+    socket.on('data', data => {
+      value += data.toString();
+      if (value.length > 64 || (value.length === 64 && value !== controlToken)) { socket.destroy(); return; }
+      if (value !== controlToken) return;
+      socket.end('stopping');
+      void shutdown().catch(() => { process.exitCode = 1; });
+    });
+  });
+  await new Promise((resolve, reject) => controlServer.once('error', reject)
+    .listen({ host: '127.0.0.1', port: 0 }, resolve));
+  const address = controlServer.address();
+  if (!address || typeof address === 'string') fail('Daily runtime control failed to bind');
+  await writeFile(stateFile, JSON.stringify({ pids: childProcesses.map(child => child.pid),
+    controlPort: address.port, controlToken, startedAt: new Date().toISOString() }) + '\n', { mode: 0o600 });
+  process.once('SIGINT', () => void shutdown().catch(() => { process.exitCode = 1; }));
+  process.once('SIGTERM', () => void shutdown().catch(() => { process.exitCode = 1; }));
   console.log('Daily development runtime ready: http://127.0.0.1:3000');
 }
 async function stop() {
-  const state = existsSync(stateFile) ? await loadState() : { pids: [] };
-  for (const pid of state.pids ?? []) {
-    try {
-      if (process.platform === 'win32') execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' });
-      else process.kill(pid, 'SIGTERM');
-    } catch {}
+  if (!existsSync(stateFile)) return console.log('Daily development runtime is already stopped.');
+  const state = await loadState();
+  if (state.status === 'stopped') return console.log('Daily development runtime is already stopped.');
+  if (!(state.pids ?? []).length && !state.controlPort) {
+    stopDaily();
+    await writeFile(stateFile, JSON.stringify({ status: 'stopped', stoppedAt: new Date().toISOString() }) + '\n',
+      { mode: 0o600 });
+    return console.log('Daily development infrastructure stopped.');
   }
-  stopDaily();
-  await writeFile(stateFile, JSON.stringify({ pids: [], stoppedAt: new Date().toISOString() }) + '\n', { mode: 0o600 });
-  console.log('Daily development runtime stopped.');
+  await requestStop(state);
+  console.log('Daily development shutdown requested.');
 }
 async function status() {
   if (!existsSync(stateFile)) return console.log('Daily development runtime: stopped');
   const state = await loadState();
-  const checks = await Promise.all([fetch('http://127.0.0.1:3001/health/ready').then(r => r.status === 200).catch(() => false),
-    fetch('http://127.0.0.1:3000/health/ready').then(r => r.status === 200).catch(() => false)]);
+  const checks = await Promise.all([fetch('http://127.0.0.1:3001/health/ready', { signal: AbortSignal.timeout(2500) }).then(r => r.status === 200).catch(() => false),
+    fetch('http://127.0.0.1:3000/health/ready', { signal: AbortSignal.timeout(2500) }).then(r => r.status === 200).catch(() => false)]);
   const processes = (state.pids ?? []).map(processAlive);
   let docker;
   try { docker = projectStatus(DOCKER_PROJECTS.daily); }
   catch { docker = { present: false, unavailable: true, project: DOCKER_PROJECTS.daily }; }
-  console.log(JSON.stringify({ status: checks.every(Boolean) && processes.every(Boolean) && docker.present === true && docker.containers > 0 && docker.running === docker.containers ? 'ready' : 'starting-or-stopped',
-    api: checks[0], web: checks[1], processes, docker, ...state }));
+  const ready = checks.every(Boolean) && processes.length > 0 && processes.every(Boolean) &&
+    docker.present === true && docker.containers > 0 && docker.running === docker.containers;
+  const stopped = !checks.some(Boolean) && !processes.some(Boolean);
+  console.log(JSON.stringify({ status: ready ? 'ready' : stopped ? 'stopped' : 'degraded',
+    api: checks[0], web: checks[1], processes, docker, startedAt: state.startedAt, stoppedAt: state.stoppedAt }));
 }
 const command = process.argv[2] ?? 'start';
 try { if (command === 'start') await start(); else if (command === 'stop') await stop(); else if (command === 'status') await status(); else fail('Expected start, stop or status'); }
-catch (error) { await cleanupChildren(); console.error(error instanceof Error ? error.message : 'Development runtime failed.'); process.exitCode = 1; }
+catch (error) {
+  if (command === 'start') {
+    await cleanupChildren();
+    controlServer?.close();
+  }
+  console.error(error instanceof Error ? error.message : 'Development runtime failed.');
+  process.exitCode = 1;
+}

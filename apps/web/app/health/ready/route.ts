@@ -16,7 +16,7 @@ export async function GET() {
     const parties: unknown = JSON.parse(process.env.CLERK_AUTHORIZED_PARTIES ?? 'null');
     if (!webOrigin || !apiOrigin || !publicKey?.startsWith('pk_') ||
       !hasSecretKey ||
-      (!localDevelopment && (!Array.isArray(parties) || parties.length !== 1 || parties[0] !== webOrigin))) throw new Error();
+      !Array.isArray(parties) || parties.length !== 1 || parties[0] !== webOrigin) throw new Error();
     if (localDevelopment) workspaceEndpoints();
     else workspaceEndpoints({ frontend: webOrigin, api: apiOrigin });
     const internal = process.env.FL_INTERNAL_API_ORIGIN;

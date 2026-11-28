@@ -20,9 +20,10 @@ const disposableProjectPatterns = Object.freeze([
 const legacyAcceptanceProjects = Object.freeze(['fl-p9-offline-acceptance', 'fl-p9-cedar-recheck']);
 const DOCKER_CONTEXT = 'desktop-linux';
 
-function docker(args) {
+function docker(args, environment = process.env) {
   try {
-    return execFileSync('docker', ['--context', DOCKER_CONTEXT, ...args], { encoding: 'utf8', windowsHide: true }).trim();
+    return execFileSync('docker', ['--context', DOCKER_CONTEXT, ...args],
+      { encoding: 'utf8', windowsHide: true, env: environment }).trim();
   } catch (error) {
     if (error?.code === 'ENOENT') throw new Error('Docker CLI is unavailable. Start Docker Desktop and select the desktop-linux context.');
     throw error;
@@ -112,8 +113,13 @@ export function stopDaily() {
     }
   }
 }
-export function startDaily() {
-  docker(['start', ...DAILY_SERVICES.map(service => `${DOCKER_PROJECTS.daily}-${service}-1`)]);
+export function startDaily(operator) {
+  for (const name of ['FL_P6_PRIMARY_ADMIN_PASSWORD', 'FL_SUPPRESSION_ADMIN_PASSWORD',
+    'FL_SUPPRESSION_READER_PASSWORD', 'FL_SUPPRESSION_WRITER_PASSWORD', 'FL_P9_REDIS_PASSWORD']) {
+    if (!/^[a-f0-9]{64}$/.test(operator?.[name] ?? '')) throw new Error('Local Compose credentials unavailable');
+  }
+  docker(['compose', '-f', 'compose.dev.yaml', '--project-name', DOCKER_PROJECTS.daily, 'start', '--wait'],
+    { ...process.env, ...operator });
 }
 function removeDisposable(result) {
   const candidates = result.projects.filter(entry => entry.disposable && !entry.protected);
