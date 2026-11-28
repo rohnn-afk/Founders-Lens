@@ -41,7 +41,7 @@ try {
       FL_P9_BUDGET_MICROS: '1575', FL_P9_ACCOUNT_TOKEN_BUDGET: '5248',
       FL_P9_MAX_ADMISSIONS: '1', FL_P9_REQUESTS_PER_MINUTE: '1' });
   }
-  const secretInput = await manifest('.env.clerk-staging.local');
+  const secretInput = await manifest(dev ? '.env.dev-local-clerk.local' : '.env.clerk-staging.local');
   const target = dev ? devLocalTarget : p9OfflineTarget;
   const local = await manifest(dev ? '.env.dev-local-api.local' : '.env.p9-offline-api.local');
   const worker = await manifest(dev ? '.env.dev-local-worker.local' : '.env.p9-offline-worker.local');
