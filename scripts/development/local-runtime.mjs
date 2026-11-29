@@ -1,6 +1,6 @@
 // Daily local runtime. It owns only the fl-dev-local Compose project and its
 // ignored manifests; P6/P9 projects and hosted modes are never touched.
-import { existsSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -8,6 +8,7 @@ import { connect, createServer } from 'node:net';
 import { DOCKER_PROJECTS, projectStatus, startDaily, stopDaily } from './docker-projects.mjs';
 import { DEV_TARGET, ensureDevClerkManifest, loadDevConfig, verifyDevInfrastructure } from './local-config.mjs';
 import pg from 'pg';
+import { watchBackend } from './backend-watch.mjs';
 
 const stateDir = '.dev-local';
 const stateFile = `${stateDir}/state.json`;
@@ -15,6 +16,8 @@ const childProcesses = [];
 let webProcess;
 let controlServer;
 let shuttingDown;
+let backend;
+let runtimeState;
 const devManifestFiles = ['.env.dev-local-primary.operator.local', '.env.dev-local-primary.runtime.local',
   '.env.dev-local-api.local', '.env.dev-local-worker.local'];
 
@@ -93,6 +96,8 @@ function processAlive(pid) {
   try { process.kill(pid, 0); return true; } catch { return false; }
 }
 async function cleanupChildren() {
+  let backendFailed = false;
+  await backend?.close().catch(() => { backendFailed = true; });
   // On Windows, npm and Next.js each spawn another process. Terminating the
   // wrapper first can orphan the server, so stop its tree while it still lives.
   if (process.platform === 'win32' && webProcess?.pid && webProcess.exitCode === null) {
@@ -110,15 +115,18 @@ async function cleanupChildren() {
       else child.kill('SIGKILL');
     } catch {}
   }
+  if (backendFailed) throw new Error('Backend shutdown required forced cleanup.');
 }
 async function shutdown() {
   if (shuttingDown) return shuttingDown;
   shuttingDown = (async () => {
-    await cleanupChildren();
-    controlServer?.close();
-    stopDaily();
-    await writeFile(stateFile, JSON.stringify({ status: 'stopped', stoppedAt: new Date().toISOString() }) + '\n',
-      { mode: 0o600 });
+    try { await cleanupChildren(); }
+    finally {
+      controlServer?.close();
+      stopDaily();
+      await writeFile(stateFile, JSON.stringify({ status: 'stopped', stoppedAt: new Date().toISOString() }) + '\n',
+        { mode: 0o600 });
+    }
   })();
   return shuttingDown;
 }
@@ -153,7 +161,16 @@ async function start() {
   }
   const config = await loadDevConfig();
   startDaily(config.operator);
-  const identities = await verifyDevInfrastructure(config);
+  let identities;
+  // Compose may retain a healthy status briefly while PostgreSQL restarts.
+  // Retry only its explicit startup state; identity and authority failures deny.
+  for (let attempt = 0; ; attempt++) {
+    try { identities = await verifyDevInfrastructure(config); break; }
+    catch (error) {
+      if (error.code !== '57P03' || attempt >= 19) throw error;
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+  }
   const migrationUrl = new URL(`postgresql://postgres@127.0.0.1:${DEV_TARGET.primaryPort}/${DEV_TARGET.primaryDatabase}`);
   migrationUrl.password = config.operator.FL_P6_PRIMARY_ADMIN_PASSWORD;
   await run(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy', '--config', 'prisma.config.mjs'], {
@@ -161,7 +178,9 @@ async function start() {
   });
   const npmCli = process.env.npm_execpath;
   if (!npmCli || !existsSync(npmCli)) fail('Start this runtime through npm run dev so the npm entrypoint is available.');
-  await run(process.execPath, [npmCli, 'run', 'build', '--workspace=@founders-lens/api', '--workspace=@founders-lens/dispatcher', '--workspace=@founders-lens/worker'], env);
+  // Account bootstrap imports the compiled API. The watch compiler owns the
+  // initial dispatcher/worker builds and every subsequent backend rebuild.
+  await run(process.execPath, [npmCli, 'run', 'build', '--workspace=@founders-lens/api'], env);
   const accountId = await accountBinding(config, identities);
   const cursor = await persistentValue(`${stateDir}/cursor-key`, value => /^[a-f0-9]{64}$/.test(value),
     () => randomBytes(32).toString('hex'));
@@ -180,14 +199,19 @@ async function start() {
   const apiEnv = { ...base, ...config.api, ...config.clerk, ...localPolicy, FL_P6_CURSOR_KEY: cursor,
     API_PORT: '3001', FL_P6_READ_ONLY: '1', FL_P7_CREATE_IDEA: '1', FL_IDEA_EDIT: '1',
     FL_P8_CONVERSATIONS: '1', FL_P9_SUBMIT: '1' };
-  const api = spawn(process.execPath, ['apps/api/dist/main.js'], { env: apiEnv, stdio: 'inherit', windowsHide: true });
-  childProcesses.push(api);
-  await waitFor('http://127.0.0.1:3001/health/ready');
   const workerEnv = { ...base, ...config.worker, ...localPolicy, FL_P9_REDIS_RUN: redisRun };
-  const worker = spawn(process.execPath, ['scripts/runtime/local-generation-runtime.mjs'], { env: workerEnv, stdio: 'inherit', windowsHide: true });
-  childProcesses.push(worker);
-  await new Promise(resolve => setTimeout(resolve, 1500));
-  if (worker.exitCode !== null) fail('Local dispatcher or worker stopped during startup.');
+  backend = watchBackend(['api', 'dispatcher', 'worker'].map(name => ({
+    config: `apps/${name}/tsconfig.json`, entry: `apps/${name}/dist/main.js`,
+    env: name === 'api' ? apiEnv : workerEnv
+  })), { onChange() {
+    if (runtimeState && !shuttingDown) {
+      runtimeState.pids = [process.pid, ...backend.pids(), ...childProcesses.map(child => child.pid)];
+      // Synchronous writes keep PID ownership current across rapid restarts.
+      writeFileSync(stateFile, JSON.stringify(runtimeState) + '\n', { mode: 0o600 });
+    }
+  } });
+  await backend.ready;
+  await waitFor('http://127.0.0.1:3001/health/ready');
   const webEnv = { ...base, ...config.clerk };
   // The daily browser uses the application's existing loopback defaults.
   delete webEnv.NEXT_PUBLIC_FL_WEB_ORIGIN;
@@ -214,8 +238,9 @@ async function start() {
     .listen({ host: '127.0.0.1', port: 0 }, resolve));
   const address = controlServer.address();
   if (!address || typeof address === 'string') fail('Daily runtime control failed to bind');
-  await writeFile(stateFile, JSON.stringify({ pids: childProcesses.map(child => child.pid),
-    controlPort: address.port, controlToken, startedAt: new Date().toISOString() }) + '\n', { mode: 0o600 });
+  runtimeState = { pids: [process.pid, ...backend.pids(), ...childProcesses.map(child => child.pid)],
+    controlPort: address.port, controlToken, startedAt: new Date().toISOString() };
+  await writeFile(stateFile, JSON.stringify(runtimeState) + '\n', { mode: 0o600 });
   process.once('SIGINT', () => void shutdown().catch(() => { process.exitCode = 1; }));
   process.once('SIGTERM', () => void shutdown().catch(() => { process.exitCode = 1; }));
   console.log('Daily development runtime ready: http://127.0.0.1:3000');
@@ -260,7 +285,7 @@ const command = process.argv[2] ?? 'start';
 try { if (command === 'start') await start(); else if (command === 'stop') await stop(); else if (command === 'status') await status(); else fail('Expected start, stop or status'); }
 catch (error) {
   if (command === 'start') {
-    await cleanupChildren();
+    await cleanupChildren().catch(() => console.error('Development runtime cleanup incomplete.'));
     controlServer?.close();
   }
   console.error(error instanceof Error ? error.message : 'Development runtime failed.');

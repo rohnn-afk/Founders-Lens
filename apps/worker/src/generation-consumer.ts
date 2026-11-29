@@ -1,5 +1,5 @@
-// BullMQ transport for the explicitly composed T02 fixture worker. Normal
-// process startup never imports this module or creates a consumer.
+// BullMQ transport for admitted local generation and disposable fixtures.
+// The process composition validates authority and scope before creating it.
 import { Worker, createIORedisClient } from 'bullmq';
 import { Redis } from 'ioredis';
 import type { generationWorker } from './generation-worker.js';

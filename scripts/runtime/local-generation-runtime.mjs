@@ -1,4 +1,4 @@
-﻿/** Explicit local P9 composition. The production entry points remain inert. */
+/** Shared local generation composition for executable processes and acceptance. */
 import { createPublicKey } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
@@ -41,7 +41,10 @@ function localUrl(input, protocol) {
 }
 
 /** Verify exact signed targets, roles and synthetic scope before starting either loop. */
-export async function startLocalGeneration(env, report = () => {}, { deterministicProvider, afterOfflineObservation } = {}) {
+export async function startLocalGeneration(env, report = () => {}, { deterministicProvider, afterOfflineObservation, role = 'combined' } = {}) {
+  if (!['combined', 'dispatcher', 'worker'].includes(role)) throw new Error('Invalid generation responsibility');
+  const dispatching = role !== 'worker';
+  const consuming = role !== 'dispatcher';
   const gemini = env.FL_P9_LOCAL_RUNTIME === 'gemini';
   const groq = env.FL_P9_LOCAL_RUNTIME === 'groq';
   const free = env.FL_P9_LOCAL_RUNTIME === 'groq-free';
@@ -86,7 +89,7 @@ export async function startLocalGeneration(env, report = () => {}, { determinist
     requestsPerMinute: required('FL_P9_REQUESTS_PER_MINUTE'), maximumAdmissions: required('FL_P9_MAX_ADMISSIONS'),
     ...approved, ...(!offlineDevelopment && { syntheticTextSha256: textHash })
   }, offlineDevelopment, free, daily).policy : undefined;
-  const groqKey = groq || free ? parseEnv(await readFile(new URL('../../.env.p9-groq-worker.local', import.meta.url), 'utf8')).GROQ_API_KEY : undefined;
+  const groqKey = consuming && (groq || free) ? parseEnv(await readFile(new URL('../../.env.p9-groq-worker.local', import.meta.url), 'utf8')).GROQ_API_KEY : undefined;
   const fallback = textHash ? syntheticOnlyProvider(gemini ? geminiFounderProvider(env, undefined, report)
     : groq ? groqFounderProvider(groqKey, undefined, report) : deterministicProvider ?? deterministicFounderProvider(), textHash)
     : deterministicFounderProvider({ contextual: true });
@@ -124,7 +127,8 @@ export async function startLocalGeneration(env, report = () => {}, { determinist
     if (urls.some((url, index) => url.username !== expected[index] || url.port !== urls[0].port)) {
       throw new Error('Dedicated runtime logins on one primary required');
     }
-    const [dispatchPool, verifier, workerPool] = urls.map(url => pool(url, database));
+    const [dispatchPool, verifier, workerPool] = urls.map((url, index) =>
+      (index === 0 && !dispatching) || (index === 2 && !consuming) ? undefined : pool(url, database));
     const authorityUrl = localUrl(required('FL_P9_AUTHORITY_DATABASE_URL'), 'postgresql:');
     if (authorityUrl.username !== 'ledger_reader') throw new Error('Authority reader required');
     const authorityReader = pool(authorityUrl, '/suppression_proof');
@@ -141,14 +145,16 @@ export async function startLocalGeneration(env, report = () => {}, { determinist
         decision: required('FL_P9_' + purpose.toUpperCase() + '_DECISION'), operatorPublicKey: publicKey,
         primary: verifier, authority: ledger, retainedSubjectVersions: versions, purpose: 'founders-lens:local-generation:' + purpose
       }).verifiedDecision;
-    const dispatchPermission = permission('dispatch'), executionPermission = permission('execute');
-    const [dispatch, execution] = await Promise.all([dispatchPermission(), executionPermission()]);
-    if (dispatch.primaryTarget !== execution.primaryTarget || dispatch.authorityIdentity !== execution.authorityIdentity ||
-      dispatch.recoveryRun !== execution.recoveryRun) throw new Error('Decision targets differ');
-    const identities = await Promise.all([dispatchPool, verifier, workerPool].map(connection => connection.query(identityQuery)));
+    const dispatchPermission = dispatching ? permission('dispatch') : undefined;
+    const executionPermission = consuming ? permission('execute') : undefined;
+    const [dispatch, execution] = await Promise.all([dispatching ? dispatchPermission() : undefined, consuming ? executionPermission() : undefined]);
+    if (dispatch && execution && (dispatch.primaryTarget !== execution.primaryTarget || dispatch.authorityIdentity !== execution.authorityIdentity ||
+      dispatch.recoveryRun !== execution.recoveryRun)) throw new Error('Decision targets differ');
+    const identities = await Promise.all([dispatchPool, verifier, workerPool].map(connection => connection?.query(identityQuery)));
     for (const [index, result] of identities.entries()) {
+      if (!result) continue;
       const row = result.rows[0];
-      if (!row || row.identity !== execution.primaryTarget || row.login !== urls[index].username ||
+      if (!row || row.identity !== (execution ?? dispatch).primaryTarget || row.login !== urls[index].username ||
         row.ddl || row.content || row.memory || row.privileged !== false) throw new Error('Runtime login privileges unavailable');
     }
     const scope = await verifier.query(`SELECT c.id FROM public."Conversation" c
@@ -156,57 +162,60 @@ export async function startLocalGeneration(env, report = () => {}, { determinist
       WHERE ($1::uuid IS NULL OR c.id=$1) AND a.id=$2 AND c.status='ACTIVE' AND i.status='ACTIVE' AND a.status='ACTIVE'`,
     [approved.conversationId ?? null, approved.accountId]);
     if (!daily && scope.rowCount !== 1) throw new Error('Approved local scope unavailable');
-    limiter = freePolicy && await openGroqFreeQuota(redis, required('FL_GROQ_ORGANIZATION_SCOPE'), freePolicy);
-    const provider = limiter ? groqFounderProvider(groqKey, undefined, report, { policy: freePolicy, quota: limiter.quota }) : fallback;
-    const work = generationRepository(workerPool, { bindClaimant: true, singleInvocation: true, metered: true,
-      operationType: budget?.operationType ?? 'generation',
-      ...(env.FL_P9_MAX_ADMISSIONS === '1' && {
-        oneInvocationReservation: budget?.reservationUnits ?? generationReservationTokens
-      }) });
-    // The disposable fault seam runs after the accounting transaction commits
-    // and before the coordinator starts its independent publication check.
-    const repository = afterOfflineObservation ? { ...work, async recordUsage(...args) {
-      const recorded = await work.recordUsage(...args);
-      if (recorded) await afterOfflineObservation();
-      return recorded;
-    } } : work;
-    const execute = createExecutionAuthorizer(verifier, ledger.authority, executionPermission, 'execute', approved);
-    const worker = generationWorker(repository, () => Promise.reject(new Error('Independent verification required')), isUuid,
-      undefined, Date.now, async (context, signal) => {
-        if (freePrompts && !freePrompts.has(context.current.text)) throw new Error('Unapproved synthetic prompt');
-        const admittedContext = freePrompts ? { ...context, memory: [],
-          previous: context.previous.filter(turn => freePrompts.has(turn.user.text)).map(({ user }) => ({ user })) } : context;
-        const result = await provider.generate(founderPrompt(admittedContext, offlineDevelopment && !free), signal);
-        if (live || deterministicProvider) return result;
-        report(daily ? 'DEV_LOCAL_OFFLINE_INVOCATION' : 'P9_DETERMINISTIC_INVOCATION');
-        // Fixed synthetic observation for the deterministic runtime, never a Gemini receipt.
-        return { ...result, responseId: 'p9-deterministic-observation',
-          usage: { inputTokens: 17, outputTokens: 9, totalTokens: 26 } };
-      }, {
-        structuredOffline: !live && (offlineDevelopment || env.FL_P9_OFFLINE_ACCEPTANCE === '1' || test && !deterministicProvider),
-        approvedOfflineMemory: offlineDevelopment && !free,
-        verifyExecution: ({ id }) => execute(id),
-        readContext: leasedContextReader(workerPool,
-          createContextGrantIssuer(verifier, ledger.authority, executionPermission, urls[2].username, approved), offlineDevelopment && !free)
-      });
-    consumer = generationConsumer(redis, prefix, worker, brokerPort);
-    const brokerTimer = setTimeout(() => abort.abort(), 4000);
-    const onAbort = () => consumer.close().catch(() => {});
-    abort.signal.addEventListener('abort', onAbort, { once: true });
-    try {
-      await Promise.race([consumer.waitUntilReady(), new Promise((_, reject) =>
-        abort.signal.addEventListener('abort', () => reject(new Error('Local broker unavailable')), { once: true }))]);
-    } finally {
-      clearTimeout(brokerTimer);
-      abort.signal.removeEventListener('abort', onAbort);
+    let work, worker;
+    if (consuming) {
+      limiter = freePolicy && await openGroqFreeQuota(redis, required('FL_GROQ_ORGANIZATION_SCOPE'), freePolicy);
+      const provider = limiter ? groqFounderProvider(groqKey, undefined, report, { policy: freePolicy, quota: limiter.quota }) : fallback;
+      work = generationRepository(workerPool, { bindClaimant: true, singleInvocation: true, metered: true,
+        operationType: budget?.operationType ?? 'generation',
+        ...(env.FL_P9_MAX_ADMISSIONS === '1' && {
+          oneInvocationReservation: budget?.reservationUnits ?? generationReservationTokens
+        }) });
+      // The disposable fault seam runs after the accounting transaction commits
+      // and before the coordinator starts its independent publication check.
+      const repository = afterOfflineObservation ? { ...work, async recordUsage(...args) {
+        const recorded = await work.recordUsage(...args);
+        if (recorded) await afterOfflineObservation();
+        return recorded;
+      } } : work;
+      const execute = createExecutionAuthorizer(verifier, ledger.authority, executionPermission, 'execute', approved);
+      worker = generationWorker(repository, () => Promise.reject(new Error('Independent verification required')), isUuid,
+        undefined, Date.now, async (context, signal) => {
+          if (freePrompts && !freePrompts.has(context.current.text)) throw new Error('Unapproved synthetic prompt');
+          const admittedContext = freePrompts ? { ...context, memory: [],
+            previous: context.previous.filter(turn => freePrompts.has(turn.user.text)).map(({ user }) => ({ user })) } : context;
+          const result = await provider.generate(founderPrompt(admittedContext, offlineDevelopment && !free), signal);
+          if (live || deterministicProvider) return result;
+          report(daily ? 'DEV_LOCAL_OFFLINE_INVOCATION' : 'P9_DETERMINISTIC_INVOCATION');
+          // Fixed synthetic observation for the deterministic runtime, never a Gemini receipt.
+          return { ...result, responseId: 'p9-deterministic-observation',
+            usage: { inputTokens: 17, outputTokens: 9, totalTokens: 26 } };
+        }, {
+          structuredOffline: !live && (offlineDevelopment || env.FL_P9_OFFLINE_ACCEPTANCE === '1' || test && !deterministicProvider),
+          approvedOfflineMemory: offlineDevelopment && !free,
+          verifyExecution: ({ id }) => execute(id),
+          readContext: leasedContextReader(workerPool,
+            createContextGrantIssuer(verifier, ledger.authority, executionPermission, urls[2].username, approved), offlineDevelopment && !free)
+        });
+      consumer = generationConsumer(redis, prefix, worker, brokerPort);
+      const brokerTimer = setTimeout(() => abort.abort(), 4000);
+      const onAbort = () => consumer.close().catch(() => {});
+      abort.signal.addEventListener('abort', onAbort, { once: true });
+      try {
+        await Promise.race([consumer.waitUntilReady(), new Promise((_, reject) =>
+          abort.signal.addEventListener('abort', () => reject(new Error('Local broker unavailable')), { once: true }))]);
+      } finally {
+        clearTimeout(brokerTimer);
+        abort.signal.removeEventListener('abort', onAbort);
+      }
     }
-    const outbox = outboxRepository(dispatchPool, approved);
-    pump = dispatcher(outbox, generationQueue(redis, prefix, undefined, brokerPort),
+    const outbox = dispatching ? outboxRepository(dispatchPool, approved) : undefined;
+    if (dispatching) pump = dispatcher(outbox, generationQueue(redis, prefix, undefined, brokerPort),
       () => Promise.reject(new Error('Independent verification required')), outcome => report(outcome), {
         verifyExecution: createExecutionAuthorizer(verifier, ledger.authority, dispatchPermission, 'dispatch', approved)
       });
     if (!daily) {
-      const duration = Math.min(dispatch.expiresAt, execution.expiresAt) - Date.now();
+      const duration = Math.min(dispatch?.expiresAt ?? Infinity, execution?.expiresAt ?? Infinity) - Date.now();
       if (duration <= 0) throw new Error('Local execution window expired');
       expiryTimer = setTimeout(() => {
         report('P9_PERMISSION_EXPIRED');
@@ -217,25 +226,27 @@ export async function startLocalGeneration(env, report = () => {}, { determinist
     // Redis may have acknowledged delivery before a claimant exited. Recover
     // only expired leases from the approved conversation, through the same
     // authorization and single-invocation fences as normal delivery.
-    async function recoverExpiredLeases() {
+    async function recoverGenerationState() {
       while (!abort.signal.aborted) {
         try {
-          const { rows } = await workerPool.query(`SELECT g.id,g."deadlineAt"<=clock_timestamp() AS expired
-            FROM public."GenerationAttempt" g
-            JOIN public."Conversation" c ON c.id=g."conversationId"
-            JOIN public."Idea" i ON i.id=c."ideaId"
-            JOIN public."UsageLedger" u ON u."reservationId"=g.id AND u."accountId"=i."ownerId"
-            WHERE ($1::uuid IS NULL OR c.id=$1) AND i."ownerId"=$2 AND u.unit='tokens' AND u."operationType"=$3
-              AND (g."leaseUntil" IS NULL OR g."leaseUntil"<=clock_timestamp())
-              AND (g.status='RUNNING' OR
-                (g.status IN ('PENDING','CANCEL_REQUESTED') AND g."deadlineAt"<=clock_timestamp()))
-            ORDER BY g."leaseUntil",g.id LIMIT 4`, [approved.conversationId ?? null, approved.accountId, budget?.operationType ?? 'generation']);
-          for (const row of rows) {
-            if (abort.signal.aborted) break;
-            if (row.expired) await work.expireMetered(row.id, approved);
-            else await worker.recover([row.id]);
+          if (consuming) {
+            const { rows } = await workerPool.query(`SELECT g.id,g."deadlineAt"<=clock_timestamp() AS expired
+              FROM public."GenerationAttempt" g
+              JOIN public."Conversation" c ON c.id=g."conversationId"
+              JOIN public."Idea" i ON i.id=c."ideaId"
+              JOIN public."UsageLedger" u ON u."reservationId"=g.id AND u."accountId"=i."ownerId"
+              WHERE ($1::uuid IS NULL OR c.id=$1) AND i."ownerId"=$2 AND u.unit='tokens' AND u."operationType"=$3
+                AND (g."leaseUntil" IS NULL OR g."leaseUntil"<=clock_timestamp())
+                AND (g.status='RUNNING' OR
+                  (g.status IN ('PENDING','CANCEL_REQUESTED') AND g."deadlineAt"<=clock_timestamp()))
+              ORDER BY g."leaseUntil",g.id LIMIT 4`, [approved.conversationId ?? null, approved.accountId, budget?.operationType ?? 'generation']);
+            for (const row of rows) {
+              if (abort.signal.aborted) break;
+              if (row.expired) await work.expireMetered(row.id, approved);
+              else await worker.recover([row.id]);
+            }
           }
-          if (!abort.signal.aborted) {
+          if (dispatching && !abort.signal.aborted) {
             const published = await outbox.publishedCandidates();
             if (published.length) await pump.reconcile(published);
           }
@@ -245,8 +256,9 @@ export async function startLocalGeneration(env, report = () => {}, { determinist
         });
       }
     }
-    running = Promise.all([pump.run(abort.signal), recoverExpiredLeases()]);
+    running = Promise.all([pump?.run(abort.signal), recoverGenerationState()]);
     report(daily ? 'DEV_LOCAL_READY' : 'P9_LOCAL_READY');
+    process.send?.({ type: 'ready', role });
     return { close, finished: running };
   } catch (error) {
     try { await close(); } catch { report('P9_SHUTDOWN_FAILED'); }
@@ -257,23 +269,37 @@ export async function startLocalGeneration(env, report = () => {}, { determinist
 /** Keep startup, loop failures, and resource cleanup observable without leaking configuration. */
 export async function runLocalGeneration(start, report) {
   let runtime;
-  const stop = () => { if (runtime) void runtime.close().catch(() => {}); };
+  let stopping = false;
+  const stop = () => { stopping = true; if (runtime) void runtime.close().catch(() => {}); };
+  const onMessage = message => { if (message?.type === 'shutdown') stop(); };
+  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, stop);
+  process.on('message', onMessage);
+  process.once('disconnect', stop);
   try {
     runtime = await start();
-    for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, stop);
+    if (stopping) await runtime.close();
     await runtime.finished;
   } catch {
     report(runtime ? 'P9_RUNTIME_FAILED' : 'P9_LOCAL_STARTUP_DENIED');
   } finally {
     for (const signal of ['SIGINT', 'SIGTERM']) process.removeListener(signal, stop);
+    process.removeListener('message', onMessage);
+    process.removeListener('disconnect', stop);
     try { await runtime?.close(); }
     catch { report('P9_SHUTDOWN_FAILED'); }
+    if (process.connected) process.disconnect();
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  await runLocalGeneration(() => startLocalGeneration(process.env, event => console.log(JSON.stringify({ event }))), event => {
-    console.error(JSON.stringify({ event }));
+/** Both executable entry points share policy, composition and lifecycle. */
+export async function runGenerationProcess(role) {
+  await runLocalGeneration(() => startLocalGeneration(process.env,
+    event => console.log(JSON.stringify({ event, role })), { role }), event => {
+    console.error(JSON.stringify({ event, role }));
     process.exitCode = 1;
   });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await runGenerationProcess('combined');
 }

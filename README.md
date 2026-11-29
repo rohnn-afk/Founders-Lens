@@ -21,7 +21,7 @@ Product and engineering documents:
 
 ## API reference
 
-Start the API with `npm run dev:api`. Swagger UI is at [http://127.0.0.1:3001/docs](http://127.0.0.1:3001/docs), and the OpenAPI 3.1 document is at [http://127.0.0.1:3001/openapi.json](http://127.0.0.1:3001/openapi.json). The default local shell shows health routes. A workspace runtime adds its admitted operations at startup.
+Start the application with `npm run dev`. Swagger UI is at [http://127.0.0.1:3001/docs](http://127.0.0.1:3001/docs), and the OpenAPI 3.1 document is at [http://127.0.0.1:3001/openapi.json](http://127.0.0.1:3001/openapi.json). The workspace runtime adds its admitted operations at startup.
 
 See the [API authentication guide](apps/api/API-AUTHENTICATION.md) for the signed-in developer workflow and documentation modes. See [Deployment](DEPLOYMENT.md) for the staging URLs and release gates.
 
@@ -41,6 +41,8 @@ Before the first run, start Docker Desktop with the `desktop-linux` context sele
 npm.cmd run dev:status
 npm.cmd run dev:stop
 ```
+
+The launcher watches API, dispatcher and worker TypeScript with the installed compiler. After a successful build it gracefully restarts the backend group; type errors keep the last successful processes running until corrected. Next.js handles frontend updates. `dev:status` follows the current process IDs across restarts. Use `dev:stop` for clean shutdown on Windows; it closes backend resources before stopping the persistent Compose services. The compiled dispatcher publishes and reconciles outbox events; the compiled worker consumes generation jobs and recovers expired leases. Their normal `start` commands require explicit local admission and reject hosted activation.
 
 The P6 and P9 acceptance environments remain separate. Use `scripts/acceptance/local-generation.md` and `scripts/acceptance/offline-generation.mjs` when you need signed operator-key acceptance coverage; do not reuse their databases, volumes, manifests or keys for daily development.
 

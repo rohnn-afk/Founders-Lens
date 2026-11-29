@@ -59,7 +59,7 @@ from the repository root and start the web server in its own terminal.
 
 ```powershell
 docker start fl-p9-offline-acceptance-primary-1 fl-p9-offline-acceptance-authority-1 fl-p9-offline-acceptance-redis-1
-npm.cmd run dev:web
+node scripts/runtime/next-cli.mjs dev --hostname 127.0.0.1
 ```
 
 In the operator terminal, use the existing local P6 key paths and invoke

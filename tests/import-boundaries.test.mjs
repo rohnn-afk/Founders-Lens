@@ -112,7 +112,12 @@ test('application imports remain inside their own workspace and browser-safe dep
       for (const specifier of imports) {
         if (specifier.startsWith('.')) {
           const target = path.resolve(path.dirname(file), specifier);
-          assert.ok(target.startsWith(appRoot + path.sep), `Cross-workspace import in ${file}: ${specifier}`);
+          // Only process entry points may delegate to the existing cross-workspace
+          // composition root. Domain, persistence and transport stay isolated.
+          const compositionEntry = ['worker', 'dispatcher'].includes(app) &&
+            path.relative(appRoot, file) === path.join('src', 'main.ts') &&
+            target === path.join(root, 'scripts', 'runtime', 'local-generation-runtime.mjs');
+          assert.ok(compositionEntry || target.startsWith(appRoot + path.sep), `Cross-workspace import in ${file}: ${specifier}`);
         } else if (!specifier.startsWith('node:')) {
           const packageName = specifier.startsWith('@') ? specifier.split('/').slice(0, 2).join('/') : specifier.split('/')[0];
           assert.ok(manifest.dependencies?.[packageName], `Undeclared runtime dependency ${specifier} in ${file}`);

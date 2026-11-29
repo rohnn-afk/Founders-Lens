@@ -19,6 +19,21 @@ test('launcher reports loop failure and executes shutdown in finally', async () 
   assert.deepEqual(calls, ['P9_LOCAL_STARTUP_DENIED']);
 });
 
+test('shutdown during generation startup is retained until resources can close', async () => {
+  let started, finish;
+  const finished = new Promise(resolve => { finish = resolve; });
+  const events = [];
+  let closing;
+  const running = runLocalGeneration(() => new Promise(resolve => { started = resolve; }), event => events.push(event));
+  process.emit('message', { type: 'shutdown' });
+  started({ finished, close() {
+    closing ??= Promise.resolve().then(() => { events.push('closed'); finish(); });
+    return closing;
+  } });
+  await running;
+  assert.deepEqual(events, ['closed']);
+});
+
 test('P9 offline signing binds all purposes to one verified inventory and recovery run', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'p9-signing-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));

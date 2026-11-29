@@ -30,7 +30,7 @@ function shutdownBridge() {
       process.send({ type: 'shutdown-observed', pid: process.pid, signal: observedSignal, nonce, handlerCount },
         (error) => {
           if (error) throw error;
-          process.disconnect();
+          if (process.connected) process.disconnect();
         });
     });
     if (process.platform === 'win32') process.emit(signal, signal);
@@ -124,7 +124,7 @@ test('API binds loopback, is live, remains unready, and exposes no business rout
   assert.equal((await fetch(origin + '/health/ready')).status, 503);
   assert.equal((await fetch(origin + '/api/v1/ideas', { method: 'POST' })).status, 404);
   await stop(api, 'SIGTERM');
-  assert.match(api.output(), /API shell stopped\./);
+  assert.match(api.output(), /API stopped\./);
   assert.doesNotMatch(api.output(), /m01-private-canary|m01-secret-canary/);
 });
 
@@ -137,15 +137,13 @@ test('invalid API configuration fails without disclosing its value', { timeout: 
 });
 
 for (const app of ['worker', 'dispatcher']) {
-  for (const signal of ['SIGINT', 'SIGTERM']) {
-    test(`${app} independently starts and shuts down through ${signal}`, { timeout: 15_000 }, async (t) => {
-      const shell = start(t, `apps/${app}/dist/main.js`);
-      await until(() => shell.output().includes('shell started;'), `${app} startup`, shell.output);
-      assert.equal(shell.child.exitCode, null);
-      await stop(shell, signal);
-      assert.match(shell.output(), /shell stopped\./);
-    });
-  }
+  test(`${app} rejects absent local admission instead of running an inert shell`, { timeout: 15_000 }, async (t) => {
+    const runtime = start(t, `apps/${app}/dist/main.js`, [], { FL_P9_LOCAL_RUNTIME: '',
+      FL_DEPLOYMENT: '', DATABASE_URL: 'private-startup-canary' });
+    assert.equal((await runtime.exited).code, 1);
+    assert.match(runtime.output(), /P9_LOCAL_STARTUP_DENIED/);
+    assert.doesNotMatch(runtime.output(), /private-startup-canary|shell started/);
+  });
 }
 
 test('production web renders the public entry and gates the workspace without Clerk configuration', { timeout: 60_000 }, async (t) => {

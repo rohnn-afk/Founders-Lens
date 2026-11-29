@@ -54,7 +54,8 @@ async function startApi(localPort: number) {
   const server = createApp(local?.router, readiness, docs).listen(staging?.port ?? localPort, staging?.bindHost ?? '127.0.0.1', () => {
     const address = server.address();
     if (address && typeof address !== 'string') {
-      logLifecycle('api_listening', `API shell listening on http://127.0.0.1:${address.port}`, false, address.port);
+      logLifecycle('api_listening', `API listening on http://127.0.0.1:${address.port}`, false, address.port);
+      process.send?.({ type: 'ready', role: 'api' });
     }
   });
   server.on('error', async () => {
@@ -80,9 +81,14 @@ async function startApi(localPort: number) {
       const closed = await local?.close().then(() => true, () => false);
       const failed = forced || Boolean(error) || closed === false;
       process.exitCode = failed ? 1 : 0;
-      logLifecycle(failed ? 'api_shutdown_incomplete' : 'api_stopped', 'API shell stopped.', failed);
+      logLifecycle(failed ? 'api_shutdown_incomplete' : 'api_stopped', 'API stopped.', failed);
+      if (process.connected) process.disconnect();
     });
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
+  process.on('message', (message: unknown) => {
+    if (typeof message === 'object' && message !== null && 'type' in message && message.type === 'shutdown') shutdown();
+  });
+  process.once('disconnect', shutdown);
 }
