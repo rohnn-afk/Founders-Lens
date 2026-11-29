@@ -22,7 +22,9 @@ const require = createRequire(import.meta.url);
 function shutdownBridge() {
   process.once('message', (message) => {
     const { type, pid, signal, nonce } = message;
-    if (type !== 'shutdown' || pid !== process.pid || typeof nonce !== 'string' ||
+    // Keep the signal probe distinct from the application's real IPC shutdown.
+    // Otherwise IPC can close the API before POSIX delivers the observed signal.
+    if (type !== 'test-shutdown-signal' || pid !== process.pid || typeof nonce !== 'string' ||
       !['SIGINT', 'SIGTERM'].includes(signal)) throw new Error('Invalid shutdown request.');
     const handlerCount = process.listenerCount(signal);
     if (handlerCount === 0) throw new Error('No application shutdown handler.');
@@ -85,7 +87,7 @@ async function stop(processHandle, signal, { nextSignalExit = false } = {}) {
   assert.equal(processHandle.child.signalCode, null);
   const nonce = randomUUID();
   await new Promise((resolve, reject) => {
-    processHandle.child.send({ type: 'shutdown', pid: processHandle.child.pid, signal, nonce },
+    processHandle.child.send({ type: 'test-shutdown-signal', pid: processHandle.child.pid, signal, nonce },
       (error) => error ? reject(error) : resolve());
   });
   const receipt = await until(() => processHandle.shutdowns.get(nonce),
