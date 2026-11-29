@@ -2,6 +2,10 @@
 
 Reviewed 2026-11-29. Local validation only; no release approval or exception change.
 
+Implementation: `1e23818`. The builder and runtime both execute Node 24.22.3 on Debian Trixie/glibc for linux/amd64. Prisma Client/adapter-pg 7.10.1 and pg use the JavaScript/WASM query path; no native `.node` addon was found in the prior runtime inventory. The final container smoke loads the generated Prisma client and adapter. Prisma CLI, TypeScript and Next are absent. The upstream runtime supplies its CA bundle and required C/C++ libraries.
+
+Runtime inspection confirms embedded OpenSSL 3.5.9 with `node_shared_openssl=false`, plus Debian libssl3t64 3.5.9-1~deb13u1. Updating the Debian package alone cannot fix Node's embedded copy. Release is blocked by CVE-2026-107494 and CVE-2026-124709 in the Debian package and the unapproved changed runtime fingerprint. Upstream OpenSSL schedules 3.5.10 fixes for December 1, 2026; Debian currently lists the Trixie fixes as postponed. Recheck both maintained Node and Debian/Distroless releases before promotion. Sources: [OpenSSL advisory](https://openssl-library.org/news/secadv/20261124.txt), [Debian tracker](https://security-tracker.debian.org/tracker/CVE-2026-107494).
+
 Use upstream Distroless Node 24, pinned to index digest `675c532423b908f9e56f9d60a4e62309b63cd2a3175acb90a46b96f7ee68e121`. Its signature verified against `keyless@distroless.iam.gserviceaccount.com`, issuer `https://accounts.google.com`. Retain the pinned official Node slim builder and non-root UID 1000 runtime.
 
 Both candidates compiled the same API and started. Initial equal-dependency builds measured 823,151,540 bytes for Node slim and 703,208,251 for Distroless; the first workspace install retained root build tools in both candidates. After excluding root development requirements with supported `npm pkg delete devDependencies` and `npm ci --workspace` options, the selected Distroless image measured 385,789,776 bytes unpacked. The committed lockfile is never rewritten. Final slim size was not remeasured; the initial comparison is not a production footprint claim.
