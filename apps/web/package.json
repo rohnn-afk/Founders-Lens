@@ -9,13 +9,13 @@
     "typecheck": "node ../../scripts/runtime/next-cli.mjs typegen && tsc --noEmit"
   },
   "dependencies": {
-    "@clerk/nextjs": "7.10.7",
+    "@clerk/nextjs": "7.10.10",
     "next": "16.4.6",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0"
   }
 }
