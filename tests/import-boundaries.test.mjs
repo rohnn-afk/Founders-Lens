@@ -60,7 +60,7 @@ function inspect(file, text) {
 }
 
 const stagingEnvironment = new Map([
-  ['next.config.ts', new Set(['FL_PUBLIC_DEMO'])],
+  ['next.config.ts', new Set(['FL_PUBLIC_DEMO', 'FL_WEB_STANDALONE'])],
   ['app-mode.ts', new Set(['FL_WEB_BUILD_MODE'])],
   ['app/demo.tsx', new Set(['RENDER_EXTERNAL_URL'])],
   ['features/workspace/endpoints.ts', new Set(['NEXT_PUBLIC_FL_WEB_ORIGIN', 'NEXT_PUBLIC_FL_API_ORIGIN'])],
@@ -172,4 +172,12 @@ test('demo configuration allows only the build toggle, derived mode and public R
     assert.throws(() => assertWebBoundary(file, inspect(file, 'const value = process.env.CLERK_SECRET_KEY;')),
       /Unauthorized configuration/);
   }
+});
+
+test('standalone packaging flag is limited to the Next.js server configuration', () => {
+  assertWebBoundary('next.config.ts', inspect('next.config.ts',
+    'const standalone = process.env.FL_WEB_STANDALONE === "1";'));
+  assert.throws(() => assertWebBoundary('features/workspace/endpoints.ts',
+    inspect('features/workspace/endpoints.ts', 'const standalone = process.env.FL_WEB_STANDALONE;')),
+  /Unauthorized configuration/);
 });

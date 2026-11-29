@@ -106,6 +106,12 @@ jobs:
           NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${{ vars.FL_STAGING_CLERK_PUBLISHABLE_KEY }}
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=$(node -p "'pk_test_' + Buffer.from('fixture.clerk.accounts.dev\$').toString('base64url')")
+            export NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
+          else
+            test -n "$NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY"
+          fi
           context=$(mktemp -d)
           trap 'rm -rf "$context"' EXIT
           git archive "$GITHUB_SHA" | tar -xf - -C "$context"
