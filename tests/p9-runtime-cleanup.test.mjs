@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { runLocalGeneration } from '../scripts/p9-local-runtime.mjs';
+import { runLocalGeneration } from '../scripts/runtime/local-generation-runtime.mjs';
 import { signP9Clearances } from './fixtures/p6-local-operator.mjs';
 
 test('launcher reports loop failure and executes shutdown in finally', async () => {

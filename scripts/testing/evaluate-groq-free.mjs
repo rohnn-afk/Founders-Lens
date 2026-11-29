@@ -1,12 +1,12 @@
 // Only checked-in synthetic prompts can reach the evaluation transport.
 import { readFile } from 'node:fs/promises';
 import { parseEnv } from 'node:util';
-import { founderPrompt } from '../apps/worker/dist/founder-provider.js';
-import { freeGroqPolicy } from '../apps/worker/dist/groq-free-policy.js';
-import { openGroqFreeQuota } from '../apps/worker/dist/groq-free-quota.js';
-import { groqFounderProvider } from '../apps/worker/dist/groq-provider.js';
+import { founderPrompt } from '../../apps/worker/dist/founder-provider.js';
+import { freeGroqPolicy } from '../../apps/worker/dist/groq-free-policy.js';
+import { openGroqFreeQuota } from '../../apps/worker/dist/groq-free-quota.js';
+import { groqFounderProvider } from '../../apps/worker/dist/groq-provider.js';
 
-const read = path => readFile(new URL('../' + path, import.meta.url), 'utf8');
+const read = path => readFile(new URL('../../' + path, import.meta.url), 'utf8');
 export async function evaluateSyntheticCase(entry, provider) {
   const turn = (text, id) => ({ id: String(id), text, truncated: false });
   const previous = (entry.previous ?? []).map((text, index) => ({ user: turn(text, index) }));

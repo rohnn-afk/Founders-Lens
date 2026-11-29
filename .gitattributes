@@ -8,6 +8,6 @@
 /Docs/lld/01-database/constraints/guards.sql text eol=lf
 
 # Keep Docker release scripts usable with Bash on Windows.
-/scripts/build-api-image.sh text eol=lf
-/scripts/smoke-api-image.sh text eol=lf
-/scripts/publish-staging-image.sh text eol=lf
+/scripts/deployment/build-api-image.sh text eol=lf
+/scripts/testing/smoke-api-image.sh text eol=lf
+/scripts/deployment/publish-staging-image.sh text eol=lf

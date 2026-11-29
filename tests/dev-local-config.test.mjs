@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { loadDevConfig } from '../scripts/dev-local-config.mjs';
-import { startDaily } from '../scripts/docker-local.mjs';
+import { loadDevConfig } from '../scripts/development/local-config.mjs';
+import { startDaily } from '../scripts/development/docker-projects.mjs';
 
 test('daily configuration rejects hosted, production and public-demo activation before reading credentials', async () => {
   for (const environment of [{ NODE_ENV: 'production' }, { FL_DEPLOYMENT: 'staging' },

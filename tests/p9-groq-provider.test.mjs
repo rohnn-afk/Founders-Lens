@@ -4,7 +4,7 @@ import test from 'node:test';
 import { founderInstructions, founderPromptVersion } from '../apps/worker/dist/founder-provider.js';
 import { groqFounderProvider } from '../apps/worker/dist/groq-provider.js';
 import { freeGroqPolicy } from '../apps/worker/dist/groq-free-policy.js';
-import { evaluateSyntheticCase } from '../scripts/evaluate-groq-free.mjs';
+import { evaluateSyntheticCase } from '../scripts/testing/evaluate-groq-free.mjs';
 
 const key = 'gsk_' + 'offline_synthetic_fixture';
 const prompt = { version: founderPromptVersion, data: '{"recent":[],"current":"Synthetic founder turn"}' };
@@ -23,7 +23,7 @@ test('synthetic Groq evaluation sends prior turns and separates invalid output f
 });
 
 test('live Groq evaluation requires an explicit case before loading credentials', () => {
-  const result = spawnSync(process.execPath, ['scripts/evaluate-groq-free.mjs', '--live'], { encoding: 'utf8' });
+  const result = spawnSync(process.execPath, ['scripts/testing/evaluate-groq-free.mjs', '--live'], { encoding: 'utf8' });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /requires one case ID/);
   assert.equal(result.stdout, '');

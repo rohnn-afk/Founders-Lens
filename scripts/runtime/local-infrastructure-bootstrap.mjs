@@ -9,9 +9,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { parseEnv } from 'node:util';
 import pg from 'pg';
 import { Redis } from 'ioredis';
-import { p9AcceptanceTarget, p9RecheckTarget, p9OfflineTarget, devLocalTarget } from '../tests/fixtures/p9-targets.mjs';
-import { createSuppressionLedger } from '../apps/api/dist/security/suppression-ledger.js';
-import { DOCKER_PROJECTS } from './docker-local.mjs';
+import { p9AcceptanceTarget, p9RecheckTarget, p9OfflineTarget, devLocalTarget } from '../../tests/fixtures/p9-targets.mjs';
+import { createSuppressionLedger } from '../../apps/api/dist/security/suppression-ledger.js';
+import { DOCKER_PROJECTS } from '../development/docker-projects.mjs';
 
 const recheck = process.env.FL_P9_CEDAR_ACCEPTANCE === '2';
 const dev = process.argv.includes('--dev');
@@ -157,7 +157,7 @@ try {
     await primary.query((await readFile(grants, 'utf8')).replaceAll('founders_lens_p6_local', target.database));
   }
   await primary.query(`GRANT CONNECT ON DATABASE ${target.database} TO fl_p9_submit, fl_p9_dispatch, fl_p9_worker, fl_p9_context_verifier`);
-  await primary.query(await readFile('scripts/p9-local-runtime-grants.sql', 'utf8'));
+  await primary.query(await readFile('scripts/database/local-generation-grants.sql', 'utf8'));
   await primary.query('ALTER ROLE fl_p6_provision NOLOGIN PASSWORD NULL');
   await authority.query(`REVOKE CONNECT, TEMPORARY ON DATABASE postgres,template1 FROM PUBLIC;
     GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO ledger_reader`);

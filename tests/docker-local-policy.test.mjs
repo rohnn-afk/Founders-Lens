@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { classifyProject, DOCKER_PROJECTS } from '../scripts/docker-local.mjs';
+import { classifyProject, DOCKER_PROJECTS } from '../scripts/development/docker-projects.mjs';
 
 test('Docker lifecycle protects persistent local and acceptance projects', () => {
   for (const project of Object.values(DOCKER_PROJECTS)) {

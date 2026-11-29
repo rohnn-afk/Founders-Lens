@@ -34,7 +34,7 @@ import { WorkspaceService } from './service.js';
 const localOrigin = 'http://127.0.0.1:3000';
 
 /** Limit local browser access to the exact configured ideas endpoint and methods. */
-export function workspaceIdeasCors(allowCreate: boolean, conversations?: { create: boolean; save: boolean },
+export function workspaceCors(allowCreate: boolean, conversations?: { create: boolean; save: boolean },
   generationConversation?: string | true, origin = localOrigin, allowEdit = false): RequestHandler {
   const editEnabled = allowEdit && origin === localOrigin;
   return (request, response, next) => {
@@ -94,7 +94,7 @@ export function workspaceIdeasCors(allowCreate: boolean, conversations?: { creat
 }
 
 /** Open the fixed P6 read endpoints and validate signed clearance before mounting. */
-export async function localReadOnlyWorkspace(env: NodeJS.ProcessEnv) {
+export async function localWorkspaceComposition(env: NodeJS.ProcessEnv) {
   const origin = localOrigin;
   if (env['FL_P6_READ_ONLY'] !== '1' || env['NODE_ENV'] === 'production') return;
   const isolated = env['FL_P9_ISOLATED'] === '1';
@@ -262,7 +262,7 @@ export async function localReadOnlyWorkspace(env: NodeJS.ProcessEnv) {
       }
     }
     const router = Router();
-    router.use(workspaceIdeasCors(Boolean(create), conversations && { create: Boolean(conversations.create), save: Boolean(conversations.save) },
+    router.use(workspaceCors(Boolean(create), conversations && { create: Boolean(conversations.create), save: Boolean(conversations.save) },
       generationConversation, origin, Boolean(edit)));
     const authenticate = async (request: Request) => {
       const verified = await clerk.authenticate(request.headers, request.rawHeaders);

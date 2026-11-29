@@ -42,7 +42,7 @@ import { generationConsumer } from '../apps/worker/dist/generation-consumer.js';
 import { createExecutionAuthorizer } from '../apps/api/dist/generation/execution-scope.js';
 import { createSuppressionLedger } from '../apps/api/dist/security/suppression-ledger.js';
 import { createRuntimeRecoveryClearance } from '../apps/api/dist/privacy/runtime-recovery-clearance.js';
-import { startLocalGeneration } from '../scripts/p9-local-runtime.mjs';
+import { startLocalGeneration } from '../scripts/runtime/local-generation-runtime.mjs';
 
 const require = createRequire(new URL('../apps/api/package.json', import.meta.url));
 const express = require('express');
@@ -440,7 +440,7 @@ async function postgres(id, run, credentials) {
         INSERT (id,"ideaId",title,status,"metadataVersion","proactiveResearch","nextSequence","createdAt","updatedAt")
         ON "Conversation" TO ${roles.api};
     `);
-    if (!browserMode) await admin.query(await readFile('scripts/p9-local-runtime-grants.sql', 'utf8'));
+    if (!browserMode) await admin.query(await readFile('scripts/database/local-generation-grants.sql', 'utf8'));
     await admin.query(await readFile('tests/m05-t02-bootstrap.sql', 'utf8'));
     // Prove that the baseline and earlier test grants expose no context reader.
     const worker = restrictedPool('worker', credentials);
@@ -870,7 +870,7 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
           WHERE "attemptId"=$1`, [id])).rows[0].responseId, observation.responseId);
       } else if (p9Fault === 'crash') {
         const child = spawn(process.execPath, ['--input-type=module', '-e', `
-          import { startLocalGeneration } from './scripts/p9-local-runtime.mjs';
+          import { startLocalGeneration } from './scripts/runtime/local-generation-runtime.mjs';
           const runtime = await startLocalGeneration(process.env, () => {}, { deterministicProvider: {
             async generate() {
               console.log('OFFLINE_PROVIDER_ENTERED');

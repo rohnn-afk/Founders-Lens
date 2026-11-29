@@ -10,7 +10,7 @@ import { WorkspaceCursor } from '../apps/api/dist/workspace/contracts.js';
 import { WorkspaceRepository } from '../apps/api/dist/workspace/repository.js';
 import { WorkspaceService } from '../apps/api/dist/workspace/service.js';
 import { workspaceIdeaListRoutes, workspaceRoutes } from '../apps/api/dist/workspace/routes.js';
-import { workspaceIdeasCors } from '../apps/api/dist/workspace/read-only-composition.js';
+import { workspaceCors } from '../apps/api/dist/workspace/local-composition.js';
 
 test('workspace HTTP and PostgreSQL behavior', { skip: !process.argv.includes('--live'), timeout: 60_000 }, async t => {
   const values = await settings();
@@ -87,7 +87,7 @@ test('workspace HTTP and PostgreSQL behavior', { skip: !process.argv.includes('-
     let deadline = Infinity;
     const local = express();
     const router = express.Router();
-    router.use(workspaceIdeasCors(false, undefined, undefined, undefined, true));
+    router.use(workspaceCors(false, undefined, undefined, undefined, true));
     router.use(workspaceIdeaListRoutes(service, async req => req.get('Authorization') === 'Bearer bob' ? principals[1] :
       req.get('Authorization') === 'Bearer alice' ? principals[0] : undefined, undefined,
     { patchIdea: (principal, id, match, body) => service.patchIdea(principal, id, match, body, async () => deadline) }));

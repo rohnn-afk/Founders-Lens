@@ -45,7 +45,7 @@ jobs:
         env:
           FL_PUBLIC_DEMO: 'true'
         run: |
-          node scripts/next.mjs build --webpack
+          node scripts/runtime/next-cli.mjs build --webpack
           node --test tests/public-demo.integration.mjs
       - name: Pull disposable generation fixtures
         run: |
@@ -94,15 +94,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - run: bash scripts/build-api-image.sh "$GITHUB_SHA" founders-lens-api:ci
-      - run: bash scripts/smoke-api-image.sh founders-lens-api:ci "$GITHUB_SHA"
+      - run: bash scripts/deployment/build-api-image.sh "$GITHUB_SHA" founders-lens-api:ci
+      - run: bash scripts/testing/smoke-api-image.sh founders-lens-api:ci "$GITHUB_SHA"
       - name: Save tested image
         run: |
           mkdir release
           docker image inspect --format '{{.Id}}' founders-lens-api:ci > release/index-digest
           docker save --output release/api.tar founders-lens-api:ci
       - name: Scan image filesystem and configuration
-        run: bash scripts/scan-api-image.sh
+        run: bash scripts/security/scan-api-image.sh
       - name: Preserve scan diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -151,7 +151,7 @@ jobs:
       - name: Publish tested image and verify registry manifest
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/publish-staging-image.sh
+        run: bash scripts/deployment/publish-staging-image.sh
       - name: Preserve promotion scan diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -171,6 +171,6 @@ jobs:
         run: |
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/staging" --jq .object.sha)" = "$GITHUB_SHA"
           node -e 'const r = require("./release/scan-summary.json"); if (r.vulnerabilities.some(v => v.accepted) && !(Date.now() < Date.parse(r.exceptionExpiresAt))) process.exit(1)'
-          node scripts/render-deploy-staging.mjs release/manifest.json
+          node scripts/deployment/render-deploy-staging.mjs release/manifest.json
       - name: Verify deployed Swagger and OpenAPI
-        run: node scripts/smoke-staging-openapi.mjs
+        run: node scripts/testing/smoke-staging-openapi.mjs

@@ -12,19 +12,19 @@ import { WorkspaceCursor } from '../apps/api/dist/workspace/contracts.js';
 import { localConversationRoutes, workspaceIdeaListRoutes } from '../apps/api/dist/workspace/routes.js';
 import { WorkspaceService } from '../apps/api/dist/workspace/service.js';
 import { lockIdea } from '../apps/api/dist/workspace/repository.js';
-import { localReadOnlyWorkspace, workspaceIdeasCors } from '../apps/api/dist/workspace/read-only-composition.js';
+import { localWorkspaceComposition, workspaceCors } from '../apps/api/dist/workspace/local-composition.js';
 
 test('local composition requires opt-in, rejects production and fails closed with incomplete configuration', async () => {
-  assert.equal(await localReadOnlyWorkspace({}), undefined);
-  assert.equal(await localReadOnlyWorkspace({ NODE_ENV: 'production', FL_P6_READ_ONLY: '1' }), undefined);
-  await assert.rejects(localReadOnlyWorkspace({ FL_P6_READ_ONLY: '1' }), { code: 'DEPENDENCY_UNAVAILABLE' });
+  assert.equal(await localWorkspaceComposition({}), undefined);
+  assert.equal(await localWorkspaceComposition({ NODE_ENV: 'production', FL_P6_READ_ONLY: '1' }), undefined);
+  await assert.rejects(localWorkspaceComposition({ FL_P6_READ_ONLY: '1' }), { code: 'DEPENDENCY_UNAVAILABLE' });
 });
 
 test('P8 exposes conversation reads and approved POSTs without exposing generation admission', async t => {
   const ideaId = randomUUID(), conversationId = randomUUID(), submission = randomUUID();
   const app = express();
   let writes = 0;
-  app.use('/api/v1', workspaceIdeasCors(false, { create: true, save: true }), localConversationRoutes({
+  app.use('/api/v1', workspaceCors(false, { create: true, save: true }), localConversationRoutes({
     idea: async () => ({ id: ideaId }), conversations: async () => ({ items: [] }),
     conversation: async () => ({ id: conversationId, ideaId }), history: async () => ({ items: [] }),
     create: async () => { writes++; return { id: conversationId }; },
@@ -172,7 +172,7 @@ test('P7 ideas composition restricts POST and preflights to the enabled local sl
   for (const enabled of [false, true]) {
     const app = express();
     const created = { id: randomUUID(), version: 1 };
-    app.use('/api/v1', workspaceIdeasCors(enabled), workspaceIdeaListRoutes({ ideas: async () => ({ items: [] }) },
+    app.use('/api/v1', workspaceCors(enabled), workspaceIdeaListRoutes({ ideas: async () => ({ items: [] }) },
       async req => req.get('authorization') === 'Bearer fixture' ? principal : null,
       enabled ? { createIdea: async (caller, key, body) => {
         assert.equal(caller.localUserId, accountId);

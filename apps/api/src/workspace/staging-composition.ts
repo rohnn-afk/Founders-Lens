@@ -16,7 +16,7 @@ import { SubjectKeys } from '../security/subject-key.js';
 import { createSuppressionLedger } from '../security/suppression-ledger.js';
 import { WorkspaceCursor } from './contracts.js';
 import { localConversationOperations } from './local-conversations.js';
-import { workspaceIdeasCors } from './read-only-composition.js';
+import { workspaceCors } from './local-composition.js';
 import { WorkspaceRepository } from './repository.js';
 import { localConversationRoutes, workspaceIdeaListRoutes, type LocalConversationOperations } from './routes.js';
 import { WorkspaceService } from './service.js';
@@ -26,7 +26,7 @@ import { stagingDecisions } from './staging-decisions.js';
 export function stagingReadRoutes(origin: string, authenticate: (request: Request) => Promise<Principal>,
   ideas: Pick<WorkspaceService, 'ideas'>, reads: Pick<LocalConversationOperations, 'idea' | 'conversations' | 'conversation' | 'history'>) {
   const router = Router();
-  router.use(workspaceIdeasCors(false, { create: false, save: false }, undefined, origin));
+  router.use(workspaceCors(false, { create: false, save: false }, undefined, origin));
   mountDocumentedRouter(router, workspaceIdeaListRoutes(ideas, authenticate));
   const { idea, conversations, conversation, history } = reads;
   mountDocumentedRouter(router, localConversationRoutes({ idea, conversations, conversation, history }, authenticate));

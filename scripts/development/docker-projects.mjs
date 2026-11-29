@@ -87,7 +87,9 @@ export function projectStatus(project) {
     return value;
   }, {});
   return Object.freeze({ present: true, project, protected: entry.protected, disposable: entry.disposable,
-    containers: counts.container ?? 0, running: counts.running ?? 0, volumes: counts.volume ?? 0, networks: counts.network ?? 0 });
+    containers: counts.container ?? 0, running: counts.running ?? 0, volumes: counts.volume ?? 0, networks: counts.network ?? 0,
+    stoppedContainers: entry.resources.filter(resource => resource.kind === 'container' && resource.state !== 'running')
+      .map(resource => resource.name) });
 }
 function printAudit(result) {
   console.log(JSON.stringify(result, null, 2));

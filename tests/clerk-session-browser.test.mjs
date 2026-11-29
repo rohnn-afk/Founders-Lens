@@ -428,7 +428,7 @@ test(p9CedarReadiness ? 'P9 Cedar Desk read-only browser readiness' : p9Diagnose
 async function verifyCedarRecheckBrowser(t, context, evaluate, origin, identity) {
   const { signP9Clearances } = await import('./fixtures/p6-local-operator.mjs');
   const { createApp } = await import('../apps/api/dist/app.js');
-  const { localReadOnlyWorkspace } = await import('../apps/api/dist/workspace/read-only-composition.js');
+  const { localWorkspaceComposition } = await import('../apps/api/dist/workspace/local-composition.js');
   const load = async file => parseEnv(await readFile(file, 'utf8'));
   const { readSecondScope } = await import('./fixtures/p9-second-binding.mjs');
   const scope = await load('.env.p9-cedar-recheck-scope.local');
@@ -439,7 +439,7 @@ async function verifyCedarRecheckBrowser(t, context, evaluate, origin, identity)
   const dir = join(process.env.LOCALAPPDATA, 'FoundersLens', 'P6-Operator');
   const decisions = await signP9Clearances(context, join(dir, 'operator-ed25519-private.pem'),
     join(dir, 'operator-ed25519-public.pem'), 'approve-p9-isolated-runtime');
-  const local = await localReadOnlyWorkspace({
+  const local = await localWorkspaceComposition({
     ...await load('apps/web/.env.local'), ...await load('.env.p9-cedar-recheck-api.local'),
     ...await load('.env.p9-cedar-recheck-defaults.local'),
     FL_P6_OPERATOR_PUBLIC_KEY: decisions.FL_P6_OPERATOR_PUBLIC_KEY,

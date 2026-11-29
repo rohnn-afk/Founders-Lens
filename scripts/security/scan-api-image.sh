@@ -7,4 +7,4 @@ docker run --rm -v "$PWD/release:/release" \
   --format json --output /release/scan.json
 config_file=$(tar -xOf release/api.tar manifest.json | jq -er 'if length == 1 then .[0].Config else error("Expected one archived image") end')
 config_digest="sha256:$(tar -xOf release/api.tar "$config_file" | sha256sum | cut -d ' ' -f 1)"
-node scripts/check-image-scan.mjs release/scan.json release/scan-summary.json founders-lens-api:ci "$config_digest"
+node scripts/security/check-image-scan.mjs release/scan.json release/scan-summary.json founders-lens-api:ci "$config_digest"

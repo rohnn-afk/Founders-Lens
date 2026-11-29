@@ -574,7 +574,7 @@ test('runtime decision is invalidated by live PostgreSQL target and authority ch
     await primary.query('CREATE DATABASE founders_lens_staging');
     const staging = pool(primaryPort, 'founders_lens_staging', 'postgres', primaryPassword);
     await staging.query(await readFile('apps/api/prisma/migrations/0001_approved_baseline/migration.sql', 'utf8'));
-    await staging.query(await readFile('scripts/staging-read-grants.sql', 'utf8'));
+    await staging.query(await readFile('scripts/database/staging-read-grants.sql', 'utf8'));
     const session = await staging.connect();
     try {
       await session.query('SET ROLE fl_p8_conversations');

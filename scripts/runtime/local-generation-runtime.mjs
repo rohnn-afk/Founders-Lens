@@ -5,24 +5,24 @@ import { pathToFileURL } from 'node:url';
 import { readFile } from 'node:fs/promises';
 import { parseEnv } from 'node:util';
 import pg from 'pg';
-import { createExecutionAuthorizer, createContextGrantIssuer } from '../apps/api/dist/generation/execution-scope.js';
-import { createRuntimeRecoveryClearance } from '../apps/api/dist/privacy/runtime-recovery-clearance.js';
-import { createLocalDevelopmentClearance, localDevelopmentSelected } from '../apps/api/dist/privacy/local-development-clearance.js';
-import { createSuppressionLedger } from '../apps/api/dist/security/suppression-ledger.js';
-import { generationReservationTokens, localGenerationModel, localGenerationPolicy } from '../apps/api/dist/generation/local-policy.js';
-import { localDevelopmentEnabled, syntheticFreePrompts } from '../apps/api/dist/generation/local-runtime-config.js';
-import { isUuid } from '../apps/dispatcher/dist/config.js';
-import { dispatcher } from '../apps/dispatcher/dist/dispatch.js';
-import { generationQueue } from '../apps/dispatcher/dist/generation-queue.js';
-import { outboxRepository } from '../apps/dispatcher/dist/outbox-repository.js';
-import { deterministicFounderProvider, founderPrompt, geminiFounderProvider, syntheticOnlyProvider } from '../apps/worker/dist/founder-provider.js';
-import { groqFounderProvider } from '../apps/worker/dist/groq-provider.js';
-import { freeGroqPolicy } from '../apps/worker/dist/groq-free-policy.js';
-import { openGroqFreeQuota } from '../apps/worker/dist/groq-free-quota.js';
-import { generationConsumer } from '../apps/worker/dist/generation-consumer.js';
-import { generationRepository } from '../apps/worker/dist/generation-repository.js';
-import { generationWorker } from '../apps/worker/dist/generation-worker.js';
-import { leasedContextReader } from '../apps/worker/dist/leased-context-reader.js';
+import { createExecutionAuthorizer, createContextGrantIssuer } from '../../apps/api/dist/generation/execution-scope.js';
+import { createRuntimeRecoveryClearance } from '../../apps/api/dist/privacy/runtime-recovery-clearance.js';
+import { createLocalDevelopmentClearance, localDevelopmentSelected } from '../../apps/api/dist/privacy/local-development-clearance.js';
+import { createSuppressionLedger } from '../../apps/api/dist/security/suppression-ledger.js';
+import { generationReservationTokens, localGenerationModel, localGenerationPolicy } from '../../apps/api/dist/generation/local-policy.js';
+import { localDevelopmentEnabled, syntheticFreePrompts } from '../../apps/api/dist/generation/local-runtime-config.js';
+import { isUuid } from '../../apps/dispatcher/dist/config.js';
+import { dispatcher } from '../../apps/dispatcher/dist/dispatch.js';
+import { generationQueue } from '../../apps/dispatcher/dist/generation-queue.js';
+import { outboxRepository } from '../../apps/dispatcher/dist/outbox-repository.js';
+import { deterministicFounderProvider, founderPrompt, geminiFounderProvider, syntheticOnlyProvider } from '../../apps/worker/dist/founder-provider.js';
+import { groqFounderProvider } from '../../apps/worker/dist/groq-provider.js';
+import { freeGroqPolicy } from '../../apps/worker/dist/groq-free-policy.js';
+import { openGroqFreeQuota } from '../../apps/worker/dist/groq-free-quota.js';
+import { generationConsumer } from '../../apps/worker/dist/generation-consumer.js';
+import { generationRepository } from '../../apps/worker/dist/generation-repository.js';
+import { generationWorker } from '../../apps/worker/dist/generation-worker.js';
+import { leasedContextReader } from '../../apps/worker/dist/leased-context-reader.js';
 
 const identityQuery = `SELECT system_identifier::text || ':' || d.oid::text AS identity,
   session_user AS login, has_schema_privilege('public','CREATE') AS ddl,
@@ -86,7 +86,7 @@ export async function startLocalGeneration(env, report = () => {}, { determinist
     requestsPerMinute: required('FL_P9_REQUESTS_PER_MINUTE'), maximumAdmissions: required('FL_P9_MAX_ADMISSIONS'),
     ...approved, ...(!offlineDevelopment && { syntheticTextSha256: textHash })
   }, offlineDevelopment, free, daily).policy : undefined;
-  const groqKey = groq || free ? parseEnv(await readFile(new URL('../.env.p9-groq-worker.local', import.meta.url), 'utf8')).GROQ_API_KEY : undefined;
+  const groqKey = groq || free ? parseEnv(await readFile(new URL('../../.env.p9-groq-worker.local', import.meta.url), 'utf8')).GROQ_API_KEY : undefined;
   const fallback = textHash ? syntheticOnlyProvider(gemini ? geminiFounderProvider(env, undefined, report)
     : groq ? groqFounderProvider(groqKey, undefined, report) : deterministicProvider ?? deterministicFounderProvider(), textHash)
     : deterministicFounderProvider({ contextual: true });

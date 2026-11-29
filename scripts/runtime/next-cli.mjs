@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 // works across shells. Inherited I/O keeps Next's output visible to callers.
 const require = createRequire(import.meta.url);
 const child = spawn(process.execPath, [require.resolve('next/dist/bin/next'), ...process.argv.slice(2)], {
-  cwd: fileURLToPath(new URL('../apps/web/', import.meta.url)),
+  cwd: fileURLToPath(new URL('../../apps/web/', import.meta.url)),
   env: { ...process.env, NEXT_TELEMETRY_DISABLED: '1' },
   stdio: 'inherit'
 });

@@ -6,7 +6,7 @@ import { stagingConfig } from './workspace/staging-config.js';
 import { stagingWorkspace } from './workspace/staging-composition.js';
 import { createApp } from './app.js';
 import { documentationMode } from './documentation/ui.js';
-import { localReadOnlyWorkspace } from './workspace/read-only-composition.js';
+import { localWorkspaceComposition } from './workspace/local-composition.js';
 
 const config = z.object({
   port: z.coerce.number().int().min(0).max(65535).default(3001)
@@ -38,7 +38,7 @@ async function startApi(localPort: number) {
   const docs = documentationMode(process.env);
   const staging = deployment === 'staging' ? stagingConfig(process.env) : undefined;
   const hosted = staging && await stagingWorkspace(process.env, staging);
-  const local = hosted ?? await localReadOnlyWorkspace(process.env).catch(error => {
+  const local = hosted ?? await localWorkspaceComposition(process.env).catch(error => {
     if (process.env['FL_P9_OFFLINE_ACCEPTANCE'] === '1' || process.env['FL_DEV_LOCAL_POLICY'] !== undefined) throw error;
     console.error('Local workspace clearance unavailable.');
     return undefined;

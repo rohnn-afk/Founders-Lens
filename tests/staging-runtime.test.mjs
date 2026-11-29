@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import test from 'node:test';
 import { createApp } from '../apps/api/dist/app.js';
 import { stagingConfig, stagingConnectionTimeout } from '../apps/api/dist/workspace/staging-config.js';
-import { workspaceIdeasCors } from '../apps/api/dist/workspace/read-only-composition.js';
+import { workspaceCors } from '../apps/api/dist/workspace/local-composition.js';
 import { localConversationRoutes, workspaceIdeaListRoutes } from '../apps/api/dist/workspace/routes.js';
 import { WorkspaceError } from '../apps/api/dist/workspace/contracts.js';
 import { SecurityError } from '../apps/api/dist/security/errors.js';
@@ -66,7 +66,7 @@ test('Render requires private primary logins and a verified TLS authority endpoi
 test('readiness fails when dependency evidence is lost and browser CORS remains exact and read only', async t => {
   let verified = true;
   const router = Router();
-  router.use(workspaceIdeasCors(false, { create: false, save: false }, undefined, settings.FL_WEB_ORIGIN));
+  router.use(workspaceCors(false, { create: false, save: false }, undefined, settings.FL_WEB_ORIGIN));
   const ideaId = 'e2ef13d2-bbcd-47dc-b546-cc0cb6fb80bc';
   const conversationId = 'eb53c219-84a2-45b3-93d3-b20874d7e52c';
   const time = '2026-01-01T00:00:00.000Z';

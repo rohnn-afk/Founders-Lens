@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { deployStaging } from '../scripts/render-deploy-staging.mjs';
+import { deployStaging } from '../scripts/deployment/render-deploy-staging.mjs';
 
 const sourceRevision = 'a'.repeat(40);
 const image = 'ghcr.io/rohnn-afk/founders-lens-api';

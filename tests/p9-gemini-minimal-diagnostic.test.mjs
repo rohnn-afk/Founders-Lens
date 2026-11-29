@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { diagnosticAuthorization, runMinimalGeminiDiagnostic } from '../scripts/p9-gemini-minimal-diagnostic.mjs';
+import { diagnosticAuthorization, runMinimalGeminiDiagnostic } from '../scripts/acceptance/gemini-diagnostic.mjs';
 
 const apiKey = 'AQ.' + 'offline_fixture_example';
 const config = { authorization: diagnosticAuthorization, environment: 'test', apiKey };

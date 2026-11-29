@@ -11,8 +11,8 @@ trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
 printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
 docker load --input release/api.tar
 [[ "$(docker image inspect --format '{{.Id}}' founders-lens-api:ci)" == "$(cat release/index-digest)" ]]
-bash scripts/smoke-api-image.sh founders-lens-api:ci "$GITHUB_SHA"
-bash scripts/scan-api-image.sh
+bash scripts/testing/smoke-api-image.sh founders-lens-api:ci "$GITHUB_SHA"
+bash scripts/security/scan-api-image.sh
 config_file=$(tar -xOf release/api.tar manifest.json | jq -er '.[0].Config')
 config_digest="sha256:$(tar -xOf release/api.tar "$config_file" | sha256sum | cut -d ' ' -f 1)"
 

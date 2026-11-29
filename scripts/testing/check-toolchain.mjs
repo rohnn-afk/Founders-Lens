@@ -4,8 +4,8 @@
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 
-const root = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-const expectedNode = readFileSync(new URL('../.node-version', import.meta.url), 'utf8').trim();
+const root = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
+const expectedNode = readFileSync(new URL('../../.node-version', import.meta.url), 'utf8').trim();
 const expectedNpm = root.packageManager.slice('npm@'.length);
 // When invoked through npm, check the exact CLI that launched this script.
 // The PATH fallback also supports running this file directly with Node.

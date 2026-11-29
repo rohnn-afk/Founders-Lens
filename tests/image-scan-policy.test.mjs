@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { assessScan, stagingContext } from '../scripts/check-image-scan.mjs';
+import { assessScan, stagingContext } from '../scripts/security/check-image-scan.mjs';
 
-const policy = JSON.parse(readFileSync(new URL('../scripts/staging-image-risk.json', import.meta.url)));
+const policy = JSON.parse(readFileSync(new URL('../scripts/security/staging-image-risk.json', import.meta.url)));
 const context = {
   now: Date.parse(policy.approvedAt),
   staging: true,

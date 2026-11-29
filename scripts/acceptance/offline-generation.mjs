@@ -6,9 +6,9 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { parseEnv } from 'node:util';
 import { setTimeout as wait } from 'node:timers/promises';
-import { p6Operator, seedP9Conversation, signIdeaEditClearance, signP6Clearance, signP8Clearances, signP9Clearances, withP6Provisioning } from '../tests/fixtures/p6-local-operator.mjs';
-import { p9OfflineTarget, devLocalTarget } from '../tests/fixtures/p9-targets.mjs';
-import { freeGroqPolicy } from '../apps/worker/dist/groq-free-policy.js';
+import { p6Operator, seedP9Conversation, signIdeaEditClearance, signP6Clearance, signP8Clearances, signP9Clearances, withP6Provisioning } from '../../tests/fixtures/p6-local-operator.mjs';
+import { p9OfflineTarget, devLocalTarget } from '../../tests/fixtures/p9-targets.mjs';
+import { freeGroqPolicy } from '../../apps/worker/dist/groq-free-policy.js';
 
 const fixturePrompt = 'Fictional startup Lantern Locker rents reusable picnic kits. What should we test first?';
 const manifest = async path => parseEnv(await readFile(path, 'utf8'));
@@ -160,7 +160,7 @@ try {
   const mounted = await Promise.race([checkMount().then(() => true), runs[0].then(() => false)]);
   assert.ok(mounted, 'Local API stopped before acceptance routes were verified');
   if (processor) {
-    runs.push(launch('scripts/p9-local-runtime.mjs', processor));
+    runs.push(launch('scripts/runtime/local-generation-runtime.mjs', processor));
     if (!development) console.info('Offline fixture prompt:', fixturePrompt);
   }
   const stop = () => children.forEach(child => child.kill());

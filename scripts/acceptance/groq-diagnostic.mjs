@@ -63,7 +63,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     requireAuthorization(process.env);
     // Read the dedicated worker-side file directly. Ambient provider keys are ignored.
-    const workerEnv = parseEnv(await readFile(new URL('../.env.p9-groq-worker.local', import.meta.url), 'utf8'));
+    const workerEnv = parseEnv(await readFile(new URL('../../.env.p9-groq-worker.local', import.meta.url), 'utf8'));
     const result = await runGroqDiagnostic(process.env, workerEnv.GROQ_API_KEY);
     console.log(JSON.stringify(result));
     if (result.result !== 'ACCEPTED') process.exitCode = 1;

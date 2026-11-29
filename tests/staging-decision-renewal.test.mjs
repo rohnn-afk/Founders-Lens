@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomUUID, sign } from 'node:crypto';
 import test from 'node:test';
 import { stagingDecisions } from '../apps/api/dist/workspace/staging-decisions.js';
-import { publishStagingPair } from '../scripts/renew-staging-decisions.mjs';
-import { directStagingPool } from '../scripts/staging-sign-read.mjs';
+import { publishStagingPair } from '../scripts/security/renew-staging-decisions.mjs';
+import { directStagingPool } from '../scripts/security/sign-staging-read.mjs';
 
 const { publicKey, privateKey } = generateKeyPairSync('ed25519');
 const primaryTarget = '123:4';

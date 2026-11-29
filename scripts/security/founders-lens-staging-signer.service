@@ -11,7 +11,7 @@ WorkingDirectory=/opt/founders-lens-staging-signer
 LoadCredentialEncrypted=operator.env:/etc/credstore.encrypted/founders-lens-staging-signer.env
 LoadCredentialEncrypted=operator.pem:/etc/credstore.encrypted/founders-lens-staging-signer.pem
 Environment=FL_OPERATOR_PRIVATE_KEY_FILE=%d/operator.pem
-ExecStart=/usr/bin/node --env-file=%d/operator.env scripts/renew-staging-decisions.mjs
+ExecStart=/usr/bin/node --env-file=%d/operator.env scripts/security/renew-staging-decisions.mjs
 TimeoutStartSec=150
 WatchdogSec=150
 Restart=on-failure

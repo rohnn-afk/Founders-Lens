@@ -92,7 +92,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.exitCode = 1;
   } else {
     try {
-      const workerEnv = parseEnv(await readFile(new URL('../.env.p9-runtime.local', import.meta.url), 'utf8'));
+      const workerEnv = parseEnv(await readFile(new URL('../../.env.p9-runtime.local', import.meta.url), 'utf8'));
       const report = await runMinimalGeminiDiagnostic({ authorization, environment, apiKey: workerEnv.P9_GEMINI_API_KEY });
       console.log(JSON.stringify(report));
       if (report.result !== 'ACCEPTED') process.exitCode = 1;

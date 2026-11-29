@@ -1,8 +1,8 @@
 import { pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
-import { directStagingPool, issueStagingPair } from './staging-sign-read.mjs';
-import { stagingConnectionTimeout } from '../apps/api/dist/workspace/staging-config.js';
+import { directStagingPool, issueStagingPair } from './sign-staging-read.mjs';
+import { stagingConnectionTimeout } from '../../apps/api/dist/workspace/staging-config.js';
 
 export async function publishStagingPair(client, expectedAuthority, { issuedAt, pair }) {
   const requireFresh = () => {

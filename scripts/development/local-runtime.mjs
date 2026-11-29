@@ -5,8 +5,8 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { connect, createServer } from 'node:net';
-import { DOCKER_PROJECTS, projectStatus, startDaily, stopDaily } from './docker-local.mjs';
-import { DEV_TARGET, ensureDevClerkManifest, loadDevConfig, verifyDevInfrastructure } from './dev-local-config.mjs';
+import { DOCKER_PROJECTS, projectStatus, startDaily, stopDaily } from './docker-projects.mjs';
+import { DEV_TARGET, ensureDevClerkManifest, loadDevConfig, verifyDevInfrastructure } from './local-config.mjs';
 import pg from 'pg';
 
 const stateDir = '.dev-local';
@@ -45,9 +45,9 @@ async function persistentValue(path, validate, generate) {
   return value;
 }
 async function accountBinding(config, identities) {
-  const { SubjectKeys } = await import('../apps/api/dist/security/subject-key.js');
-  const { createSuppressionLedger } = await import('../apps/api/dist/security/suppression-ledger.js');
-  const { requireClearance } = await import('../apps/api/dist/security/suppression-authority.js');
+  const { SubjectKeys } = await import('../../apps/api/dist/security/subject-key.js');
+  const { createSuppressionLedger } = await import('../../apps/api/dist/security/suppression-ledger.js');
+  const { requireClearance } = await import('../../apps/api/dist/security/suppression-authority.js');
   const subject = new SubjectKeys(1, new Map([[1, Buffer.from(config.api.FL_P6_SUBJECT_KEY_V1, 'hex')]]))
     .derive(config.clerk.CLERK_INSTANCE_ID, config.clerk.CLERK_TEST_USER_ID)[0];
   const primary = new pg.Client({ host: '127.0.0.1', port: DEV_TARGET.primaryPort,
@@ -147,9 +147,9 @@ async function start() {
   await ensureDevClerkManifest();
   const env = { ...process.env, FL_DEV_LOCAL_BOOTSTRAP: '1' };
   if (!existsSync('.env.dev-local-primary.operator.local')) {
-    await run(process.execPath, ['scripts/p9-cedar-bootstrap.mjs', '--dev'], env);
+    await run(process.execPath, ['scripts/runtime/local-infrastructure-bootstrap.mjs', '--dev'], env);
   } else if (!devManifestFiles.every(existsSync)) {
-    await run(process.execPath, ['scripts/p9-cedar-bootstrap.mjs', '--dev', '--resume'], env);
+    await run(process.execPath, ['scripts/runtime/local-infrastructure-bootstrap.mjs', '--dev', '--resume'], env);
   }
   const config = await loadDevConfig();
   startDaily(config.operator);
@@ -184,7 +184,7 @@ async function start() {
   childProcesses.push(api);
   await waitFor('http://127.0.0.1:3001/health/ready');
   const workerEnv = { ...base, ...config.worker, ...localPolicy, FL_P9_REDIS_RUN: redisRun };
-  const worker = spawn(process.execPath, ['scripts/p9-local-runtime.mjs'], { env: workerEnv, stdio: 'inherit', windowsHide: true });
+  const worker = spawn(process.execPath, ['scripts/runtime/local-generation-runtime.mjs'], { env: workerEnv, stdio: 'inherit', windowsHide: true });
   childProcesses.push(worker);
   await new Promise(resolve => setTimeout(resolve, 1500));
   if (worker.exitCode !== null) fail('Local dispatcher or worker stopped during startup.');
@@ -193,7 +193,7 @@ async function start() {
   delete webEnv.NEXT_PUBLIC_FL_WEB_ORIGIN;
   delete webEnv.NEXT_PUBLIC_FL_API_ORIGIN;
   delete webEnv.FL_INTERNAL_API_ORIGIN;
-  const web = spawn(process.execPath, ['scripts/next.mjs', 'dev', '--hostname', '127.0.0.1'],
+  const web = spawn(process.execPath, ['scripts/runtime/next-cli.mjs', 'dev', '--hostname', '127.0.0.1'],
     { env: webEnv, stdio: 'inherit', windowsHide: true });
   webProcess = web;
   childProcesses.push(web);
@@ -245,8 +245,16 @@ async function status() {
   const ready = checks.every(Boolean) && processes.length > 0 && processes.every(Boolean) &&
     docker.present === true && docker.containers > 0 && docker.running === docker.containers;
   const stopped = !checks.some(Boolean) && !processes.some(Boolean);
+  const problems = ready || stopped ? [] : [
+    ...(docker.unavailable ? ['Docker Desktop is unavailable.'] : !docker.present ? ['Local Compose project is missing.'] :
+      (docker.stoppedContainers ?? []).map(name => `Local container is stopped: ${name}.`)),
+    ...(!checks[0] ? ['API readiness failed; inspect API output and the local primary and authority.'] : []),
+    ...(!checks[1] ? ['Web readiness failed; inspect Next.js output and API readiness.'] : []),
+    ...(processes.some(alive => !alive) ? ['A supervised application process exited.'] : [])
+  ];
   console.log(JSON.stringify({ status: ready ? 'ready' : stopped ? 'stopped' : 'degraded',
-    api: checks[0], web: checks[1], processes, docker, startedAt: state.startedAt, stoppedAt: state.stoppedAt }));
+    api: checks[0], web: checks[1], processes, docker, problems,
+    startedAt: state.startedAt, stoppedAt: state.stoppedAt }));
 }
 const command = process.argv[2] ?? 'start';
 try { if (command === 'start') await start(); else if (command === 'stop') await stop(); else if (command === 'status') await status(); else fail('Expected start, stop or status'); }

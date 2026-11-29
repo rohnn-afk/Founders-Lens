@@ -2,8 +2,8 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import pg from 'pg';
-import { createSuppressionLedger } from '../apps/api/dist/security/suppression-ledger.js';
-import { stagingConnectionTimeout } from '../apps/api/dist/workspace/staging-config.js';
+import { createSuppressionLedger } from '../../apps/api/dist/security/suppression-ledger.js';
+import { stagingConnectionTimeout } from '../../apps/api/dist/workspace/staging-config.js';
 
 export function directStagingPool(connectionString, connectionTimeoutMillis, expectedRole) {
   const url = new URL(connectionString);

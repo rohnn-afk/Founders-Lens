@@ -28,7 +28,7 @@ explicitly selected. Hosted deployment and paid-provider configuration remain
 rejected by the local launchers.
 
 For repeatable offline development, reuse the same stores, Clerk binding and
-operator key paths. Run `node scripts/p9-offline-acceptance.mjs development <conversation-id>`
+operator key paths. Run `node scripts/acceptance/offline-generation.mjs development <conversation-id>`
 for an active owned conversation. This mode accepts multiple turns without a
 prompt hash. It retains a bounded per-account quota, exact conversation
 authorization, live authority and the five-minute signed window. Start a new
@@ -63,7 +63,7 @@ npm.cmd run dev:web
 ```
 
 In the operator terminal, use the existing local P6 key paths and invoke
-`node scripts/p9-offline-acceptance.mjs workspace` to browse and edit ideas.
+`node scripts/acceptance/offline-generation.mjs workspace` to browse and edit ideas.
 Use `groq-free <conversation-id>` in place of `workspace` only for the approved
 synthetic generation conversation. Wait for the API to listen and for
 `P9_LOCAL_READY` in generation mode. `curl.exe -f http://127.0.0.1:3001/openapi.json`
@@ -82,7 +82,7 @@ scoped launcher is running. Sign in in the isolated Edge window. The check
 compares the reconnect event and persisted reply without exporting a token.
 
 Build API, dispatcher and worker, then create the dedicated loopback stores
-once with `node scripts/p9-cedar-bootstrap.mjs --offline`. The command refuses
+once with `node scripts/runtime/local-infrastructure-bootstrap.mjs --offline`. The command refuses
 existing resources. An interrupted run before coverage initialization can
 resume with `--offline --resume` against the same verified Docker project.
 
@@ -95,14 +95,14 @@ Set the existing `P6_OPERATOR_PRIVATE_KEY_FILE` and `P6_OPERATOR_PUBLIC_KEY_FILE
 paths in the operator shell. With port 3001 clear, launch:
 
 ```powershell
-node scripts/p9-offline-acceptance.mjs workspace
+node scripts/acceptance/offline-generation.mjs workspace
 ```
 
 Create and edit a synthetic idea, then create an empty conversation. Stop the
 launcher and run:
 
 ```powershell
-node scripts/p9-offline-acceptance.mjs generation
+node scripts/acceptance/offline-generation.mjs generation
 ```
 
 The launcher selects the sole owned empty conversation. If several qualify,
@@ -130,9 +130,9 @@ across models and restarts. Keep the key only in the existing ignored worker
 manifest. Check Zero Data Retention under Data Controls in the same
 organization and record only its status. Keep evaluation inputs synthetic.
 
-Run `node scripts/evaluate-groq-free.mjs --dry-run` to list the checked-in
+Run `node scripts/testing/evaluate-groq-free.mjs --dry-run` to list the checked-in
 synthetic cases without credentials. After plan verification, run
-`node scripts/evaluate-groq-free.mjs --live <case-id>` for one synthetic case.
+`node scripts/testing/evaluate-groq-free.mjs --live <case-id>` for one synthetic case.
 This lets you review each result and space requests within the rolling quota.
 The evaluator reports HTTP status and schema validity separately from manual
 quality review. The contextual case uses synthetic prior turns. Memory and
@@ -160,7 +160,7 @@ The default model is `openai/gpt-oss-20b` with low reasoning. Set
 `FL_GROQ_FREE_REASONING=medium` for comparison. The request uses the strict
 text, strategy and question schema, excludes reasoning, and disables streaming
 and tools. For authenticated synthetic workspace development, run
-`node scripts/p9-offline-acceptance.mjs groq-free <owned-conversation-id>`.
+`node scripts/acceptance/offline-generation.mjs groq-free <owned-conversation-id>`.
 The API and worker accept only the checked-in synthetic prompts for this mode.
 The browser profile allows one metered admission per designated local account
 under `groq_free_evaluation`. Previous offline admissions stay in the ordinary
@@ -181,7 +181,7 @@ pinned synthetic account, conversation and prompt hash, and the
 workspace data outside the trial.
 
 Use the twelve synthetic prompts in
-[`p9-founder-evaluation.json`](../tests/fixtures/p9-founder-evaluation.json).
+[`p9-founder-evaluation.json`](../../tests/fixtures/p9-founder-evaluation.json).
 Score each response from 0 to 2 for intent understanding, usefulness,
 evidence and uncertainty, naturalness and brevity, respectful challenge, and
 memory or correction fidelity. Treat disclosure, invented evidence, and any
@@ -205,7 +205,7 @@ on its separate local P9 submit/status configuration.
 
 ```powershell
 npm.cmd run build --workspace=@founders-lens/api --workspace=@founders-lens/dispatcher --workspace=@founders-lens/worker
-node --env-file=.env.p9-runtime.local scripts/p9-local-runtime.mjs
+node --env-file=.env.p9-runtime.local scripts/runtime/local-generation-runtime.mjs
 ```
 
 Verify the env file is ignored before placing any credentials in it
@@ -243,7 +243,7 @@ Required settings:
   conversation.
 
 On a separately approved primary, apply the existing P9 migrations and
-`scripts/p9-local-runtime-grants.sql` using an operator connection after
+`scripts/database/local-generation-grants.sql` using an operator connection after
 creating the four dedicated roles and granting CONNECT. The launcher performs
 no DDL. The API uses the separate `fl_p9_submit` role and signed submit/status
 decisions. Keep the P8 conversation read permission configured so the browser
