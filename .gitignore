@@ -43,6 +43,7 @@ logs/
 /backups/
 /dumps/
 /tmp/
+/release/
 *.dump
 *.sql.gz
 *.sqlite

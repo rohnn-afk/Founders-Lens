@@ -121,6 +121,9 @@ jobs:
       - name: Scan authenticated web image
         if: ${{ !cancelled() && hashFiles('release/web.tar') != '' }}
         run: bash scripts/security/scan-staging-web.sh
+      - name: Verify web secret scanner discrimination
+        if: ${{ !cancelled() && hashFiles('release/web.tar') != '' }}
+        run: node tests/web-secret-scan.test.mjs --live
       - name: Preserve scan diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
