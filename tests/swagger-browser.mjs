@@ -8,6 +8,12 @@ const hostedOrigin = 'https://founders-lens-staging-api.onrender.com';
 
 test('Swagger renders the guarded workspace operations and offers no API execution', { timeout: 65_000 }, async t => {
   let origin = hostedOrigin;
+  let server;
+  let browser;
+  t.after(async () => {
+    await browser?.close();
+    if (server) await new Promise(resolve => server.close(resolve));
+  });
   if (!hosted) {
     const { createApp } = await import('../apps/api/dist/app.js');
     const { stagingReadRoutes } = await import('../apps/api/dist/workspace/staging-composition.js');
@@ -15,14 +21,12 @@ test('Swagger renders the guarded workspace operations and offers no API executi
     const router = stagingReadRoutes('https://workspace.example', forbidden, { ideas: forbidden }, {
       idea: forbidden, conversations: forbidden, conversation: forbidden, history: forbidden
     });
-    const server = createApp(router).listen(0, '127.0.0.1');
-    t.after(() => new Promise(resolve => server.close(resolve)));
+    server = createApp(router).listen(0, '127.0.0.1');
     await once(server, 'listening');
     origin = 'http://127.0.0.1:' + server.address().port;
   }
 
-  const browser = await chromium.launch({ channel: process.env.SWAGGER_BROWSER_CHANNEL || undefined });
-  t.after(() => browser.close());
+  browser = await chromium.launch({ channel: process.env.SWAGGER_BROWSER_CHANNEL || undefined });
   const page = await browser.newPage();
   const attempted = [];
   await page.route('**/api/v1/**', async route => {
