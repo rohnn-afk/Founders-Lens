@@ -20,11 +20,11 @@ export function sourceFingerprint(revision) {
 function inspectRuntime(image) {
   const program = `const { createHash } = require('node:crypto');
     const { readFileSync } = require('node:fs');
-    const paths = ['/usr/local/bin/node', '/usr/lib/x86_64-linux-gnu/libssl.so.3',
+    const paths = [process.execPath, '/usr/lib/x86_64-linux-gnu/libssl.so.3',
       '/usr/lib/x86_64-linux-gnu/libcrypto.so.3'];
     console.log(JSON.stringify(paths.map(path => createHash('sha256').update(readFileSync(path)).digest('hex'))));`;
   return JSON.parse(execFileSync('docker', ['run', '--rm', '--network=none',
-    '--platform', 'linux/amd64', '--entrypoint', 'node', image, '-e', program], { encoding: 'utf8' }));
+    '--platform', 'linux/amd64', '--entrypoint', '/nodejs/bin/node', image, '-e', program], { encoding: 'utf8' }));
 }
 
 export function stagingContext(env) {

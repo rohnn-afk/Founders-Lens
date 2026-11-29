@@ -23,7 +23,7 @@ test "$(docker wait "$staging")" = 1
 docker logs "$staging" 2>&1 | grep -F '"event":"api_startup_denied"'
 
 local_api=$(docker run -d --network none "$image")
-docker exec "$local_api" node --input-type=module -e '
+docker exec "$local_api" /nodejs/bin/node --input-type=module -e '
   import assert from "node:assert/strict";
   import { access } from "node:fs/promises";
   import { setTimeout } from "node:timers/promises";
