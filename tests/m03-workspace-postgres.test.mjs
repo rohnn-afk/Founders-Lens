@@ -10,7 +10,7 @@ import { WorkspaceCursor } from '../apps/api/dist/workspace/contracts.js';
 import { WorkspaceRepository } from '../apps/api/dist/workspace/repository.js';
 import { WorkspaceService } from '../apps/api/dist/workspace/service.js';
 import { workspaceIdeaListRoutes, workspaceRoutes } from '../apps/api/dist/workspace/routes.js';
-import { workspaceCors } from '../apps/api/dist/workspace/local-composition.js';
+import { workspaceCors } from '../apps/api/dist/workspace/cors.js';
 
 test('workspace HTTP and PostgreSQL behavior', { skip: !process.argv.includes('--live'), timeout: 60_000 }, async t => {
   const values = await settings();

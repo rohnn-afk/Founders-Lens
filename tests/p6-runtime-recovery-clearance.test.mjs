@@ -92,6 +92,27 @@ test('runtime recovery rejects unsigned, malformed, expired and noncanonical dec
   }
 });
 
+test('signed admission still pins inventory and checks expiry after live authority I/O', async t => {
+  const now = Date.now();
+  t.mock.timers.enable({ apis: ['Date'], now });
+  let snapshot = { authorityIdentity: '202:10', namespace, epoch: randomUUID(),
+    inventoryDigest: 'b'.repeat(64), subjectVersions: [1, 2] };
+  const decision = decisionFor('101:10', snapshot);
+  let expireDuringRead = false;
+  const guard = createRuntimeRecoveryClearance({ decision: signed(decision), operatorPublicKey: operator.publicKey,
+    primary: { options: { connectionTimeoutMillis: 1000 }, query: async () => ({ rows: [{ identity: '101:10' }] }) },
+    authority: { async runtimeSnapshot() {
+      if (expireDuringRead) t.mock.timers.tick(60_000);
+      return snapshot;
+    } }, subjectKeys });
+  await guard.assertClearance();
+  snapshot = { ...snapshot, inventoryDigest: 'c'.repeat(64) };
+  await assert.rejects(guard.assertClearance(), denied);
+  snapshot = { ...snapshot, inventoryDigest: decision.inventoryDigest };
+  expireDuringRead = true;
+  await assert.rejects(guard.assertClearance(), denied);
+});
+
 test('staging grants work in production and reject local grants and changed targets', async t => {
   const previous = process.env.NODE_ENV;
   process.env.NODE_ENV = 'production';

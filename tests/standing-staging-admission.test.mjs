@@ -32,6 +32,10 @@ test('live verification rejects wrong targets and unavailable or frozen authorit
   const verify = admission => admission.verify(pool(), pool(), authority);
   const admission = standingStagingAdmission(env, origin);
   await verify(admission);
+  // Standing policy accepts the adapter's current authenticated inventory;
+  // it does not pin a signed acceptance digest or synthesize a signed grant.
+  read = async () => ({ ...snapshot, inventoryDigest: 'changed-authenticated-inventory' });
+  await verify(admission);
   t.mock.timers.tick(16 * 60_000);
   await verify(admission);
   for (const [primary, transcript] of [[pool('1:2'), pool()], [pool(), pool('1:2')]]) {

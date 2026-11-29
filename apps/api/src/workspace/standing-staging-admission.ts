@@ -1,6 +1,6 @@
 import type { Pool } from 'pg';
 import { z } from 'zod';
-import { readPrimaryTarget } from '../privacy/runtime-recovery-clearance.js';
+import { verifyRuntimeTarget } from '../privacy/runtime-target-verification.js';
 import { SecurityError } from '../security/errors.js';
 import type { createSuppressionLedger } from '../security/suppression-ledger.js';
 
@@ -28,13 +28,9 @@ export function standingStagingAdmission(env: NodeJS.ProcessEnv, origin: string)
     async verify(primary: Pool, conversations: Pool,
       authority: Pick<ReturnType<typeof createSuppressionLedger>, 'runtimeSnapshot'>) {
       try {
-        const [workspace, transcript, snapshot] = await Promise.all([
-          readPrimaryTarget(primary), readPrimaryTarget(conversations), authority.runtimeSnapshot()
-        ]);
-        if (workspace !== primaryIdentity || transcript !== primaryIdentity ||
-          snapshot.authorityIdentity !== authorityIdentity || snapshot.epoch !== epoch ||
-          snapshot.namespace !== namespace || snapshot.subjectVersions.length !== 1 ||
-          snapshot.subjectVersions[0] !== 1) throw new Error('Staging authority or database identity changed');
+        await verifyRuntimeTarget([primary, conversations], authority, {
+          primaryTarget: primaryIdentity, authorityIdentity, epoch, namespace, subjectVersions: [1]
+        });
       } catch {
         throw new SecurityError('DEPENDENCY_UNAVAILABLE');
       }

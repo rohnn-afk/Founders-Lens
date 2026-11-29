@@ -17,7 +17,7 @@ import { requestContext } from '../../apps/api/dist/security/request-context.js'
 import { createSubmissionRepository } from '../../apps/api/dist/submission/repository.js';
 import { submissionRoutes } from '../../apps/api/dist/submission/routes.js';
 import { createSubmissionService } from '../../apps/api/dist/submission/service.js';
-import { workspaceCors } from '../../apps/api/dist/workspace/local-composition.js';
+import { workspaceCors } from '../../apps/api/dist/workspace/cors.js';
 import { harborCartHash, harborCartPrompt, readFirstExperiment, readSecondScope } from './p9-second-binding.mjs';
 
 /** Exercise genuine Clerk, route and scope checks without a signed generation grant or database write. */

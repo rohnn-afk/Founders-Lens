@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import test from 'node:test';
 import { createApp } from '../apps/api/dist/app.js';
 import { stagingConfig, stagingConnectionTimeout } from '../apps/api/dist/workspace/staging-config.js';
-import { workspaceCors } from '../apps/api/dist/workspace/local-composition.js';
+import { workspaceCors } from '../apps/api/dist/workspace/cors.js';
 import { localConversationRoutes, workspaceIdeaListRoutes } from '../apps/api/dist/workspace/routes.js';
 import { WorkspaceError } from '../apps/api/dist/workspace/contracts.js';
 import { SecurityError } from '../apps/api/dist/security/errors.js';

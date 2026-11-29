@@ -52,6 +52,26 @@ test('daily permit rechecks both stores and renews only after live verification'
   } finally { Date.now = clock; }
 });
 
+test('daily permits renew for authenticated inventory changes but deny authority failure and key drift', async () => {
+  let current = snapshot();
+  let unavailable = false;
+  const clearance = createLocalDevelopmentClearance({ env, primary: pool,
+    authority: { async runtimeSnapshot() {
+      if (unavailable) throw new Error('Authority frozen for recovery');
+      return current;
+    } }, purpose: 'founders-lens:local-generation:submit' });
+  const first = await clearance.verifiedDecision();
+  current = { ...current, inventoryDigest: 'c'.repeat(64) };
+  const renewed = await clearance.verifiedDecision();
+  assert.equal(renewed.inventoryDigest, current.inventoryDigest);
+  assert.notDeepEqual(renewed, first);
+  unavailable = true;
+  await assert.rejects(clearance.verifiedDecision(), { code: 'DEPENDENCY_UNAVAILABLE' });
+  unavailable = false;
+  current = { ...current, subjectVersions: [1, 2] };
+  await assert.rejects(clearance.verifiedDecision(), { code: 'DEPENDENCY_UNAVAILABLE' });
+});
+
 test('daily offline admission accepts any owned active conversation but no foreign account', () => {
   const { allows } = localGenerationPolicy({ model: 'gemini-3.1-flash-lite', priceVersion: 'v1:offline-fixture',
     maximumMicrosPerMillionTokens: '1500000', budgetMicros: '150000000', tokenBudget: '100000000',

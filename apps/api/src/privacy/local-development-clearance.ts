@@ -1,12 +1,11 @@
 // Daily development operational policy. It is selected only by the isolated
 // loopback composition; hosted and signed acceptance paths never call it.
 import type { Pool } from 'pg';
-import { z } from 'zod';
 import type { RuntimeRecoveryDecision } from './runtime-recovery-clearance.js';
 import type { createSuppressionLedger } from '../security/suppression-ledger.js';
 import { SecurityError } from '../security/errors.js';
+import { databaseIdentitySchema, verifyRuntimeTarget } from './runtime-target-verification.js';
 
-const identity = z.string().regex(/^[1-9][0-9]{0,19}:[1-9][0-9]{0,9}$/);
 const localDatabase = 'founders_lens_dev_local';
 const lifetimeMs = 5 * 60_000;
 const purposeRole: Partial<Record<RuntimeRecoveryDecision['purpose'], string>> = {
@@ -32,8 +31,8 @@ export function localDevelopmentSelected(env: NodeJS.ProcessEnv): boolean {
     env['GROQ_API_KEY'] !== undefined || env['P9_GEMINI_API_KEY'] !== undefined) {
     throw new Error('Daily development policy requires isolated offline infrastructure');
   }
-  if (identity.safeParse(env['FL_DEV_PRIMARY_IDENTITY']).success === false ||
-    identity.safeParse(env['FL_DEV_AUTHORITY_IDENTITY']).success === false ||
+  if (databaseIdentitySchema.safeParse(env['FL_DEV_PRIMARY_IDENTITY']).success === false ||
+    databaseIdentitySchema.safeParse(env['FL_DEV_AUTHORITY_IDENTITY']).success === false ||
     env['FL_DEV_PRIMARY_IDENTITY']!.split(':')[0] === env['FL_DEV_AUTHORITY_IDENTITY']!.split(':')[0]) {
     throw new Error('Daily development identities are unavailable');
   }
@@ -58,18 +57,11 @@ export function createLocalDevelopmentClearance(deps: {
   let issued: RuntimeRecoveryDecision | undefined;
   const verifiedDecision = async (): Promise<RuntimeRecoveryDecision> => {
     try {
-      const { rows } = await primary.query<{ identity: string }>(`SELECT
-        system_identifier::text || ':' || d.oid::text AS identity FROM pg_catalog.pg_control_system(),
-        pg_catalog.pg_database d WHERE d.datname=current_database()`);
-      const snapshot = await authority.runtimeSnapshot();
-      const primaryIdentity = rows[0]?.identity;
-      if (!primaryIdentity || primaryIdentity !== env['FL_DEV_PRIMARY_IDENTITY'] ||
-        snapshot.authorityIdentity !== env['FL_DEV_AUTHORITY_IDENTITY'] ||
-        snapshot.epoch !== env['FL_P6_AUTHORITY_EPOCH'] ||
-        snapshot.namespace !== env['FL_P6_AUTHORITY_NAMESPACE'] ||
-        snapshot.subjectVersions.length !== 1 || snapshot.subjectVersions[0] !== 1) {
-        throw new Error('Daily development identity or authority changed');
-      }
+      const primaryIdentity = env['FL_DEV_PRIMARY_IDENTITY']!;
+      const snapshot = await verifyRuntimeTarget([primary], authority, {
+        primaryTarget: primaryIdentity, authorityIdentity: env['FL_DEV_AUTHORITY_IDENTITY']!,
+        epoch: env['FL_P6_AUTHORITY_EPOCH']!, namespace: env['FL_P6_AUTHORITY_NAMESPACE']!, subjectVersions: [1]
+      });
       const now = Date.now();
       if (!issued || issued.expiresAt <= now || issued.inventoryDigest !== snapshot.inventoryDigest) {
         issued = Object.freeze({ version: 1, purpose, primaryTarget: primaryIdentity,

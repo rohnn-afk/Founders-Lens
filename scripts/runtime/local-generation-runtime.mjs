@@ -89,10 +89,6 @@ export async function startLocalGeneration(env, report = () => {}, { determinist
     requestsPerMinute: required('FL_P9_REQUESTS_PER_MINUTE'), maximumAdmissions: required('FL_P9_MAX_ADMISSIONS'),
     ...approved, ...(!offlineDevelopment && { syntheticTextSha256: textHash })
   }, offlineDevelopment, free, daily).policy : undefined;
-  const groqKey = consuming && (groq || free) ? parseEnv(await readFile(new URL('../../.env.p9-groq-worker.local', import.meta.url), 'utf8')).GROQ_API_KEY : undefined;
-  const fallback = textHash ? syntheticOnlyProvider(gemini ? geminiFounderProvider(env, undefined, report)
-    : groq ? groqFounderProvider(groqKey, undefined, report) : deterministicProvider ?? deterministicFounderProvider(), textHash)
-    : deterministicFounderProvider({ contextual: true });
   const redis = localUrl(required('FL_P9_REDIS_URL'), 'redis:');
   const brokerPort = Number(redis.port);
   if (redis.pathname !== '/0' || redis.username || !/^[a-f0-9]{64}$/.test(redis.password)) throw new Error('Invalid local broker');
@@ -164,6 +160,10 @@ export async function startLocalGeneration(env, report = () => {}, { determinist
     if (!daily && scope.rowCount !== 1) throw new Error('Approved local scope unavailable');
     let work, worker;
     if (consuming) {
+      const groqKey = groq || free ? parseEnv(await readFile(new URL('../../.env.p9-groq-worker.local', import.meta.url), 'utf8')).GROQ_API_KEY : undefined;
+      const fallback = textHash ? syntheticOnlyProvider(gemini ? geminiFounderProvider(env, undefined, report)
+        : groq ? groqFounderProvider(groqKey, undefined, report) : deterministicProvider ?? deterministicFounderProvider(), textHash)
+        : deterministicFounderProvider({ contextual: true });
       limiter = freePolicy && await openGroqFreeQuota(redis, required('FL_GROQ_ORGANIZATION_SCOPE'), freePolicy);
       const provider = limiter ? groqFounderProvider(groqKey, undefined, report, { policy: freePolicy, quota: limiter.quota }) : fallback;
       work = generationRepository(workerPool, { bindClaimant: true, singleInvocation: true, metered: true,

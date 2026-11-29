@@ -15,7 +15,7 @@ import { SubjectKeys } from '../security/subject-key.js';
 import { createSuppressionLedger } from '../security/suppression-ledger.js';
 import { WorkspaceCursor } from './contracts.js';
 import { localConversationOperations } from './local-conversations.js';
-import { workspaceCors } from './local-composition.js';
+import { workspaceCors } from './cors.js';
 import { WorkspaceRepository } from './repository.js';
 import { localConversationRoutes, workspaceIdeaListRoutes, type LocalConversationOperations } from './routes.js';
 import { WorkspaceService } from './service.js';
