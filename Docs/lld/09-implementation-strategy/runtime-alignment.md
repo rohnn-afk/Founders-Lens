@@ -1,12 +1,12 @@
 # Local runtime alignment
 
-Status: Milestones B–D accepted locally. The daily launcher starts the shared API, web, dispatcher, and offline worker directly after validating isolated Compose infrastructure and the protected Clerk development configuration. Browser, rollover, and restart evidence is recorded below; hosted and P9 acceptance paths remain separate.
+Status: Milestones B–F verified locally; repository organization checkpoint ready for review. The daily launcher starts the shared API, web, dispatcher, and offline worker directly after validating isolated Compose infrastructure and the protected Clerk development configuration. Browser, rollover, and restart evidence is recorded below; hosted and P9 acceptance paths remain separate.
 
 ## Outcome and boundaries
 
 Daily development should start one isolated, persistent PostgreSQL primary, independent authority, Redis, API, web app, dispatcher, and offline worker. An approved Clerk development account should use owned ideas and active conversations without repeating P9 acceptance setup. Automated tests retain disposable fixtures. P9 acceptance and hosted staging retain their existing signed decisions, privacy checks, identities, and fail-closed rules.
 
-The current launcher, validated configuration, and Docker tooling live in `scripts/dev-local.mjs`, `scripts/dev-local-config.mjs`, and `scripts/docker-local.mjs`. `compose.dev.yaml` fixes the loopback target and persistent volumes. The Prisma CLI uses `prisma.config.mjs`; API runtime database construction remains separate. Local runtime composition is in `apps/api/src/workspace/read-only-composition.ts`, with readiness exposed through `apps/api/src/main.ts` and `apps/web/app/health/ready/route.ts`. Existing fixture helpers and SQL grants are reused for the isolated development target. No migration SQL or hosted configuration changes are part of this milestone.
+The current launcher, validated configuration, and Docker tooling live in `scripts/development/local-runtime.mjs`, `scripts/development/local-config.mjs`, and `scripts/development/docker-projects.mjs`. `compose.dev.yaml` fixes the loopback target and persistent volumes. The Prisma CLI uses `prisma.config.mjs`; API runtime database construction remains separate. Local runtime composition is in `apps/api/src/workspace/local-composition.ts`, with readiness exposed through `apps/api/src/main.ts` and `apps/web/app/health/ready/route.ts`. Existing fixture helpers and SQL grants are reused for the isolated development target. No migration SQL or hosted configuration changes are part of this milestone.
 
 ## Implementation sequence
 
@@ -15,7 +15,7 @@ The current launcher, validated configuration, and Docker tooling live in `scrip
 3. Apply account-scoped offline generation consistently in API, dispatcher, and worker for every owned active conversation. Retain Clerk authentication, ownership, transactional outbox, idempotency, and persistence.
 4. Run focused tests and the authenticated browser journey. Cover two owned conversations, foreign-account denial, operation beyond the prior acceptance expiry, restart persistence, readiness failures, and hosted-mode rejection.
 
-Broad renames and staging deployment are deferred until those behaviors are verified. Hosted writes and paid AI remain disabled.
+Staging deployment remains outside this work. Hosted writes and paid AI remain disabled.
 
 ## Verified progress and remaining boundary
 
@@ -34,4 +34,16 @@ At 2026-11-28 19:36:25 UTC, more than five minutes after startup, the live API s
 - Staging documentation corrections: preserved in a separate named Git stash for later documentation review.
 - Next-generated route metadata and web agent file: preserved in a separate named Git stash; excluded from the runtime checkpoint.
 
-The checkpoint does not establish live development acceptance. Passing static checks and a local image build verifies configuration, not the authenticated user journey.
+The baseline checkpoint preceded live acceptance; the browser, persistence, rollover, and restart evidence above established Milestones B–D locally.
+
+## Milestones E–F: reliability and organization
+
+The daily runtime has one supervisor. A second start exits before touching Compose. On Windows shutdown, the supervisor terminates the Next.js process tree, then stops the API, dispatcher/worker and only the `fl-dev-local` containers; persistent volumes remain. `dev:status` reports the stopped container name and dependent API/web readiness failures. A stopped local authority made API readiness return 503; restarting that container restored readiness without restarting the application or changing data.
+
+The script tree is grouped by development, runtime, testing, acceptance, database, security and deployment responsibilities. The shared local generation coordinator is named for its actual role, while P9 acceptance keeps its signed policy. The permanent API workspace composition and web session module no longer carry read-only names after gaining guarded writes and generation. The root Windows signer entry point remains as a compatibility shim for an existing scheduled task; the implementation lives under security. Framework entry points and database migrations retain their required locations. No application schema or hosted configuration changed.
+
+The earlier continuous Next.js reload could not be reproduced after removing an orphaned server and regenerating the cache. A fresh headless browser held the root page stable for 20 seconds, including during concurrent Next route type generation; it made one immediate development reload. The exact trigger of the earlier sustained loop remains unproven. Avoid treating that observation as a reason to weaken Clerk or cache behavior.
+
+## Organization checkpoint verification
+
+The UTF-8 source decodes correctly; the earlier corrupted display came from the PowerShell default encoding. The reorganized runtime passed the authenticated browser check: the user confirmed the idea and new offline assistant reply persisted after reload. Script moves update imports, package commands, tests, CI, deployment scripts and runbooks together. The Windows signer compatibility entry point remains for existing scheduled tasks. No hosted release is implied by local acceptance.
