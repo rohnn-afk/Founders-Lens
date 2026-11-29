@@ -150,6 +150,8 @@ jobs:
             release/web-index-digest
           compression-level: 0
           retention-days: 2
+      - name: Remove uploaded local release artifacts
+        run: node -e 'require("node:fs").rmSync("release", { recursive:true, force:true })'
 
   release:
     name: Publish and deploy staging workspace
@@ -188,7 +190,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: staging-api-promotion-scan
-          path: release/scan-summary.json
+          path: |
+            release/scan-summary.json
+            release/web-scan.json
           if-no-files-found: ignore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -206,3 +210,5 @@ jobs:
           node scripts/deployment/render-deploy-staging.mjs release/manifest.json
       - name: Verify deployed Swagger and OpenAPI
         run: node scripts/testing/smoke-staging-openapi.mjs
+      - name: Remove consumed local release artifacts
+        run: node -e 'require("node:fs").rmSync("release", { recursive:true, force:true })'

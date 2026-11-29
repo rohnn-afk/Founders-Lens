@@ -18,19 +18,19 @@ publish_image() {
 local image="$1" local_tag="$2" config_digest="$3" tag digest ref platform
 tag="$image:$GITHUB_SHA"
 # A rerun can verify a previously published commit, but never replaces its tag.
-if ! docker buildx imagetools inspect --raw "$tag" > release/remote-index.json 2> release/registry-error.log; then
-  grep -Eqi 'not found|manifest unknown' release/registry-error.log
+if ! docker buildx imagetools inspect --raw "$tag" > "$DOCKER_CONFIG/remote-index.json" 2> "$DOCKER_CONFIG/registry-error.log"; then
+  grep -Eqi 'not found|manifest unknown' "$DOCKER_CONFIG/registry-error.log"
   docker tag "$local_tag" "$tag"
   docker push "$tag" >&2
-  docker buildx imagetools inspect --raw "$tag" > release/remote-index.json
+  docker buildx imagetools inspect --raw "$tag" > "$DOCKER_CONFIG/remote-index.json"
 fi
 digest=$(docker buildx imagetools inspect "$tag" --format '{{.Manifest.Digest}}')
 [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
 ref="$image@$digest"
-docker buildx imagetools inspect --raw "$ref" > release/remote-index.json
+docker buildx imagetools inspect --raw "$ref" > "$DOCKER_CONFIG/remote-index.json"
 platform="$digest"
-if jq -e 'has("manifests")' release/remote-index.json >/dev/null; then
-  platform=$(jq -er '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")] | if length == 1 then .[0].digest else error("Unexpected registry platform") end' release/remote-index.json)
+if jq -e 'has("manifests")' "$DOCKER_CONFIG/remote-index.json" >/dev/null; then
+  platform=$(jq -er '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")] | if length == 1 then .[0].digest else error("Unexpected registry platform") end' "$DOCKER_CONFIG/remote-index.json")
 fi
 [[ "$platform" =~ ^sha256:[0-9a-f]{64}$ ]]
 [[ "$(docker buildx imagetools inspect --raw "$image@$platform" | jq -er .config.digest)" == "$config_digest" ]]

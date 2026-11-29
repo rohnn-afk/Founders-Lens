@@ -43,6 +43,7 @@ logs/
 /backups/
 /dumps/
 /tmp/
+# Ephemeral CI image handoff and scan output (evidence is uploaded before cleanup).
 /release/
 *.dump
 *.sql.gz

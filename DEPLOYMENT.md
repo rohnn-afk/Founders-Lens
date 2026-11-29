@@ -18,6 +18,12 @@ After the paired cutover below, the protected `staging` job publishes already-te
 
 The job polls the Render deploy ID and confirms the expected image, then checks API liveness, readiness, and unauthenticated denial. A failed check fails the release job. A dropped submission response is ambiguous. Check the Render **Events** page before trying again. A successful health probe does not replace a signed-in workspace check.
 
+## Generated release artifacts
+
+`release/` is an ignored, temporary CI handoff directory, created only when saving tested images or downloading the image artifact for promotion. It is excluded from Docker build contexts. CI uploads scan evidence, tested images and the immutable release manifest before removing the local directory on success. Failed jobs retain their working files for the remainder of the job; scan diagnostics are uploaded even on failure. Web scanner configuration and registry inspection scratch files use temporary directories with exit cleanup. Do not use the source checkout as a release archive.
+
+Preserve any locally held scan evidence or potentially required rollback archive in a private artifact store outside the checkout before removing it. Keep approved registry digests, hosted rollback configuration and GitHub artifacts under the existing retention policy; the two-day tested-image upload is a promotion handoff, not a durable rollback archive. This cleanup does not authorize deleting registry images or retiring rollback tooling.
+
 ## OpenAPI release checks
 
 The existing API image serves Swagger UI and OpenAPI 3.1. The **Build and test** job validates the specification and checks it against the staging route registrations. The image smoke test verifies that the production container can serve the specification and its bundled Swagger assets without network access.

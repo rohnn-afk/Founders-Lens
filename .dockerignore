@@ -1,0 +1,15 @@
+private-data/
+**/private-data/
+.env
+.env.*
+**/.env
+**/.env.*
+.git/
+
+# Local generated artifacts and runtime state must never enter build contexts.
+release/
+.cache/
+.dev-local/
+**/node_modules/
+**/.next/
+**/dist/
