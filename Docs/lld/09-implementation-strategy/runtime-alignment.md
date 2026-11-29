@@ -47,3 +47,46 @@ The earlier continuous Next.js reload could not be reproduced after removing an 
 ## Organization checkpoint verification
 
 The UTF-8 source decodes correctly; the earlier corrupted display came from the PowerShell default encoding. The reorganized runtime passed the authenticated browser check: the user confirmed the idea and new offline assistant reply persisted after reload. Script moves update imports, package commands, tests, CI, deployment scripts and runbooks together. The Windows signer compatibility entry point remains for existing scheduled tasks. No hosted release is implied by local acceptance.
+
+## Canonical development and deployment architecture amendment
+
+Status: standing restricted staging policy approved in principle; the contract amendment and equivalent security verification below must pass before activation. This section owns the implementation sequence. DEPLOYMENT.md will own operator instructions, README daily commands, and API-AUTHENTICATION.md the mounted authentication contract. Historical acceptance evidence remains historical. No new policy is active yet; current vulnerability gates and expiry remain binding.
+
+### Target and contract
+
+- Daily development uses the existing verified loopback profile, designated Clerk account and offline provider. Disposable tests and explicitly signed acceptance retain separate configurations and data.
+- Ordinary hosted staging uses one explicit standing policy: deployment=staging, exact approved primary and authority identities, authority epoch/namespace/retained subject-key versions, exact Clerk issuer/audience/web origin, approved internal accounts, and an explicit read-only capability set. Missing, conflicting or unsupported configuration denies startup. Production and local settings cannot select this policy. Writes and external inference remain disabled.
+- Staging operational admission checks both restricted primary connections and an authenticated live authority snapshot on startup/readiness and protected access. It must preserve inventory integrity, recovery freeze detection and all current checks independent of the operator signature. No stale authorization fallback. Shared application services continue enforcing Clerk identity, account lifecycle, resource ownership, deletion/suppression and transactional invariants.
+- Amend ordinary staging admission to remove the operator signature, five-minute deployment decision, recovery-run token and mailbox-pair requirement. Do not fabricate signed-decision objects for the standing policy. Separate genuine resource/privacy verification from signed exceptional approval once, then compose the same checks in standing staging and signed acceptance/recovery. Preserve signed decision canonicalization, signatures, purposes and five-minute expiry for exceptional procedures.
+- Standing identity configuration is not proof that a restored database is safe. Preserve the fresh-target recovery model: freeze access through the independent authority before recovery, reconcile complete retained suppression history, verify target identity and recovery evidence, then use exceptional signed approval before adopting a new target. Same-identity in-place restores remain unsupported; define a verifiable recovery fence before claiming otherwise. Ordinary configuration edits must never silently approve recovery or reseal authority state.
+
+### One release path and configuration owner
+
+GitHub PR checks -> reviewed staging merge -> merge-SHA checks -> tested artifacts -> private GHCR immutable digests -> serialized protected staging deployment -> bounded readiness and security smoke checks. The release switch stays off during migration. GitHub Actions is the sole release coordinator; Render Auto-Deploy stays off. No operator Docker publication or parallel direct-deploy command after cutover.
+
+Build API and authenticated frontend from the same approved SHA. Publish their tested artifacts without rebuilding during promotion. Extend the existing image pipeline with a standard authenticated-web artifact; validate public build-time origins and Clerk publishable key, and supply the Clerk secret only at runtime. Record both digests, source SHA, scan evidence and compatible contract version in one release manifest. Deploy API first, then authenticated web, with compatibility across the previous and new versions; no cross-service atomicity is assumed. Fail and stop promotion on either failure. The public-demo service is explicitly excluded.
+
+Render owns per-service runtime secrets and settings; ignored local manifests are preparation/recovery copies. GitHub's protected staging environment owns deployment credentials and approved nonsecret build parameters. The release manifest owns artifact identities. Package manifests/lockfile and pinned Dockerfiles own dependency inputs. No credentials in artifacts or a combined frontend/API/operator dotenv. Maintain private registry pull-only access and scoped Actions publication rights.
+
+Rollback selects a previously verified compatible API/web pair and repeats current security, privacy, identity and readiness checks. Never restore historical database state or expired authorization as part of code rollback. Prefer a revert PR; an emergency rollback must invoke the same coordinator with a previously approved manifest and explicit approval. Preserve diagnostics and the prior serving revision where the provider permits; document partial frontend/API failure recovery.
+
+### Ordered implementation and retirement
+
+1. Amend the runtime/API/security contracts and tests to distinguish standing operational admission from exceptional recovery approval. Specify the full recovery fence and account allowlist behavior before replacing any guard.
+2. Extract only the existing shared live identity/authority checks from runtime-recovery-clearance into a cohesive verifier. Add the strictly validated standing staging composition using that verifier; retain resource checks in application services. Keep one selected policy per process, with no permissive fallback or duplicate verification implementation.
+3. Verify locally/disposably all equivalence criteria below. Update staging config validation, readiness/capabilities, API docs and configuration templates. No hosted mutation is required for this step.
+4. Extend the existing CI coordinator and manifest for paired authenticated frontend/API artifacts, smoke checks and rollback. Test with simulated Render calls and disposable containers; preserve current scanners, tested-image reuse, concurrency and tip checks. Review current image vulnerabilities independently.
+5. Obtain approval for the concrete hosted configuration cutover and release. Save a rollback manifest and encrypted configuration backup. Deploy the verified replacement, observe authenticated access beyond three former decision lifetimes and across restart, then withdraw obsolete decision configuration. Keep promotion disabled until these gates pass.
+6. Explicitly disable/unregister the Windows signer task after replacement verification; preserve encrypted key material for approved exceptional procedures. Remove the continuous renewal service/scripts, legacy static-decision deployment command, root signer shim and signer npm commands in the same reviewed retirement. Retain one purpose-scoped exceptional signing entry point. Do not leave a permanent compatibility shim.
+7. Retire mailbox reader/writer credentials and schema through a separately approved hosted privilege/schema operation only after no active revision depends on them. Preserve ledger coverage, intents, recovery history, account bindings and application data. Finish runbook consolidation and enable automatic staging promotion only after required gates pass.
+
+### Acceptance gates
+
+- Reject local/production activation, wrong database/role/identity, mismatched Clerk origin/issuer/audience, unbound or nonallowlisted accounts, foreign resources and any unapproved capability.
+- Deny missing/corrupt authority evidence, unknown retained key versions, suppression, deletion, recovery freeze, incomplete restore reconciliation and unavailable primary/authority. Verify recovery remains denied until its exceptional procedure completes.
+- Prove authorized read availability beyond 15 minutes, process restart and dependency interruption/recovery without the Windows signer; maintain 401/403/404 boundaries and fail-closed 503 behavior.
+- Preserve signed acceptance/recovery tests for expiry, signature tampering, wrong purpose/target and replay. No long-lived synthetic decision substitutes.
+- Verify both image inventories/provenance, TLS, non-root execution, no secrets/build tools, exact SHA/digests, scanners, browser sign-in/workspace, Swagger, public-demo isolation and paired rollback. Use disposable writes; hosted reads only until separately approved.
+- Exercise superseded release, overlapping deployment, ambiguous Render response, partial API/web rollout and rollback failure. CI success alone does not establish hosted acceptance.
+
+Vulnerability exception redesign is outside this amendment. Existing source/binary review rules, finding scope and December 25, 2026 expiry continue to block incompatible releases. No paid infrastructure or new provider is needed by this plan.
