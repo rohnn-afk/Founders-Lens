@@ -58,7 +58,7 @@ function readDecision(encoded: string, publicKey: KeyObject): RuntimeRecoveryDec
 }
 
 /** Read control identity from the selected pool. A restored application row cannot attest its own target. */
-async function readPrimaryTarget(pool: Pool): Promise<string> {
+export async function readPrimaryTarget(pool: Pool): Promise<string> {
   const query = { text: `SELECT system_identifier::text || ':' || d.oid::text AS identity
     FROM pg_catalog.pg_control_system(), pg_catalog.pg_database d WHERE d.datname=current_database()`,
     query_timeout: 1500 };

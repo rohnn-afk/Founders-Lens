@@ -90,3 +90,9 @@ Rollback selects a previously verified compatible API/web pair and repeats curre
 - Exercise superseded release, overlapping deployment, ambiguous Render response, partial API/web rollout and rollback failure. CI success alone does not establish hosted acceptance.
 
 Vulnerability exception redesign is outside this amendment. Existing source/binary review rules, finding scope and December 25, 2026 expiry continue to block incompatible releases. No paid infrastructure or new provider is needed by this plan.
+
+### Standing policy implementation checkpoint
+
+The candidate API requires `FL_STAGING_ADMISSION=standing-read-only` and `FL_STAGING_ALLOWED_ACCOUNTS` as a nonempty JSON array of internal account UUIDs. It requires the existing Render Neon staging target and authenticated frontend origin. Both restricted primary pools must match the approved control identity. The independent ledger must authenticate its live inventory and match the approved authority identity, epoch, namespace and retained version. A recovery freeze denies access. Adopting another primary requires the exceptional signed recovery procedure and a reviewed change to the pinned identity.
+
+The current hosted revision still uses renewal. Cutover must apply the standing settings and remove the legacy decision source and static pair together. The current release coordinator still checks for mailbox mode and must be aligned during approved cutover. Keep the signer available for rollback until hosted browser, restart and sustained readiness checks pass. Local tests exercise restart by recreating the admission verifier and use a controlled clock for elapsed time. They do not establish live hosted availability.
