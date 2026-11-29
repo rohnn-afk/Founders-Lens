@@ -1,5 +1,11 @@
 # Founder's Lens staging deployment
 
+## Current deployment decision
+
+PR [#15](https://github.com/rohnn-afk/Founders-Lens/pull/15) is an open, undeployed candidate. Its paired API/web image pipeline remains the only candidate release coordinator; release switches remain off until its security and hosted acceptance gates pass. Do not sync the historical `render.yaml` or remove the current signer, image pipeline, or rollback tooling before confirming the live Render services and rollback dependencies.
+
+Render's native Node runtime is a possible later simplification, not an approved cutover. The pinned Node build still needs verified embedded OpenSSL and system-library inventory plus an enforced security gate equivalent to the current image scan. Moving to a managed runtime does not remediate Node's embedded OpenSSL findings. Render Free web services sleep after 15 minutes idle, share 750 monthly instance hours per workspace, and support rollback to only the two most recent prior deploys. Free Render Postgres expires after 30 days; free Key Value data is in-memory and can be lost on restart. Neither is suitable as the durable primary database or independent privacy authority. The current external Neon primary and independent authority must remain intact. See the dated runtime assessment in [deployment-runtime-choice.md](Docs/lld/09-implementation-strategy/deployment-runtime-choice.md).
+
 Work in the primary checkout. Push a focused branch and open its PR into `staging`. Require **Build and test**, **Secret and dependency checks**, and **Build and smoke-test the API image** in branch protection. Merge after review.
 
 ## Release flow

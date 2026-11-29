@@ -1,6 +1,6 @@
 # Deployment runtime simplification
 
-Reviewed 2026-11-29. Local validation only; no release approval or exception change.
+Reviewed 2026-11-29. Local validation only; no release approval, exception change, hosted mutation, or cutover. PR #15 remains open and has not been deployed.
 
 Implementation: `1e23818`. The builder and runtime both execute Node 24.22.3 on Debian Trixie/glibc for linux/amd64. Prisma Client/adapter-pg 7.10.1 and pg use the JavaScript/WASM query path; no native `.node` addon was found in the prior runtime inventory. The final container smoke loads the generated Prisma client and adapter. Prisma CLI, TypeScript and Next are absent. The upstream runtime supplies its CA bundle and required C/C++ libraries.
 
@@ -32,8 +32,12 @@ The pinned Trivy 0.70.0 scan of the base and both candidate images reported 44 H
 
 Render managed Node is eligible for Free web services and supports a pinned Node version and specific-commit deployments. It is not currently a verified replacement for the tested-image pipeline: Render builds again, and a native rollback may use an updated platform runtime. This changes artifact reproducibility and runtime inventory ownership. Sources: https://render.com/docs/native-runtimes, https://render.com/docs/node-version, https://render.com/docs/rollbacks.
 
+The current Render free-tier contract also fails the durable-data requirement for hosted Postgres or Key Value: free Postgres expires 30 days after creation and has no backups, while free Key Value is in-memory and loses data on restart. Free web services spin down after 15 idle minutes, share 750 free instance hours per workspace each month, and allow rollback only to the two most recent prior deploys. Therefore any staging evaluation must keep the external Neon primary and independent authority, explicitly accept cold starts and limited rollback depth, and prove usage remains within the workspace allowance. These limitations rule out using Render's free datastores for application or privacy-authority state. Sources: https://render.com/docs/free, https://render.com/docs/rollbacks.
+
 Do not adopt managed hosting solely to remove container findings. Node 24.22.3 embeds OpenSSL 3.5.9 independently of host distribution packages. The two outstanding QUIC advisories affect that version; moving execution to Render does not establish remediation. A managed cutover requires verified Node build provenance, embedded OpenSSL and system inventory, compatible Prisma/Next execution, and an equivalent enforced runtime security gate. Current provider documentation alone does not establish those properties.
 
 Keep one active candidate release coordinator in ci.yml, promoting both scanned images from one SHA. Keep switches disabled until security and hosted cutover gates pass. The current hosted legacy command and signer are rollback dependencies, not additional candidate release paths. Retire them only after standing admission, browser acceptance, restart and sustained readiness have passed on Render. Do not sync the historical render.yaml Blueprint: it includes an unrelated primary database declaration and stale signed-decision guidance. DEPLOYMENT.md remains the operator source of truth; no new Blueprint resources are required.
 
 Next verification is a maintained upstream Node/runtime artifact fixing embedded OpenSSL and passing the existing full inventory gate. There is no approved runtime migration, security exception or hosted configuration change in this checkpoint.
+
+The provider's current Node-version page lists Node 24.22.1 as its default, while the repository pins 24.22.3. The repository pin must be confirmed as available and the actual deployed binary inspected; the provider default is not evidence of the exact runtime. Render's CI-gated auto-deploy can replace custom deploy orchestration only after both frontend and API are configured to wait on the same required GitHub checks and a coordinated, compatibility-safe rollout/rollback has been verified. Sources: https://render.com/docs/node-version, https://render.com/docs/deploys.
