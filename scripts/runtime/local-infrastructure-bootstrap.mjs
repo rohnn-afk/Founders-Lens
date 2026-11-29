@@ -179,7 +179,8 @@ try {
   assert.equal(await redis.ping(), 'PONG');
   const record = { version: 1, primary: primaryId, authority: authorityId, epoch, namespace, subjectVersions,
     inventoryDigest: snapshot.inventoryDigest };
-  const shared = { FL_P6_AUTHORITY_EPOCH: epoch, FL_P6_AUTHORITY_NAMESPACE: namespace, FL_P6_INTEGRITY_KEY: env.FL_P6_INTEGRITY_KEY };
+  const shared = Object.fromEntries(['FL_P6_AUTHORITY_EPOCH', 'FL_P6_AUTHORITY_NAMESPACE', 'FL_P6_INTEGRITY_KEY']
+    .map(name => [name, name === 'FL_P6_AUTHORITY_EPOCH' ? epoch : name === 'FL_P6_AUTHORITY_NAMESPACE' ? namespace : env[name]]));
   const api = { ...shared, FL_LOCAL_PRIMARY_PORT: String(target.primaryPort), FL_LOCAL_AUTHORITY_PORT: String(target.authorityPort),
     FL_LOCAL_PRIMARY_DATABASE: target.database, FL_P6_WORKSPACE_PASSWORD: env.FL_P6_WORKSPACE_PASSWORD, FL_P6_SUBJECT_KEY_V1: env.FL_P6_SUBJECT_KEY_V1,
     FL_SUPPRESSION_READER_PASSWORD: env.FL_SUPPRESSION_READER_PASSWORD, FL_P8_CONVERSATIONS_PASSWORD: env.FL_P8_CONVERSATIONS_PASSWORD,
