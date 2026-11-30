@@ -51,3 +51,14 @@ test('runtime changes invalidate QUIC review for either image', () => {
       assert.equal(reviewedRuntime(name,{...config,...change},runtime),false);
   }
 });
+test('each advisory closes at its own disclosure deadline even after a rebuild', () => {
+  for (const [cve, end] of [[id,'2026-12-08'],['CVE-2026-107494','2026-12-15']]) {
+    const input = structuredClone(scan);
+    input.Results[0].Vulnerabilities[0].VulnerabilityID = cve;
+    const cutoff = Date.parse(end);
+    for (const [now, accepted] of [[cutoff - 1,true],[cutoff,false]]) {
+      const r = evaluate(input,{...context,now,kev:{...kev,dateReleased:new Date(now - 1000).toISOString()}});
+      assert.equal(r.vulnerabilities[0].accepted,accepted);
+    }
+  }
+});
