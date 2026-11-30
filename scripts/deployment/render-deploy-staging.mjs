@@ -18,7 +18,7 @@ import { readFile } from 'node:fs/promises';
     !/^[a-f0-9]{40}$/.test(env.GITHUB_SHA ?? '') || release.sourceRevision !== env.GITHUB_SHA ||
     release.contract !== 'workspace-read-v1' || targets[0].id === targets[1].id ||
     !env.RENDER_API_KEY || /\s/.test(env.RENDER_API_KEY)) {
-    throw new Error('Staging deployment configuration rejected');
+    throw new Error('Check staging ref, repository, source revision, workspace contract, distinct service IDs and Render credential in the protected staging environment');
     }
     const services = [];
     for (const target of targets) {
@@ -26,7 +26,7 @@ import { readFile } from 'node:fs/promises';
     const image = registry + target.kind;
     if (!/^srv-[a-z0-9]+$/.test(target.id ?? '') || artifact?.sourceRevision !== release.sourceRevision ||
       !artifact.reference?.startsWith(image + '@') || !digest.test(artifact.reference.slice(image.length + 1)) ||
-      !digest.test(artifact.linuxAmd64ManifestDigest ?? '')) throw new Error('Staging artifact configuration rejected');
+      !digest.test(artifact.linuxAmd64ManifestDigest ?? '')) throw new Error('Staging artifact configuration rejected for ' + target.kind + '. Verify service ID, registry repository, source revision and both digests.');
     services.push(await preflight(target, artifact, image));
     }
     const [apiService, webService] = services;
@@ -63,7 +63,7 @@ import { readFile } from 'node:fs/promises';
     }
     if (kind === 'api') {
       const mode = await call('/env-vars/FL_STAGING_ADMISSION');
-      if (mode.value !== 'standing-read-only') throw new Error('Render API standing admission is not configured');
+      if (mode.value !== 'standing-read-only') throw new Error('Render API standing admission requires FL_STAGING_ADMISSION=standing-read-only');
     }
     const history = await call('/deploys?limit=1');
     if (!Array.isArray(history) || history.some(item => busy.has(item.deploy?.status))) {

@@ -58,7 +58,7 @@ test('preflights both services and deploys API before web by digest', async () =
 
 test('refuses unsafe context, demo target, missing standing admission or active deploy', async () => {
   const calls = [];
-  await assert.rejects(deployStaging({ ...env, GITHUB_REF: 'refs/heads/main' }, release, transport(calls)), /configuration rejected/);
+  await assert.rejects(deployStaging({ ...env, GITHUB_REF: 'refs/heads/main' }, release, transport(calls)), /Check staging ref/);
   assert.equal(calls.length, 0);
   await assert.rejects(run(calls, { service: { name: 'founders-lens-staging-web' } }), /policy/);
   await assert.rejects(run(calls, { mode: 'environment' }), /standing admission/);

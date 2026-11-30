@@ -87,7 +87,7 @@ jobs:
             "$RUNNER_TEMP/gitleaks" git --redact=100 --no-banner --log-opts="$BASE..HEAD" .
           fi
   image:
-    name: Build and smoke-test the API image
+    name: Build, smoke-test and scan API and web images
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -152,6 +152,18 @@ jobs:
           retention-days: 2
       - name: Remove uploaded local release artifacts
         run: node -e 'require("node:fs").rmSync("release", { recursive:true, force:true })'
+
+  # Existing staging ruleset requires this exact check context.
+  required-image-check:
+    name: Build and smoke-test the API image
+    needs: image
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require successful verification of both images
+        env:
+          RESULT: ${{ needs.image.result }}
+        run: test "$RESULT" = success
 
   release:
     name: Publish and deploy staging workspace
