@@ -14,7 +14,7 @@ Work in the primary checkout. Push a focused branch and open its PR into `stagin
 
 Staging push CI repeats the checks against the merge SHA. It builds the Linux amd64 API image, smoke-tests it offline, and scans its filesystem and configuration. Critical findings, unexpected highs and image secret matches block promotion. Download `workspace-image-scans` and `workspace-promotion-scans` for redacted findings and exception decisions.
 
-The 30-day exception expires **25 December 2026 at 12:32:47 UTC**. [The risk record](scripts/security/staging-image-risk.json) identifies the reviewed artifact, Debian OpenSSL version, five Trivy and Scout findings, and remediation. The Trivy gate permits only the two listed Debian QUIC findings while the runtime source, Node executable and system OpenSSL bytes match the review and no fix is reported. Reassess any material advisory change, and rerun Docker Scout as part of a new risk review. The release job rescans the tested image before publication. Track patched Debian and Node builds and replace the affected runtime before expiry. [OpenSSL advisories](https://openssl-library.org/news/timeline/)
+The proposed staging policy blocks every HIGH until approved. See [the policy and exposure limits](#staging-image-security-policy). Historical fingerprint approvals are archived and confer no release permission.
 
 After the paired cutover below, the protected `staging` job publishes already-tested API and authenticated web images with `GITHUB_TOKEN`, using tags named for the full SHA. The job is serialized and checks the staging tip before publication and deployment. Download `staging-workspace-release` for both immutable registry references and platform manifests. The public demo remains outside this promotion.
 
@@ -35,7 +35,7 @@ Leave `FL_API_DOCS` unset or set it to `reference` on the existing Render API. S
 - Swagger UI at [https://founders-lens-staging-api.onrender.com/docs](https://founders-lens-staging-api.onrender.com/docs)
 - OpenAPI JSON at [https://founders-lens-staging-api.onrender.com/openapi.json](https://founders-lens-staging-api.onrender.com/openapi.json)
 
-The documentation-only runtime review identifies its exact fingerprint in the existing staging risk record. The same expiry, binary checks and finding limits apply. Run the normal scan and smoke gates on every candidate. Keep continuous authority renewal active throughout release verification. [API authentication guide](apps/api/API-AUTHENTICATION.md)
+Run the scan and smoke gates on every candidate and rescan before publication.
 
 ## Configuration ownership
 
@@ -138,3 +138,13 @@ approved rollback scope.
 After security clearance, FL_STAGING_RELEASE_ENABLED permits publication of the verified pair. Leave FL_STAGING_PAIRED_RELEASE_READY false while configuring Render image sources and private registry access. Enabling both permits hosted activation on a verified staging push or dispatch.
 
 For workspace-read-v1, verify the deployed schema supports the five documented reads with the restricted runtime roles on both the candidate and preceding API. Record the applied migration identifiers and compatible rollback digest before activation. The repository migration history currently ends at 0005_m06_approved_memory. A missing required table, column or grant blocks cutover. Apply any required additive schema change separately under review before deployment. Never run migrations with the application credentials.
+
+## Staging image security policy
+
+Proposed 2026-11-30, disabled pending approval. Set FL_SCAN_REPORT_PUBLIC_KEY to an operator-controlled public OpenPGP encryption key for complete Trivy evidence in this public repository. Keep the private key offline. A missing recipient or failed encryption fails the job.
+
+Only protected staging releases and PR checks targeting staging may use the low-exposure rule. An operator enables the reviewed policy version with FL_STAGING_RISK_POLICY=quic-v1 after approval. Every other context blocks all HIGH findings. All contexts block secrets, CRITICAL findings, CISA KEV matches at any severity, missing evidence and scanner failures.
+
+Only the two reviewed QUIC denial-of-service advisories in Debian libssl3t64 3.5.9-1~deb13u1 and embedded Node OpenSSL 3.5.9 qualify. Staging must remain restricted to authenticated reads and TCP TLS without QUIC clients, servers or experimental QUIC options. Changes to exposure invalidate approval and require disabling the policy before merging. No general exemption applies to unfixed highs. New advisory classes require reviewed policy changes.
+
+The limit is 21 days from public disclosure, independent of builds. CVE-2026-124709 expires December 8 at 00:00 UTC and CVE-2026-107494 expires December 15 at 00:00 UTC. A Trivy fixed version blocks the affected high immediately. A supported Node 24 OpenSSL fix ends eligibility. Resolve findings by updating upstream components and rescanning both images. Expiry prevents new promotion; operators must patch or take affected staging services offline by the deadline. Monitor upstream and KEV changes during service operation.

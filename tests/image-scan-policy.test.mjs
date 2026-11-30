@@ -1,64 +1,33 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
-import { assessScan, stagingContext } from '../scripts/security/check-image-scan.mjs';
+import test from 'node:test';
+import { evaluate } from '../scripts/security/check-image-scan.mjs';
 
-const policy = JSON.parse(readFileSync(new URL('../scripts/security/staging-image-risk.json', import.meta.url)));
-const context = {
-  now: Date.parse(policy.approvedAt),
-  staging: true,
-  source: policy.runtimeSourceFingerprint,
-  runtime: policy.runtimeBinaryFingerprints
-};
-const finding = {
-  VulnerabilityID: policy.trivyIds[0], Severity: 'HIGH',
-  PkgName: policy.binaryPackage, InstalledVersion: policy.packageVersion
-};
-const report = (findings, extra = {}) => ({
-  SchemaVersion: 2, Results: [
-    { Class: 'os-pkgs', Type: 'debian', Vulnerabilities: findings, ...extra },
-    { Class: 'lang-pkgs', Type: 'node-pkg' }
-  ]
+const id = 'CVE-2026-124709';
+const kev = { count: 1, vulnerabilities: [{ cveID: 'CVE-2020-1234' }] };
+const context = { kev, openssl: '3.5.9', now: Date.parse('2026-11-30'), staging: true, approved: true, embeddedFixAvailable: false };
+const finding = { VulnerabilityID: id, Severity: 'HIGH', PkgName: 'libssl3t64', InstalledVersion: '3.5.9-1~deb13u1' };
+const scan = { SchemaVersion: 2, Results: [{Class:'os-pkgs',Type:'debian',Vulnerabilities:[finding]}, {Class:'lang-pkgs',Type:'node-pkg'}] };
+test('limited staging policy retains system and embedded findings with fixed expiry', () => {
+  const report = evaluate(scan,context);
+  assert.equal(report.blockers.length,0);
+  assert.equal(report.vulnerabilities.length,3);
+  assert.equal(report.exceptionExpiresAt,'2026-12-08T00:00:00.000Z');
 });
-
-test('a reviewed staging finding stays visible while its exact exception is active', () => {
-  const result = assessScan(report([finding]), policy, context);
-  assert.equal(result.vulnerabilities[0].accepted, true);
-  assert.deepEqual(result.blockers, []);
-  assert.equal(result.exceptionExpiresAt, policy.expiresAt);
+test('approval, deployment scope, expiry and patch availability fail closed', () => {
+  for (const change of [{approved:false},{staging:false},{now:Date.parse('2026-12-08')},{embeddedFixAvailable:true}])
+    assert.ok(evaluate(scan,{...context,...change}).blockers.length);
 });
-
-test('exception fails closed on expiry, source changes, different binaries and outside staging', () => {
-  for (const patch of [{ now: Date.parse(policy.expiresAt) }, { source: 'changed' },
-    { runtime: ['changed'] }, { staging: false }]) {
-    assert.equal(assessScan(report([finding]), policy, { ...context, ...patch }).blockers.length, 1);
+test('critical, fixed, unreviewed and exploited findings block', () => {
+  for (const change of [{Severity:'CRITICAL'},{FixedVersion:'patched'},{PkgName:'other'},{Severity:'LOW',VulnerabilityID:'CVE-2020-1234'}]) {
+    const input = structuredClone(scan);
+    Object.assign(input.Results[0].Vulnerabilities[0],change);
+    assert.equal(evaluate(input,context).blockers.length,1);
   }
 });
-
-test('an exact documentation review uses the same staging exception and expiry', () => {
-  const source = policy.equivalentRuntimeReviews[0].sourceFingerprint;
-  assert.equal(assessScan(report([finding]), policy, { ...context, source }).blockers.length, 0);
-  assert.equal(assessScan(report([finding]), policy, {
-    ...context, source, runtime: ['changed']
-  }).blockers.length, 1);
-  assert.equal(assessScan(report([finding]), policy, {
-    ...context, source, now: Date.parse(policy.expiresAt)
-  }).blockers.length, 1);
-});
-
-test('unlisted findings, critical severity, package changes and available fixes block', () => {
-  for (const patch of [{ VulnerabilityID: 'CVE-0000-0000' }, { Severity: 'CRITICAL' },
-    { InstalledVersion: 'changed' }, { PkgName: 'other' }, { FixedVersion: 'available' }]) {
-    const result = assessScan(report([{ ...finding, ...patch }]), policy, context);
-    assert.equal(result.blockers.length, 1);
-  }
-  assert.equal(assessScan(report([], { Secrets: [{}] }), policy, context).secretCount, 1);
-  assert.throws(() => assessScan({ SchemaVersion: 2, Results: [] }, policy, context), /Missing/);
-});
-
-test('only repository PRs into staging or staging release runs use the exception', () => {
-  const env = { GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: 'rohnn-afk/Founders-Lens' };
-  assert.equal(stagingContext({ ...env, GITHUB_EVENT_NAME: 'pull_request', GITHUB_BASE_REF: 'staging' }), true);
-  assert.equal(stagingContext({ ...env, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/staging' }), true);
-  assert.equal(stagingContext({ ...env, GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/heads/main' }), false);
+test('secret matches survive evaluation and invalid evidence fails closed', () => {
+  const input = structuredClone(scan);
+  input.Results[0].Secrets = [{}];
+  assert.equal(evaluate(input,context).secretCount,1);
+  assert.throws(() => evaluate({},context));
+  assert.throws(() => evaluate(scan,{...context,kev:{}}));
 });

@@ -1,83 +1,73 @@
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-const repository = 'rohnn-afk/Founders-Lens';
-const runtimePaths = ['.dockerignore', 'apps/api', 'apps/web/package.json',
-  'apps/worker/package.json', 'apps/dispatcher/package.json', 'package-lock.json',
-  'prisma.config.mjs', 'tsconfig.base.json', 'scripts/deployment/build-api-image.sh'];
-const operatorCommands = ['signer:check', 'signer:start', 'signer:stop', 'signer:status', 'deploy:staging-api'];
-const fingerprint = value => createHash('sha256').update(value).digest('hex');
-const git = args => execFileSync('git', args, { encoding: 'utf8' }).replaceAll('\r\n', '\n');
+// Reviewed advisory scope: both issues require OpenSSL QUIC. The staging
+// applications use TCP TLS. A QUIC feature change requires revisiting this list.
+const quicAdvisories = ['CVE-2026-107494', 'CVE-2026-124709'];
+const day = 86_400_000;
 
-export function sourceFingerprint(revision) {
-  const rootManifest = JSON.parse(git(['show', `${revision}:package.json`]));
-  for (const command of operatorCommands) delete rootManifest.scripts[command];
-  return fingerprint(git(['ls-tree', revision, '--', ...runtimePaths]) + JSON.stringify(rootManifest));
-}
-
-function inspectRuntime(image) {
-  const program = `const { createHash } = require('node:crypto');
-    const { readFileSync } = require('node:fs');
-    const paths = [process.execPath, '/usr/lib/x86_64-linux-gnu/libssl.so.3',
-      '/usr/lib/x86_64-linux-gnu/libcrypto.so.3'];
-    console.log(JSON.stringify(paths.map(path => createHash('sha256').update(readFileSync(path)).digest('hex'))));`;
-  return JSON.parse(execFileSync('docker', ['run', '--rm', '--network=none',
-    '--platform', 'linux/amd64', '--entrypoint', '/nodejs/bin/node', image, '-e', program], { encoding: 'utf8' }));
-}
-
-export function stagingContext(env) {
-  return env.GITHUB_ACTIONS === 'true' && env.GITHUB_REPOSITORY === repository &&
-    ((env.GITHUB_EVENT_NAME === 'pull_request' && env.GITHUB_BASE_REF === 'staging') ||
-      (['push', 'workflow_dispatch'].includes(env.GITHUB_EVENT_NAME) && env.GITHUB_REF === 'refs/heads/staging'));
-}
-
-function reviewedSource(policy, fingerprint) {
-  return fingerprint === policy.runtimeSourceFingerprint ||
-    (policy.equivalentRuntimeReviews ?? []).some(review => review.sourceFingerprint === fingerprint);
-}
-
-export function assessScan(scan, policy, { staging, now, source, runtime }) {
+export function evaluate(scan, { kev, staging, approved, openssl, embeddedFixAvailable, now }) {
   if (scan.SchemaVersion !== 2 || !Array.isArray(scan.Results) ||
-    !scan.Results.some(result => result.Class === 'os-pkgs' && result.Type === 'debian') ||
-    !scan.Results.some(result => result.Class === 'lang-pkgs' && result.Type === 'node-pkg')) {
-    throw new Error('Missing image OS or dependency scan results');
+      !scan.Results.some(r => r.Class === 'os-pkgs' && r.Type === 'debian') ||
+      !scan.Results.some(r => r.Class === 'lang-pkgs' && r.Type === 'node-pkg')) {
+    throw new Error('Incomplete Debian or Node package inventory');
   }
-  const approvedFrom = Date.parse(policy.approvedAt);
-  const expiresAt = Date.parse(policy.expiresAt);
-  const eligible = staging && now >= approvedFrom && now < expiresAt &&
-    expiresAt - approvedFrom <= 30 * 86_400_000 && reviewedSource(policy, source) &&
-    Array.isArray(runtime) && JSON.stringify(runtime) === JSON.stringify(policy.runtimeBinaryFingerprints);
-  const vulnerabilities = scan.Results.flatMap(result => (result.Vulnerabilities ?? []).map(v => ({
-    id: v.VulnerabilityID, severity: v.Severity, package: v.PkgName,
-    installed: v.InstalledVersion, fixed: v.FixedVersion,
-    accepted: Boolean(eligible && v.Severity === 'HIGH' && result.Class === 'os-pkgs' &&
-      result.Type === 'debian' && !v.FixedVersion && policy.trivyIds.includes(v.VulnerabilityID) &&
-      v.PkgName === policy.binaryPackage && v.InstalledVersion === policy.packageVersion)
+  if (!Array.isArray(kev.vulnerabilities) || !kev.count || kev.count !== kev.vulnerabilities.length ||
+      !kev.vulnerabilities.every(v => /^CVE-\d{4}-\d+$/.test(v.cveID))) throw new Error('Invalid CISA KEV catalog');
+  const exploited = new Set(kev.vulnerabilities.map(v => v.cveID));
+  if (!/^\d+\.\d+\.\d+[a-z]*$/.test(openssl)) throw new Error('Missing embedded OpenSSL inventory');
+  const findings = scan.Results.flatMap(r => (r.Vulnerabilities ?? []).map(v => ({
+    id: v.VulnerabilityID, severity: v.Severity, package: v.PkgName, installed: v.InstalledVersion,
+    fixed: v.FixedVersion, scope: r.Class === 'os-pkgs' && r.Type === 'debian' ? 'debian' : r.Type
   })));
-  const secretCount = scan.Results.reduce((count, result) => count + (result.Secrets?.length ?? 0), 0);
-  const blockers = vulnerabilities.filter(v => v.severity === 'CRITICAL' || (v.severity === 'HIGH' && !v.accepted));
-  return { vulnerabilities, secretCount, blockers, exceptionExpiresAt: eligible ? policy.expiresAt : null };
+  if (openssl === '3.5.9') for (const id of quicAdvisories) {
+    findings.push({ id, severity: 'HIGH', package: 'node:openssl', installed: openssl, scope: 'embedded' });
+  }
+  // Use public disclosure dates. Rebuilding an image never resets the clock.
+  const disclosures = ['2026-11-24', '2026-11-17'];
+  let expiry = Infinity;
+  for (const f of findings) {
+    if (!f.id || !f.package || !['UNKNOWN','LOW','MEDIUM','HIGH','CRITICAL'].includes(f.severity)) throw new Error('Malformed vulnerability record');
+    const index = quicAdvisories.indexOf(f.id);
+    const start = Date.parse(disclosures[index]);
+    const deadline = start + 21 * day;
+    const scoped = (f.scope === 'debian' && f.package === 'libssl3t64' && f.installed === '3.5.9-1~deb13u1') ||
+      (f.scope === 'embedded' && f.package === 'node:openssl');
+    f.accepted = Boolean(staging && approved && embeddedFixAvailable === false && scoped && index >= 0 && f.severity === 'HIGH' &&
+      !f.fixed && !exploited.has(f.id) && now >= start && now < deadline);
+    if (f.accepted) expiry = Math.min(expiry, deadline);
+  }
+  const secretCount = scan.Results.reduce((n,r) => n + (r.Secrets?.length ?? 0), 0);
+  return { openssl, kevVersion: kev.catalogVersion, vulnerabilities: findings, secretCount,
+    blockers: findings.filter(f => exploited.has(f.id) || f.severity === 'CRITICAL' || (f.severity === 'HIGH' && !f.accepted)),
+    exceptionExpiresAt: Number.isFinite(expiry) ? new Date(expiry).toISOString() : null };
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  const [input, output, image, archiveConfigDigest, artifact = "api"] = process.argv.slice(2);
-  const scan = JSON.parse(readFileSync(input, 'utf8'));
-  const policy = JSON.parse(readFileSync(new URL('./staging-image-risk.json', import.meta.url), 'utf8'));
-  if (!["api", "web"].includes(artifact)) throw new Error("Unknown image artifact");
-  const staging = artifact === "api" && stagingContext(process.env);
-  const revision = git(['rev-parse', 'HEAD']).trim();
-  if (!/^sha256:[0-9a-f]{64}$/.test(archiveConfigDigest) ||
-    archiveConfigDigest !== scan.Metadata?.ImageID || revision !== process.env.GITHUB_SHA) {
-    throw new Error('Image scan identity does not match the selected CI run');
-  }
-  const source = sourceFingerprint(revision);
-  const runtime = staging && reviewedSource(policy, source) ? inspectRuntime(image) : null;
-  const report = assessScan(scan, policy, { staging, now: Date.now(), source, runtime });
-  writeFileSync(output, JSON.stringify(report, null, 2));
-  const accepted = report.vulnerabilities.filter(v => v.accepted).length;
-  for (const finding of report.blockers) console.error(artifact, finding.id, finding.package, finding.installed, finding.severity);
-  console.log(`${artifact} scan: ${report.blockers.length} blocking high/critical, ${accepted} reviewed staging-only, ${report.secretCount} secret matches.`);
+  const [input, output, image, digest, artifact = 'api'] = process.argv.slice(2);
+  const scan = JSON.parse(readFileSync(input));
+  const run = (cmd,args) => execFileSync(cmd,args,{encoding:'utf8'}).trim();
+  if (!['api','web'].includes(artifact) || !/^sha256:[a-f0-9]{64}$/.test(digest) ||
+      digest !== scan.Metadata?.ImageID || run('docker',['image','inspect','--format','{{.Id}}',image]) !== digest ||
+      run('git',['rev-parse','HEAD']) !== process.env.GITHUB_SHA) throw new Error('Scan or runtime image identity mismatch');
+  const response = await fetch('https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json',
+    { redirect:'error', signal:AbortSignal.timeout(30000) });
+  if (!response.ok) throw new Error('CISA KEV catalog unavailable');
+  const openssl = run('docker',['run','--rm','--network=none','--entrypoint','/nodejs/bin/node',image,'-p','process.versions.openssl']);
+  const env = process.env;
+  const staging = env.GITHUB_ACTIONS === 'true' && env.GITHUB_REPOSITORY === 'rohnn-afk/Founders-Lens' &&
+    ((env.GITHUB_EVENT_NAME === 'pull_request' && env.GITHUB_BASE_REF === 'staging') ||
+    (['push','workflow_dispatch'].includes(env.GITHUB_EVENT_NAME) && env.GITHUB_REF === 'refs/heads/staging'));
+  const nodeReleases = await fetch("https://nodejs.org/dist/index.json", { redirect: "error", signal: AbortSignal.timeout(30000) });
+  if (!nodeReleases.ok) throw new Error("Supported Node release inventory unavailable");
+  const releases = (await nodeReleases.json()).filter(r => /^v24\./.test(r.version));
+  if (!releases.length || !releases.every(r => typeof r.openssl === "string")) throw new Error("Incomplete Node 24 inventory");
+  const embeddedFixAvailable = releases.some(r => /^3\.5\.(\d+)/.test(r.openssl) && Number(r.openssl.split(".")[2]) >= 10);
+  const report = evaluate(scan,{kev:await response.json(),staging,approved:env.FL_STAGING_RISK_POLICY === 'quic-v1',
+    openssl,embeddedFixAvailable,now:Date.now()});
+  writeFileSync(output,JSON.stringify(report,null,2));
+  for (const f of report.blockers) console.error(artifact,f.id,f.scope,f.package,f.installed,f.severity);
+  console.log(artifact,report.blockers.length,'blocking findings;',report.secretCount,'secret matches');
   if (report.blockers.length || report.secretCount) process.exitCode = 1;
 }
