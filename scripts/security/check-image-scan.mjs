@@ -1,3 +1,4 @@
+import { archiveReader, containsConfig, reviewedRuntime } from './image-runtime.mjs';
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -51,13 +52,17 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   const [input, output, image, digest, artifact = 'api'] = process.argv.slice(2);
   const scan = JSON.parse(readFileSync(input));
   const run = (cmd,args) => execFileSync(cmd,args,{encoding:'utf8'}).trim();
+  const localId = run('docker',['image','inspect','--format','{{.Id}}',image]);
   if (!['api','web'].includes(artifact) || !/^sha256:[a-f0-9]{64}$/.test(digest) ||
-      digest !== scan.Metadata?.ImageID || run('docker',['image','inspect','--format','{{.Id}}',image]) !== digest ||
+      digest !== scan.Metadata?.ImageID || !containsConfig(localId, digest, archiveReader(artifact)) ||
       run('git',['rev-parse','HEAD']) !== process.env.GITHUB_SHA) throw new Error('Scan or runtime image identity mismatch');
   const response = await fetch('https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json',
     { redirect:'error', signal:AbortSignal.timeout(30000) });
   if (!response.ok) throw new Error('CISA KEV catalog unavailable');
-  const openssl = run('docker',['run','--rm','--network=none','--entrypoint','/nodejs/bin/node',image,'-p','process.versions.openssl']);
+  const runtime = JSON.parse(run('docker',['run','--rm','--network=none','--entrypoint','/nodejs/bin/node',localId,'-p','JSON.stringify({node:process.versions.node,openssl:process.versions.openssl,quic:process.features.quic})']));
+  const { openssl } = runtime;
+  const config = JSON.parse(run('docker',['image','inspect','--format','{{json .Config}}',localId]));
+  const exposureVerified = reviewedRuntime(artifact,config,runtime);
   const env = process.env;
   const staging = env.GITHUB_ACTIONS === 'true' && env.GITHUB_REPOSITORY === 'rohnn-afk/Founders-Lens' &&
     ((env.GITHUB_EVENT_NAME === 'pull_request' && env.GITHUB_BASE_REF === 'staging') ||
@@ -67,9 +72,9 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   const releases = (await nodeReleases.json()).filter(r => /^v24\./.test(r.version));
   if (!releases.length || !releases.every(r => typeof r.openssl === "string")) throw new Error("Incomplete Node 24 inventory");
   const embeddedFixAvailable = releases.some(r => /^3\.5\.(\d+)/.test(r.openssl) && Number(r.openssl.split(".")[2]) >= 10);
-  const report = evaluate(scan,{kev:await response.json(),staging,approved:env.FL_STAGING_RISK_POLICY === 'quic-v1',
+  const report = evaluate(scan,{kev:await response.json(),staging,approved:exposureVerified && env.FL_STAGING_RISK_POLICY === 'quic-v1',
     openssl,embeddedFixAvailable,now:Date.now()});
-  writeFileSync(output,JSON.stringify(report,null,2));
+  writeFileSync(output,JSON.stringify({...report, exposureVerified, runtime, imageConfigDigest:digest},null,2));
   for (const f of report.blockers) console.error(artifact,f.id,f.scope,f.package,f.installed,f.severity);
   console.log(artifact,report.blockers.length,'blocking findings;',report.secretCount,'secret matches');
   if (report.blockers.length || report.secretCount) process.exitCode = 1;

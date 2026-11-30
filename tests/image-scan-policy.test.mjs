@@ -31,3 +31,23 @@ test('secret matches survive evaluation and invalid evidence fails closed', () =
   assert.throws(() => evaluate({},context));
   assert.throws(() => evaluate(scan,{...context,kev:{}}));
 });
+import { containsConfig, reviewedRuntime } from '../scripts/security/image-runtime.mjs';
+import { createHash } from 'node:crypto';
+test('manifest identities bind the runtime probe to the scanned configuration', () => {
+  const digest = 'sha256:' + 'a'.repeat(64);
+  const bytes = Buffer.from(JSON.stringify({config:{digest}}));
+  const id = 'sha256:' + createHash('sha256').update(bytes).digest('hex');
+  assert.ok(containsConfig(id,digest,()=>bytes));
+  assert.equal(containsConfig(id,digest,()=>Buffer.from('{}')),false);
+});
+test('runtime changes invalidate QUIC review for either image', () => {
+  for (const [name,entry] of [['api','apps/api/dist/main.js'],['web','apps/web/server.js']]) {
+    const config = {Entrypoint:['/nodejs/bin/node'],Cmd:[entry],Env:[]};
+    const runtime = {node:'24.22.3',quic:false};
+    assert.ok(reviewedRuntime(name,config,runtime));
+    for (const change of [{quic:true},{quic:undefined},{node:'24.22.4'}])
+      assert.equal(reviewedRuntime(name,config,{...runtime,...change}),false);
+    for (const change of [{Entrypoint:['custom']},{Cmd:['--experimental-quic',entry]},{Env:['NODE_OPTIONS=--require=file']}])
+      assert.equal(reviewedRuntime(name,{...config,...change},runtime),false);
+  }
+});
