@@ -116,7 +116,7 @@ test('application imports remain inside their own workspace and browser-safe dep
           // composition root. Domain, persistence and transport stay isolated.
           const compositionEntry = ['worker', 'dispatcher'].includes(app) &&
             path.relative(appRoot, file) === path.join('src', 'main.ts') &&
-            target === path.join(root, 'scripts', 'runtime', 'local-generation-runtime.mjs');
+            target === path.join(root, 'apps', 'generation', 'local-generation-runtime.mjs');
           assert.ok(compositionEntry || target.startsWith(appRoot + path.sep), `Cross-workspace import in ${file}: ${specifier}`);
         } else if (!specifier.startsWith('node:')) {
           const packageName = specifier.startsWith('@') ? specifier.split('/').slice(0, 2).join('/') : specifier.split('/')[0];

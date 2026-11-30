@@ -160,7 +160,7 @@ try {
   const mounted = await Promise.race([checkMount().then(() => true), runs[0].then(() => false)]);
   assert.ok(mounted, 'Local API stopped before acceptance routes were verified');
   if (processor) {
-    runs.push(launch('scripts/runtime/local-generation-runtime.mjs', processor));
+    runs.push(launch('apps/generation/local-generation-runtime.mjs', processor));
     if (!development) console.info('Offline fixture prompt:', fixturePrompt);
   }
   const stop = () => children.forEach(child => child.kill());

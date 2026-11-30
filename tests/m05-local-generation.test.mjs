@@ -42,7 +42,7 @@ import { generationConsumer } from '../apps/worker/dist/generation-consumer.js';
 import { createExecutionAuthorizer } from '../apps/api/dist/generation/execution-scope.js';
 import { createSuppressionLedger } from '../apps/api/dist/security/suppression-ledger.js';
 import { createRuntimeRecoveryClearance } from '../apps/api/dist/privacy/runtime-recovery-clearance.js';
-import { startLocalGeneration } from '../scripts/runtime/local-generation-runtime.mjs';
+import { startLocalGeneration } from '../apps/generation/local-generation-runtime.mjs';
 import { stopBackend } from '../scripts/development/backend-watch.mjs';
 
 // Exercise the same executable boundaries as daily development, using only
@@ -905,7 +905,7 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
           WHERE "attemptId"=$1`, [id])).rows[0].responseId, observation.responseId);
       } else if (p9Fault === 'crash') {
         const child = spawn(process.execPath, ['--input-type=module', '-e', `
-          import { startLocalGeneration } from './scripts/runtime/local-generation-runtime.mjs';
+          import { startLocalGeneration } from './apps/generation/local-generation-runtime.mjs';
           const runtime = await startLocalGeneration(process.env, () => {}, { deterministicProvider: {
             async generate() {
               console.log('OFFLINE_PROVIDER_ENTERED');

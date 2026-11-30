@@ -205,7 +205,7 @@ on its separate local P9 submit/status configuration.
 
 ```powershell
 npm.cmd run build --workspace=@founders-lens/api --workspace=@founders-lens/dispatcher --workspace=@founders-lens/worker
-node --env-file=.env.p9-runtime.local scripts/runtime/local-generation-runtime.mjs
+node --env-file=.env.p9-runtime.local apps/generation/local-generation-runtime.mjs
 ```
 
 Verify the env file is ignored before placing any credentials in it

@@ -24,7 +24,7 @@ export async function stopBackend(child, timeoutMs = 10_000) {
 }
 
 export function watchBackend(projects, { onChange = () => {}, report = console.log,
-  runtimeFile = 'scripts/runtime/local-generation-runtime.mjs', startupTimeoutMs = 30_000 } = {}) {
+  runtimeFile = 'apps/generation/local-generation-runtime.mjs', startupTimeoutMs = 30_000 } = {}) {
   const watchers = [];
   const valid = new Map();
   let children = [];
