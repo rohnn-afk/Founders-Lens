@@ -134,15 +134,15 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: api-image-scan
+          name: workspace-image-scans
           path: |
             release/scan-summary.json
-            release/web-scan.json
+            release/web-summary.json
           if-no-files-found: ignore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/staging'
         with:
-          name: tested-api-image
+          name: tested-workspace-images
           path: |
             release/api.tar
             release/index-digest
@@ -155,7 +155,7 @@ jobs:
 
   release:
     name: Publish and deploy staging workspace
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/staging' && vars.FL_STAGING_RELEASE_ENABLED == 'true' && vars.FL_STAGING_PAIRED_RELEASE_READY == 'true'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/staging' && vars.FL_STAGING_RELEASE_ENABLED == 'true'
     needs: [validate, security, image]
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -175,7 +175,7 @@ jobs:
           node-version-file: .node-version
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: tested-api-image
+          name: tested-workspace-images
           path: release
       - name: Verify staging tip
         env:
@@ -189,16 +189,17 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: staging-api-promotion-scan
+          name: workspace-promotion-scans
           path: |
             release/scan-summary.json
-            release/web-scan.json
+            release/web-summary.json
           if-no-files-found: ignore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: staging-workspace-release
           path: release/manifest.json
       - name: Deploy exact API and web images
+        if: vars.FL_STAGING_PAIRED_RELEASE_READY == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
@@ -209,6 +210,7 @@ jobs:
           node -e 'const r = require("./release/scan-summary.json"); if (r.vulnerabilities.some(v => v.accepted) && !(Date.now() < Date.parse(r.exceptionExpiresAt))) process.exit(1)'
           node scripts/deployment/render-deploy-staging.mjs release/manifest.json
       - name: Verify deployed Swagger and OpenAPI
+        if: vars.FL_STAGING_PAIRED_RELEASE_READY == 'true'
         run: node scripts/testing/smoke-staging-openapi.mjs
       - name: Remove consumed local release artifacts
         run: node -e 'require("node:fs").rmSync("release", { recursive:true, force:true })'

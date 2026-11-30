@@ -42,7 +42,7 @@ export function assessScan(scan, policy, { staging, now, source, runtime }) {
   if (scan.SchemaVersion !== 2 || !Array.isArray(scan.Results) ||
     !scan.Results.some(result => result.Class === 'os-pkgs' && result.Type === 'debian') ||
     !scan.Results.some(result => result.Class === 'lang-pkgs' && result.Type === 'node-pkg')) {
-    throw new Error('Missing API OS or dependency scan results');
+    throw new Error('Missing image OS or dependency scan results');
   }
   const approvedFrom = Date.parse(policy.approvedAt);
   const expiresAt = Date.parse(policy.expiresAt);
@@ -62,10 +62,11 @@ export function assessScan(scan, policy, { staging, now, source, runtime }) {
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  const [input, output, image, archiveConfigDigest] = process.argv.slice(2);
+  const [input, output, image, archiveConfigDigest, artifact = "api"] = process.argv.slice(2);
   const scan = JSON.parse(readFileSync(input, 'utf8'));
   const policy = JSON.parse(readFileSync(new URL('./staging-image-risk.json', import.meta.url), 'utf8'));
-  const staging = stagingContext(process.env);
+  if (!["api", "web"].includes(artifact)) throw new Error("Unknown image artifact");
+  const staging = artifact === "api" && stagingContext(process.env);
   const revision = git(['rev-parse', 'HEAD']).trim();
   if (!/^sha256:[0-9a-f]{64}$/.test(archiveConfigDigest) ||
     archiveConfigDigest !== scan.Metadata?.ImageID || revision !== process.env.GITHUB_SHA) {
@@ -76,6 +77,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   const report = assessScan(scan, policy, { staging, now: Date.now(), source, runtime });
   writeFileSync(output, JSON.stringify(report, null, 2));
   const accepted = report.vulnerabilities.filter(v => v.accepted).length;
-  console.log(`Image scan: ${report.blockers.length} blocking high/critical, ${accepted} reviewed staging-only, ${report.secretCount} secret matches.`);
+  for (const finding of report.blockers) console.error(artifact, finding.id, finding.package, finding.installed, finding.severity);
+  console.log(`${artifact} scan: ${report.blockers.length} blocking high/critical, ${accepted} reviewed staging-only, ${report.secretCount} secret matches.`);
   if (report.blockers.length || report.secretCount) process.exitCode = 1;
 }

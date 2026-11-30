@@ -11,10 +11,4 @@ docker run --rm -v "$PWD/release:/release" -v "$scan_config:/scan-config:ro" \
   --format json --output /release/web-scan.json
 config=$(tar -xOf release/web.tar manifest.json | jq -er 'if length == 1 then .[0].Config else error("Expected one archived image") end')
 config_digest="sha256:$(tar -xOf release/web.tar "$config" | sha256sum | cut -d ' ' -f 1)"
-jq -e --arg digest "$config_digest" '
-  .SchemaVersion == 2 and (.Results | any(.Class == "os-pkgs" and .Type == "debian"))
-  and .Metadata.ImageID == $digest
-  and (.Results | any(.Class == "lang-pkgs" and .Type == "node-pkg"))
-  and (.Results | all(((.Secrets // []) | length == 0)
-    and ((.Vulnerabilities // []) | all(.Severity != "HIGH" and .Severity != "CRITICAL"))))
-' release/web-scan.json
+node scripts/security/check-image-scan.mjs release/web-scan.json release/web-summary.json "$image" "$config_digest" web

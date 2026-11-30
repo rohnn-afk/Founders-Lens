@@ -12,7 +12,7 @@ Work in the primary checkout. Push a focused branch and open its PR into `stagin
 
 ## Release flow
 
-Staging push CI repeats the checks against the merge SHA. It builds the Linux amd64 API image, smoke-tests it offline, and scans its filesystem and configuration. Critical findings, unexpected highs and image secret matches block promotion. Download `api-image-scan` and `staging-api-promotion-scan` for redacted findings and exception decisions.
+Staging push CI repeats the checks against the merge SHA. It builds the Linux amd64 API image, smoke-tests it offline, and scans its filesystem and configuration. Critical findings, unexpected highs and image secret matches block promotion. Download `workspace-image-scans` and `workspace-promotion-scans` for redacted findings and exception decisions.
 
 The 30-day exception expires **25 December 2026 at 12:32:47 UTC**. [The risk record](scripts/security/staging-image-risk.json) identifies the reviewed artifact, Debian OpenSSL version, five Trivy and Scout findings, and remediation. The Trivy gate permits only the two listed Debian QUIC findings while the runtime source, Node executable and system OpenSSL bytes match the review and no fix is reported. Reassess any material advisory change, and rerun Docker Scout as part of a new risk review. The release job rescans the tested image before publication. Track patched Debian and Node builds and replace the affected runtime before expiry. [OpenSSL advisories](https://openssl-library.org/news/timeline/)
 
@@ -139,3 +139,9 @@ Confirm the rollback digest and its security approval before opening the window.
 Repeat the write-denial and read
 checks, verify the public demo, and revoke the temporary writer access under the
 approved rollback scope.
+
+## Staging release controls
+
+After security clearance, FL_STAGING_RELEASE_ENABLED permits publication of the verified pair. Leave FL_STAGING_PAIRED_RELEASE_READY false while configuring Render image sources and private registry access. Enabling both permits hosted activation on a verified staging push or dispatch.
+
+For workspace-read-v1, verify the deployed schema supports the five documented reads with the restricted runtime roles on both the candidate and preceding API. Record the applied migration identifiers and compatible rollback digest before activation. The repository migration history currently ends at 0005_m06_approved_memory. A missing required table, column or grant blocks cutover. Apply any required additive schema change separately under review before deployment. Never run migrations with the application credentials.
