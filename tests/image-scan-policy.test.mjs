@@ -3,7 +3,7 @@ import test from 'node:test';
 import { evaluate } from '../scripts/security/check-image-scan.mjs';
 
 const id = 'CVE-2026-124709';
-const kev = { count: 1, vulnerabilities: [{ cveID: 'CVE-2020-1234' }] };
+const kev = { dateReleased: '2026-11-27', count: 1, vulnerabilities: [{ cveID: 'CVE-2020-1234' }] };
 const context = { kev, openssl: '3.5.9', now: Date.parse('2026-11-30'), staging: true, approved: true, embeddedFixAvailable: false };
 const finding = { VulnerabilityID: id, Severity: 'HIGH', PkgName: 'libssl3t64', InstalledVersion: '3.5.9-1~deb13u1' };
 const scan = { SchemaVersion: 2, Results: [{Class:'os-pkgs',Type:'debian',Vulnerabilities:[finding]}, {Class:'lang-pkgs',Type:'node-pkg'}] };

@@ -15,12 +15,15 @@ export function evaluate(scan, { kev, staging, approved, openssl, embeddedFixAva
   }
   if (!Array.isArray(kev.vulnerabilities) || !kev.count || kev.count !== kev.vulnerabilities.length ||
       !kev.vulnerabilities.every(v => /^CVE-\d{4}-\d+$/.test(v.cveID))) throw new Error('Invalid CISA KEV catalog');
+  const catalogAge = now - Date.parse(kev.dateReleased);
+  if (!Number.isFinite(catalogAge) || catalogAge < 0 || catalogAge > 14 * day) throw new Error('Stale CISA KEV catalog');
   const exploited = new Set(kev.vulnerabilities.map(v => v.cveID));
   if (!/^\d+\.\d+\.\d+[a-z]*$/.test(openssl)) throw new Error('Missing embedded OpenSSL inventory');
   const findings = scan.Results.flatMap(r => (r.Vulnerabilities ?? []).map(v => ({
     id: v.VulnerabilityID, severity: v.Severity, package: v.PkgName, installed: v.InstalledVersion,
     fixed: v.FixedVersion, scope: r.Class === 'os-pkgs' && r.Type === 'debian' ? 'debian' : r.Type
   })));
+  if (!/^3\.5\.\d+$/.test(openssl) || Number(openssl.split('.')[2]) < 9) throw new Error('Unassessed embedded OpenSSL release line');
   if (openssl === '3.5.9') for (const id of quicAdvisories) {
     findings.push({ id, severity: 'HIGH', package: 'node:openssl', installed: openssl, scope: 'embedded' });
   }
