@@ -27,7 +27,10 @@ export default async function WorkspaceLayout({ children }: { children: ReactNod
   // Never prerender a workspace response using the build environment.
   await connection();
   if (!process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY || !process.env.CLERK_SECRET_KEY) {
-    return <p role="alert">Workspace sign-in is unavailable. Reload to try again.</p>;
+    return <main>
+      <h1>Workspace unavailable</h1>
+      <p role="alert">Workspace sign-in is unavailable. Reload to try again.</p>
+    </main>;
   }
   return (
     <Suspense fallback={<p role="status">Checking your session…</p>}>
