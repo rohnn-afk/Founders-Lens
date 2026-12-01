@@ -70,7 +70,7 @@ export async function reviewedMigration() {
     .replace('  leaseClaimant        String? @db.VarChar(63)\n', '')
     .replace(`model GenerationProviderReceipt {
   attemptId    String @id @db.Uuid
-  attempt      GenerationAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  attempt      GenerationAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   leaseEpoch   Int
   responseId   String? @db.VarChar(256)
   inputTokens  Int
