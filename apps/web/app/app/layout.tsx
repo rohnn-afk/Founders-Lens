@@ -1,10 +1,9 @@
 // Workspace route boundary. A verified Clerk session can reach the shell.
-// The existing workspace provider receives no private data or API adapters.
 import { auth } from '@clerk/nextjs/server';
 import { notFound, redirect } from 'next/navigation';
+import { connection } from 'next/server';
 import { Suspense, type ReactNode } from 'react';
 import { publicDemo } from '../../app-mode';
-import { WorkspaceProvider } from '../../features/workspace/workspace-provider';
 import { LocalWorkspace } from '../../features/workspace/workspace-session';
 
 async function SignedInShell({ children }: { children: ReactNode }) {
@@ -22,10 +21,13 @@ async function SignedInShell({ children }: { children: ReactNode }) {
   return <LocalWorkspace>{children}</LocalWorkspace>;
 }
 
-export default function WorkspaceLayout({ children }: { children: ReactNode }) {
+export default async function WorkspaceLayout({ children }: { children: ReactNode }) {
   if (publicDemo) notFound();
+  // The standalone image receives the Clerk secret only at process startup.
+  // Never prerender a workspace response using the build environment.
+  await connection();
   if (!process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY || !process.env.CLERK_SECRET_KEY) {
-    return <WorkspaceProvider>{children}</WorkspaceProvider>;
+    return <p role="alert">Workspace sign-in is unavailable. Reload to try again.</p>;
   }
   return (
     <Suspense fallback={<p role="status">Checking your session…</p>}>
