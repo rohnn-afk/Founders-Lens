@@ -1,0 +1,65 @@
+// Shared workspace HTTP boundary; authorization remains in application services.
+import type { RequestHandler } from 'express';
+import { isConversationSubmission, traceSubmissionFailure } from '../security/request-context.js';
+
+export const localWorkspaceOrigin = 'http://127.0.0.1:3000';
+
+/** Enforce the selected workspace origin, route capabilities and preflight headers. */
+export function workspaceCors(allowCreate: boolean, conversations?: { create: boolean; save: boolean },
+  generationConversation?: string | true, origin = localWorkspaceOrigin, allowEdit = false): RequestHandler {
+  const editEnabled = allowEdit && origin === localWorkspaceOrigin;
+  return (request, response, next) => {
+    const path = request.path;
+    const allowSubmission = Boolean(generationConversation);
+    const ideas = path === '/ideas';
+    const edit = editEnabled && /^\/ideas\/[^/]+$/.test(path);
+    const conversationCollection = /^\/ideas\/[^/]+\/conversations$/.test(path);
+    const conversationRead = conversations && (conversationCollection || /^\/ideas\/[^/]+$/.test(path) ||
+      /^\/conversations\/[^/]+(?:\/messages)?$/.test(path));
+    const save = conversations?.save && /^\/conversations\/[^/]+\/messages\/save$/.test(path);
+    const submit = allowSubmission && /^\/conversations\/[^/]+\/messages$/.test(path);
+    const generationRead = allowSubmission && (submit || /^\/generations\/[^/]+(?:\/events)?$/.test(path) ||
+      /^\/conversations\/[^/]+\/submissions\/[^/]+$/.test(path));
+    const allowRead = ideas || conversationRead || generationRead;
+    const postHeaders = (ideas && allowCreate) || save || submit ? 'authorization,content-type,idempotency-key' :
+      (conversations?.create && conversationCollection ? 'authorization,content-type' : undefined);
+    const rejectRoute = (status: 403 | 404) => {
+      if (isConversationSubmission(request.method, path)) {
+        traceSubmissionFailure(response, status, request.baseUrl === '/api/v1'
+          ? 'SUBMISSION_CAPABILITY_DENIED' : 'WRONG_ROUTE');
+      }
+      response.status(status).end();
+    };
+    const patchHeaders = 'authorization,content-type,if-match';
+    if (request.baseUrl !== '/api/v1' || !(allowRead || save || edit)) { rejectRoute(404); return; }
+    response.vary('Origin');
+    const caller = request.get('Origin');
+    if (caller && caller !== origin) { rejectRoute(403); return; }
+    if (caller === origin) response.set({ 'Access-Control-Allow-Origin': origin,
+      'Access-Control-Expose-Headers': 'X-Request-Id, X-Workspace-Idea-Creation, X-Workspace-Conversations, X-Workspace-Generation, X-Workspace-Conversation-Creation, X-Workspace-Message-Save' +
+        (editEnabled ? ', X-Workspace-Idea-Editing, ETag' : '') });
+    if (request.method === 'GET' && ideas && editEnabled) response.set('X-Workspace-Idea-Editing', 'enabled');
+    if (request.method === 'GET' && generationConversation &&
+      (generationConversation === true ? /^\/conversations\/[^/]+$/.test(path) : path === '/conversations/' + generationConversation)) {
+      response.set('X-Workspace-Generation', 'enabled');
+    }
+    if (request.method === 'GET' && allowCreate) response.set('X-Workspace-Idea-Creation', 'enabled');
+    if (request.method === 'GET' && ideas && conversations) response.set('X-Workspace-Conversations', 'enabled');
+    const method = request.get('Access-Control-Request-Method');
+    const headers = request.get('Access-Control-Request-Headers')?.toLowerCase().split(',').map(value => value.trim()).sort().join(',');
+    if (request.method === 'OPTIONS') {
+      response.vary('Access-Control-Request-Method').vary('Access-Control-Request-Headers');
+      if (caller === origin && ((method === 'GET' && allowRead && headers === 'authorization') ||
+        (postHeaders && method === 'POST' && headers === postHeaders) ||
+        (edit && method === 'PATCH' && headers === patchHeaders))) {
+        response.set({ 'Access-Control-Allow-Methods': method, 'Access-Control-Allow-Headers': headers }).status(204).end();
+      } else response.status(404).end();
+      return;
+    }
+    if ((request.method !== 'GET' || !allowRead) && (request.method !== 'POST' || !postHeaders) &&
+      (request.method !== 'PATCH' || !edit)) {
+      rejectRoute(404); return;
+    }
+    next();
+  };
+}

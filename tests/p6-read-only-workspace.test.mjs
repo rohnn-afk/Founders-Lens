@@ -12,19 +12,20 @@ import { WorkspaceCursor } from '../apps/api/dist/workspace/contracts.js';
 import { localConversationRoutes, workspaceIdeaListRoutes } from '../apps/api/dist/workspace/routes.js';
 import { WorkspaceService } from '../apps/api/dist/workspace/service.js';
 import { lockIdea } from '../apps/api/dist/workspace/repository.js';
-import { localReadOnlyWorkspace, workspaceIdeasCors } from '../apps/api/dist/workspace/read-only-composition.js';
+import { localWorkspaceComposition } from '../apps/api/dist/workspace/local-composition.js';
+import { workspaceCors } from '../apps/api/dist/workspace/cors.js';
 
 test('local composition requires opt-in, rejects production and fails closed with incomplete configuration', async () => {
-  assert.equal(await localReadOnlyWorkspace({}), undefined);
-  assert.equal(await localReadOnlyWorkspace({ NODE_ENV: 'production', FL_P6_READ_ONLY: '1' }), undefined);
-  await assert.rejects(localReadOnlyWorkspace({ FL_P6_READ_ONLY: '1' }), { code: 'DEPENDENCY_UNAVAILABLE' });
+  assert.equal(await localWorkspaceComposition({}), undefined);
+  assert.equal(await localWorkspaceComposition({ NODE_ENV: 'production', FL_P6_READ_ONLY: '1' }), undefined);
+  await assert.rejects(localWorkspaceComposition({ FL_P6_READ_ONLY: '1' }), { code: 'DEPENDENCY_UNAVAILABLE' });
 });
 
 test('P8 exposes conversation reads and approved POSTs without exposing generation admission', async t => {
   const ideaId = randomUUID(), conversationId = randomUUID(), submission = randomUUID();
   const app = express();
   let writes = 0;
-  app.use('/api/v1', workspaceIdeasCors(false, { create: true, save: true }), localConversationRoutes({
+  app.use('/api/v1', workspaceCors(false, { create: true, save: true }), localConversationRoutes({
     idea: async () => ({ id: ideaId }), conversations: async () => ({ items: [] }),
     conversation: async () => ({ id: conversationId, ideaId }), history: async () => ({ items: [] }),
     create: async () => { writes++; return { id: conversationId }; },
@@ -172,7 +173,7 @@ test('P7 ideas composition restricts POST and preflights to the enabled local sl
   for (const enabled of [false, true]) {
     const app = express();
     const created = { id: randomUUID(), version: 1 };
-    app.use('/api/v1', workspaceIdeasCors(enabled), workspaceIdeaListRoutes({ ideas: async () => ({ items: [] }) },
+    app.use('/api/v1', workspaceCors(enabled), workspaceIdeaListRoutes({ ideas: async () => ({ items: [] }) },
       async req => req.get('authorization') === 'Bearer fixture' ? principal : null,
       enabled ? { createIdea: async (caller, key, body) => {
         assert.equal(caller.localUserId, accountId);
@@ -203,6 +204,32 @@ test('P7 ideas composition restricts POST and preflights to the enabled local sl
     }
     assert.equal((await fetch(url + '/' + created.id)).status, 404);
     assert.equal((await fetch(url, { method: 'DELETE' })).status, 404);
+  }
+});
+
+test('shared CORS keeps editing local-only and requires the exact If-Match preflight', async t => {
+  for (const origin of ['http://127.0.0.1:3000', 'https://founders-lens-workspace-staging.onrender.com']) {
+    const local = origin === 'http://127.0.0.1:3000';
+    const app = express();
+    app.use('/api/v1', workspaceCors(false, undefined, undefined, origin, true));
+    app.patch('/api/v1/ideas/:ideaId', (_request, response) => response.status(204).end());
+    const server = app.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    t.after(() => new Promise(resolve => server.close(resolve)));
+    const url = 'http://127.0.0.1:' + server.address().port + '/api/v1/ideas/' + randomUUID();
+    const preflight = headers => fetch(url, { method: 'OPTIONS', headers: { Origin: origin,
+      'Access-Control-Request-Method': 'PATCH', 'Access-Control-Request-Headers': headers } });
+    const response = await preflight('if-match,authorization,content-type');
+    assert.equal(response.status, local ? 204 : 404);
+    if (local) {
+      assert.equal(response.headers.get('access-control-allow-origin'), origin);
+      assert.match(response.headers.get('access-control-expose-headers'), /ETag/);
+    }
+    assert.equal((await preflight('authorization,content-type')).status, 404);
+    assert.equal((await preflight('authorization,content-type,if-match,x-extra')).status, 404);
+    const request = await fetch(url, { method: 'PATCH', headers: { Origin: origin } });
+    assert.equal(request.status, local ? 204 : 404);
+    assert.equal((await fetch(url, { method: 'PATCH', headers: { Origin: 'http://localhost:3000' } })).status, local ? 403 : 404);
   }
 });
 

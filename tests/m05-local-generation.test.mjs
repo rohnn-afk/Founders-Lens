@@ -1,7 +1,7 @@
 // Opt-in HTTP integration composition. Owns disposable Docker resources and
 // joins the API, dispatcher and worker through their real persistence adapters.
 import assert from 'node:assert/strict';
-import { execFile, execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, fork, spawn } from 'node:child_process';
 import { createHash, createHmac, generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
 import { once } from 'node:events';
 import { access, cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
@@ -42,7 +42,42 @@ import { generationConsumer } from '../apps/worker/dist/generation-consumer.js';
 import { createExecutionAuthorizer } from '../apps/api/dist/generation/execution-scope.js';
 import { createSuppressionLedger } from '../apps/api/dist/security/suppression-ledger.js';
 import { createRuntimeRecoveryClearance } from '../apps/api/dist/privacy/runtime-recovery-clearance.js';
-import { startLocalGeneration } from '../scripts/p9-local-runtime.mjs';
+import { startLocalGeneration } from '../apps/generation/local-generation-runtime.mjs';
+import { stopBackend } from '../scripts/development/backend-watch.mjs';
+
+// Exercise the same executable boundaries as daily development, using only
+// disposable credentials and the signed offline fixture's authority.
+async function startGenerationProcesses(env, report) {
+  const children = [];
+  const close = async () => {
+    const results = await Promise.allSettled(children.map(child => stopBackend(child)));
+    assert.ok(results.every(result => result.status === 'fulfilled'), 'Generation processes must close cleanly');
+  };
+  try {
+    for (const role of ['dispatcher', 'worker']) {
+      const child = fork(`apps/${role}/dist/main.js`, [], { env: { ...process.env, ...env },
+        execArgv: [], stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
+      children.push(child);
+      let output = '', ready = false;
+      child.stdout.on('data', data => {
+        output += data.toString();
+        let newline;
+        while ((newline = output.indexOf('\n')) !== -1) {
+          const line = output.slice(0, newline);
+          output = output.slice(newline + 1);
+          if (JSON.parse(line).event === 'P9_DETERMINISTIC_INVOCATION') report('P9_DETERMINISTIC_INVOCATION');
+        }
+      });
+      child.stderr.resume();
+      child.on('message', message => { if (message?.type === 'ready') ready = true; });
+      await until(() => {
+        assert.equal(child.exitCode, null, role + ' exited before readiness');
+        return ready;
+      });
+    }
+    return { close };
+  } catch (error) { await close(); throw error; }
+}
 
 const require = createRequire(new URL('../apps/api/package.json', import.meta.url));
 const express = require('express');
@@ -440,7 +475,7 @@ async function postgres(id, run, credentials) {
         INSERT (id,"ideaId",title,status,"metadataVersion","proactiveResearch","nextSequence","createdAt","updatedAt")
         ON "Conversation" TO ${roles.api};
     `);
-    if (!browserMode) await admin.query(await readFile('scripts/p9-local-runtime-grants.sql', 'utf8'));
+    if (!browserMode) await admin.query(await readFile('scripts/database/local-generation-grants.sql', 'utf8'));
     await admin.query(await readFile('tests/m05-t02-bootstrap.sql', 'utf8'));
     // Prove that the baseline and earlier test grants expose no context reader.
     const worker = restrictedPool('worker', credentials);
@@ -870,7 +905,7 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
           WHERE "attemptId"=$1`, [id])).rows[0].responseId, observation.responseId);
       } else if (p9Fault === 'crash') {
         const child = spawn(process.execPath, ['--input-type=module', '-e', `
-          import { startLocalGeneration } from './scripts/p9-local-runtime.mjs';
+          import { startLocalGeneration } from './apps/generation/local-generation-runtime.mjs';
           const runtime = await startLocalGeneration(process.env, () => {}, { deterministicProvider: {
             async generate() {
               console.log('OFFLINE_PROVIDER_ENTERED');
@@ -914,7 +949,7 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
       await pools.dispatch.query(`UPDATE "OutboxEvent" SET status='PUBLISHED',"publishedAt"=clock_timestamp()
         WHERE id=$1`, [(await outbox(id)).id]);
       assert.equal(await standalone.getJob(id), undefined);
-      runtime = await startLocalGeneration(env, report);
+      runtime = await startGenerationProcesses(env, report);
       assert.equal((await terminal(id, 'COMPLETED')).selected, true);
       assert.equal((await outbox(id)).status, 'PUBLISHED');
       const job = await standalone.getJob(id);
@@ -922,7 +957,7 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
       await until(async () => (await job.getState()) === 'completed');
       await runtime.close();
       // Restart the same isolated namespace, then redeliver the completed job.
-      runtime = await startLocalGeneration(env, report);
+      runtime = await startGenerationProcesses(env, report);
       await job.retry('completed');
       await until(async () => (await job.getState()) === 'completed');
     } finally {

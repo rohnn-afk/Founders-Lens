@@ -8,8 +8,8 @@ services:
     region: oregon
     branch: staging
     autoDeployTrigger: 'off'
-    buildCommand: npm ci --include=dev && node scripts/next.mjs build --webpack
-    startCommand: node scripts/next.mjs start --hostname 0.0.0.0 --port "$PORT"
+    buildCommand: npm ci --include=dev && node scripts/runtime/next-cli.mjs build --webpack
+    startCommand: node scripts/runtime/next-cli.mjs start --hostname 0.0.0.0 --port "$PORT"
     healthCheckPath: /health/live
     envVars:
       - key: NODE_VERSION

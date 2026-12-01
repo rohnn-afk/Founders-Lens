@@ -103,7 +103,7 @@ live Groq evaluation retain separate activation requirements.
 The merged baseline is `62140461a4075a07f6dacb47ffb9d53ac352a361`.
 The evaluation harness now includes a thirteenth synthetic case for contextual
 follow-up. The initial quality pass and metrics are defined in the
-[local runtime runbook](../../../scripts/p9-local-runtime.md#groq-free-evaluation).
+[local runtime runbook](../../../scripts/acceptance/local-generation.md#groq-free-evaluation).
 Record live results only after the key's organization and quota have been
 verified. See the [deployment guide](../../../DEPLOYMENT.md#hosted-idea-write-readiness)
 for the separate staging write proposal.

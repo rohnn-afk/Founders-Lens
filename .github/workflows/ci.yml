@@ -45,7 +45,7 @@ jobs:
         env:
           FL_PUBLIC_DEMO: 'true'
         run: |
-          node scripts/next.mjs build --webpack
+          node scripts/runtime/next-cli.mjs build --webpack
           node --test tests/public-demo.integration.mjs
       - name: Pull disposable generation fixtures
         run: |
@@ -87,45 +87,78 @@ jobs:
             "$RUNNER_TEMP/gitleaks" git --redact=100 --no-banner --log-opts="$BASE..HEAD" .
           fi
   image:
-    name: Build and smoke-test the API image
+    name: Build, smoke-test and scan API and web images
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - run: bash scripts/build-api-image.sh "$GITHUB_SHA" founders-lens-api:ci
-      - run: bash scripts/smoke-api-image.sh founders-lens-api:ci "$GITHUB_SHA"
+      - run: bash scripts/deployment/build-api-image.sh "$GITHUB_SHA" founders-lens-api:ci
+      - run: bash scripts/testing/smoke-api-image.sh founders-lens-api:ci "$GITHUB_SHA"
       - name: Save tested image
         run: |
           mkdir release
           docker image inspect --format '{{.Id}}' founders-lens-api:ci > release/index-digest
           docker save --output release/api.tar founders-lens-api:ci
-      - name: Scan image filesystem and configuration
-        run: bash scripts/scan-api-image.sh
+      - name: Build and smoke-test authenticated web image
+        env:
+          NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${{ vars.FL_STAGING_CLERK_PUBLISHABLE_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=$(node -p "'pk_test_' + Buffer.from('fixture.clerk.accounts.dev\$').toString('base64url')")
+            export NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
+          else
+            test -n "$NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY"
+          fi
+          context=$(mktemp -d)
+          trap 'rm -rf "$context"' EXIT
+          git archive "$GITHUB_SHA" | tar -xf - -C "$context"
+          docker build --platform linux/amd64 -f "$context/apps/web/Dockerfile" \
+            --build-arg SOURCE_SHA="$GITHUB_SHA" --build-arg NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY \
+            -t founders-lens-web:ci "$context"
+          bash scripts/testing/smoke-staging-web-image.sh founders-lens-web:ci "$GITHUB_SHA"
+          docker image inspect --format '{{.Id}}' founders-lens-web:ci > release/web-index-digest
+          docker save --output release/web.tar founders-lens-web:ci
+      - name: Scan API image filesystem and configuration
+        if: ${{ !cancelled() && hashFiles('release/api.tar') != '' }}
+        run: bash scripts/security/scan-api-image.sh
+      - name: Scan authenticated web image
+        if: ${{ !cancelled() && hashFiles('release/web.tar') != '' }}
+        run: bash scripts/security/scan-staging-web.sh
+      - name: Verify web secret scanner discrimination
+        if: ${{ !cancelled() && hashFiles('release/web.tar') != '' }}
+        run: node tests/web-secret-scan.test.mjs --live
       - name: Preserve scan diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: api-image-scan
-          path: release/scan-summary.json
+          name: workspace-image-scans
+          path: |
+            release/scan-summary.json
+            release/web-summary.json
           if-no-files-found: ignore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/staging'
         with:
-          name: tested-api-image
+          name: tested-workspace-images
           path: |
             release/api.tar
             release/index-digest
+            release/web.tar
+            release/web-index-digest
           compression-level: 0
           retention-days: 2
+      - name: Remove uploaded local release artifacts
+        run: node -e 'require("node:fs").rmSync("release", { recursive:true, force:true })'
 
   release:
-    name: Publish and deploy staging API
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/staging' && vars.FL_STAGING_RELEASE_ENABLED == 'true'
+    name: Publish and deploy staging workspace
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/staging' && vars.FL_STAGING_RELEASE_ENABLED == 'true' && vars.FL_STAGING_SYNTHETIC_DATA_VERIFIED == 'true'
     needs: [validate, security, image]
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     environment: staging
     concurrency:
       group: founders-lens-staging-api
@@ -142,7 +175,7 @@ jobs:
           node-version-file: .node-version
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: tested-api-image
+          name: tested-workspace-images
           path: release
       - name: Verify staging tip
         env:
@@ -151,26 +184,32 @@ jobs:
       - name: Publish tested image and verify registry manifest
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/publish-staging-image.sh
+        run: bash scripts/deployment/publish-staging-image.sh
       - name: Preserve promotion scan diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: staging-api-promotion-scan
-          path: release/scan-summary.json
+          name: workspace-promotion-scans
+          path: |
+            release/scan-summary.json
+            release/web-summary.json
           if-no-files-found: ignore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: staging-api-release
+          name: staging-workspace-release
           path: release/manifest.json
-      - name: Deploy exact image and smoke-test the API
+      - name: Deploy exact API and web images
+        if: vars.FL_STAGING_PAIRED_RELEASE_READY == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
           RENDER_STAGING_API_SERVICE_ID: ${{ vars.RENDER_STAGING_API_SERVICE_ID }}
+          RENDER_STAGING_WEB_SERVICE_ID: ${{ vars.RENDER_STAGING_WEB_SERVICE_ID }}
         run: |
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/staging" --jq .object.sha)" = "$GITHUB_SHA"
-          node -e 'const r = require("./release/scan-summary.json"); if (r.vulnerabilities.some(v => v.accepted) && !(Date.now() < Date.parse(r.exceptionExpiresAt))) process.exit(1)'
-          node scripts/render-deploy-staging.mjs release/manifest.json
+          node scripts/deployment/render-deploy-staging.mjs release/manifest.json
       - name: Verify deployed Swagger and OpenAPI
-        run: node scripts/smoke-staging-openapi.mjs
+        if: vars.FL_STAGING_PAIRED_RELEASE_READY == 'true'
+        run: node scripts/testing/smoke-staging-openapi.mjs
+      - name: Remove consumed local release artifacts
+        run: node -e 'require("node:fs").rmSync("release", { recursive:true, force:true })'

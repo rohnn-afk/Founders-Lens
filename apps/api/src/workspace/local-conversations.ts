@@ -12,7 +12,7 @@ import { WorkspaceRepository } from './repository.js';
 import type { LocalConversationOperations } from './routes.js';
 import { WorkspaceService } from './service.js';
 
-type VerifyDeadline = () => Promise<number>;
+type VerifyDeadline = () => Promise<number | void>;
 
 /** Supply separate verified permissions to the existing conversation and transcript services. */
 export function localConversationOperations(client: PrismaClient, authority: SuppressionAuthority, cursorSecret: Buffer,
@@ -23,7 +23,7 @@ export function localConversationOperations(client: PrismaClient, authority: Sup
 
   async function withClearance<T>(verify: VerifyDeadline,
     action: (scopedAuthority: SuppressionAuthority, requireFresh: () => void) => Promise<T>) {
-    let deadline = await verify();
+    let deadline = (await verify()) ?? Infinity;
     const requireFresh = () => {
       if (Date.now() >= deadline) throw new SecurityError('DEPENDENCY_UNAVAILABLE');
     };
@@ -35,7 +35,7 @@ export function localConversationOperations(client: PrismaClient, authority: Sup
     async function verifyResponse() {
       requireFresh();
       // A write may already have committed. A later denial is an uncertain result.
-      deadline = Math.min(deadline, await verify());
+      deadline = Math.min(deadline, (await verify()) ?? Infinity);
       requireFresh();
     }
     let result: T;

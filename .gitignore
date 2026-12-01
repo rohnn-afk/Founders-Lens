@@ -22,6 +22,8 @@ service-account*.json
 
 # Dependencies and generated output; keep dependency lockfiles tracked
 node_modules/
+.dev-local/
+.env.dev-local-*.local
 .next/
 out/
 dist/
@@ -41,6 +43,8 @@ logs/
 /backups/
 /dumps/
 /tmp/
+# Ephemeral CI image handoff and scan output (evidence is uploaded before cleanup).
+/release/
 *.dump
 *.sql.gz
 *.sqlite

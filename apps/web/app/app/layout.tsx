@@ -5,7 +5,7 @@ import { notFound, redirect } from 'next/navigation';
 import { Suspense, type ReactNode } from 'react';
 import { publicDemo } from '../../app-mode';
 import { WorkspaceProvider } from '../../features/workspace/workspace-provider';
-import { LocalWorkspace } from '../../features/workspace/read-only-ideas';
+import { LocalWorkspace } from '../../features/workspace/workspace-session';
 
 async function SignedInShell({ children }: { children: ReactNode }) {
   let signedIn: boolean;

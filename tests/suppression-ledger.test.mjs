@@ -70,7 +70,7 @@ test('independent PostgreSQL suppression ledger lifecycle', {
 
   await t.test('release mailbox isolates column access and persists a complete latest pair', async () => {
     await admin.query('CREATE ROLE staging_decision_writer NOLOGIN');
-    await admin.query(await readFile('scripts/staging-decision-mailbox.sql', 'utf8'));
+    await admin.query(await readFile('scripts/database/staging-decision-mailbox.sql', 'utf8'));
     const sql = 'SELECT pair FROM staging_release.read_decisions WHERE singleton';
     assert.equal((await reader.query(sql)).rows[0].pair, null);
     await assert.rejects(reader.query('UPDATE staging_release.read_decisions SET issued_at = 7'), { code: '42501' });

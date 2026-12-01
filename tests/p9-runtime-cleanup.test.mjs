@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { runLocalGeneration } from '../scripts/p9-local-runtime.mjs';
+import { runLocalGeneration } from '../apps/generation/local-generation-runtime.mjs';
 import { signP9Clearances } from './fixtures/p6-local-operator.mjs';
 
 test('launcher reports loop failure and executes shutdown in finally', async () => {
@@ -17,6 +17,21 @@ test('launcher reports loop failure and executes shutdown in finally', async () 
   calls.length = 0;
   await runLocalGeneration(async () => { throw new Error('sensitive startup failure'); }, event => calls.push(event));
   assert.deepEqual(calls, ['P9_LOCAL_STARTUP_DENIED']);
+});
+
+test('shutdown during generation startup is retained until resources can close', async () => {
+  let started, finish;
+  const finished = new Promise(resolve => { finish = resolve; });
+  const events = [];
+  let closing;
+  const running = runLocalGeneration(() => new Promise(resolve => { started = resolve; }), event => events.push(event));
+  process.emit('message', { type: 'shutdown' });
+  started({ finished, close() {
+    closing ??= Promise.resolve().then(() => { events.push('closed'); finish(); });
+    return closing;
+  } });
+  await running;
+  assert.deepEqual(events, ['closed']);
 });
 
 test('P9 offline signing binds all purposes to one verified inventory and recovery run', async t => {

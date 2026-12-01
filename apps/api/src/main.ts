@@ -6,17 +6,19 @@ import { stagingConfig } from './workspace/staging-config.js';
 import { stagingWorkspace } from './workspace/staging-composition.js';
 import { createApp } from './app.js';
 import { documentationMode } from './documentation/ui.js';
-import { localReadOnlyWorkspace } from './workspace/read-only-composition.js';
+import { localWorkspaceComposition } from './workspace/local-composition.js';
 
 const config = z.object({
   port: z.coerce.number().int().min(0).max(65535).default(3001)
 }).safeParse({ port: process.env['API_PORT'] });
 
 const deployment = process.env['FL_DEPLOYMENT'];
+let startupStage: 'DOCUMENTATION_CONFIG' | 'STAGING_CONFIG' | 'WORKSPACE_INITIALIZATION' = 'DOCUMENTATION_CONFIG';
 function logLifecycle(event: string, localMessage: string, failure = false, port?: number) {
   const log = failure ? console.error : console.log;
   log(deployment === 'staging' ? JSON.stringify({
-    event, service: 'api', environment: 'staging', ...(port !== undefined && { port })
+    event, service: 'api', environment: 'staging', ...(port !== undefined && { port }),
+    ...(event === 'api_startup_denied' && { reason: startupStage })
   }) : localMessage);
 }
 if (deployment !== undefined && deployment !== 'staging') {
@@ -36,22 +38,28 @@ if (deployment !== undefined && deployment !== 'staging') {
 
 async function startApi(localPort: number) {
   const docs = documentationMode(process.env);
+  startupStage = 'STAGING_CONFIG';
   const staging = deployment === 'staging' ? stagingConfig(process.env) : undefined;
+  startupStage = 'WORKSPACE_INITIALIZATION';
   const hosted = staging && await stagingWorkspace(process.env, staging);
-  const local = hosted ?? await localReadOnlyWorkspace(process.env).catch(error => {
-    if (process.env['FL_P9_OFFLINE_ACCEPTANCE'] === '1') throw error;
+  const local = hosted ?? await localWorkspaceComposition(process.env).catch(error => {
+    if (process.env['FL_P9_OFFLINE_ACCEPTANCE'] === '1' || process.env['FL_DEV_LOCAL_POLICY'] !== undefined) throw error;
     console.error('Local workspace clearance unavailable.');
     return undefined;
   });
   let stopping = false;
-  const readiness = hosted && (async () => {
+  const readiness = hosted ? async () => {
     if (stopping) throw new Error('API is stopping');
     await hosted.ready();
-  });
+  } : local ? async () => {
+    if (stopping) throw new Error('API is stopping');
+    await local.ready();
+  } : undefined;
   const server = createApp(local?.router, readiness, docs).listen(staging?.port ?? localPort, staging?.bindHost ?? '127.0.0.1', () => {
     const address = server.address();
     if (address && typeof address !== 'string') {
-      logLifecycle('api_listening', `API shell listening on http://127.0.0.1:${address.port}`, false, address.port);
+      logLifecycle('api_listening', `API listening on http://127.0.0.1:${address.port}`, false, address.port);
+      process.send?.({ type: 'ready', role: 'api' });
     }
   });
   server.on('error', async () => {
@@ -77,9 +85,14 @@ async function startApi(localPort: number) {
       const closed = await local?.close().then(() => true, () => false);
       const failed = forced || Boolean(error) || closed === false;
       process.exitCode = failed ? 1 : 0;
-      logLifecycle(failed ? 'api_shutdown_incomplete' : 'api_stopped', 'API shell stopped.', failed);
+      logLifecycle(failed ? 'api_shutdown_incomplete' : 'api_stopped', 'API stopped.', failed);
+      if (process.connected) process.disconnect();
     });
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
+  process.on('message', (message: unknown) => {
+    if (typeof message === 'object' && message !== null && 'type' in message && message.type === 'shutdown') shutdown();
+  });
+  process.once('disconnect', shutdown);
 }

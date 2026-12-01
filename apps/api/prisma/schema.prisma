@@ -295,7 +295,7 @@ model GenerationAttempt {
 
 model GenerationProviderReceipt {
   attemptId    String @id @db.Uuid
-  attempt      GenerationAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  attempt      GenerationAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade, onUpdate: NoAction)
   leaseEpoch   Int
   responseId   String? @db.VarChar(256)
   inputTokens  Int

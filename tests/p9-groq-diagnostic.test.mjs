@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { runGroqDiagnostic, validGroqKey } from '../scripts/p9-groq-diagnostic.mjs';
+import { runGroqDiagnostic, validGroqKey } from '../scripts/acceptance/groq-diagnostic.mjs';
 
 const authorization = { FL_P9_GROQ_DIAGNOSTIC_CONFIRM: 'approve-one-fictional-groq-request' };
 const fixtureKey = 'gsk_' + 'offline_synthetic_fixture';

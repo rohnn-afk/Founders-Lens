@@ -104,10 +104,11 @@ export function generationRepository(pool: Pool, { singleInvocation = false, bin
   return {
     async scope(id: string) { return (await pool.query<Scope>(scopeSql, [id])).rows[0]; },
     /** Terminalize expired attempts without opening context or provider access. */
-    async expireMetered(id: string, approved: { accountId: string; conversationId: string }) {
+    async expireMetered(id: string, approved: { accountId: string; conversationId?: string }) {
       if (!metered) throw new Error('Metered recovery unavailable');
       const { rows: [scope] } = await pool.query<Scope>(scopeSql, [id]);
-      if (!scope || scope.accountId !== approved.accountId || scope.conversationId !== approved.conversationId) return;
+      if (!scope || scope.accountId !== approved.accountId ||
+        (approved.conversationId !== undefined && scope.conversationId !== approved.conversationId)) return;
       return locked(scope, async (tx, state) => {
         if (!state.expired || state.live || !['PENDING', 'RUNNING', 'CANCEL_REQUESTED'].includes(state.status)) return;
         const receipt = await usageFor(tx, scope);

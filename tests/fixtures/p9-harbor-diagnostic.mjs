@@ -17,7 +17,7 @@ import { requestContext } from '../../apps/api/dist/security/request-context.js'
 import { createSubmissionRepository } from '../../apps/api/dist/submission/repository.js';
 import { submissionRoutes } from '../../apps/api/dist/submission/routes.js';
 import { createSubmissionService } from '../../apps/api/dist/submission/service.js';
-import { workspaceIdeasCors } from '../../apps/api/dist/workspace/read-only-composition.js';
+import { workspaceCors } from '../../apps/api/dist/workspace/cors.js';
 import { harborCartHash, harborCartPrompt, readFirstExperiment, readSecondScope } from './p9-second-binding.mjs';
 
 /** Exercise genuine Clerk, route and scope checks without a signed generation grant or database write. */
@@ -69,7 +69,7 @@ export async function diagnoseHarbor({ context, config, boundary, provider, eval
     }, context.ledger.authority, { clock: () => new Date(), policy: policy.policy,
       allowSubmission: (principal, id, text) => policy.allows(principal.localUserId, id, text) });
     const router = express.Router();
-    router.use(workspaceIdeasCors(false, { create: false, save: false }, conversationId));
+    router.use(workspaceCors(false, { create: false, save: false }, conversationId));
     router.use(submissionRoutes(service, async request => {
       const verified = await boundary.authenticate(request.headers, request.rawHeaders);
       if (verified.subject !== verifiedSubject) throw new SecurityError('UNAUTHENTICATED');

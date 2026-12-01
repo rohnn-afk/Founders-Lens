@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import test from 'node:test';
-import { deployStagingApi } from '../scripts/deploy-staging-api.mjs';
+import { deployStagingApi } from '../scripts/deployment/deploy-staging-api.mjs';
 
 const id = 'srv-fixture';
 const origin = 'https://founders-lens-staging-api.onrender.com';

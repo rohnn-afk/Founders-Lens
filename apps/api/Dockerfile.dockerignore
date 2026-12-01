@@ -2,7 +2,7 @@
 !package.json
 !package-lock.json
 !tsconfig.base.json
-!prisma.config.ts
+!prisma.config.mjs
 !apps/
 !apps/*/
 !apps/*/package.json

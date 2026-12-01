@@ -60,7 +60,7 @@ function inspect(file, text) {
 }
 
 const stagingEnvironment = new Map([
-  ['next.config.ts', new Set(['FL_PUBLIC_DEMO'])],
+  ['next.config.ts', new Set(['FL_PUBLIC_DEMO', 'FL_WEB_STANDALONE'])],
   ['app-mode.ts', new Set(['FL_WEB_BUILD_MODE'])],
   ['app/demo.tsx', new Set(['RENDER_EXTERNAL_URL'])],
   ['features/workspace/endpoints.ts', new Set(['NEXT_PUBLIC_FL_WEB_ORIGIN', 'NEXT_PUBLIC_FL_API_ORIGIN'])],
@@ -94,7 +94,7 @@ function assertWebBoundary(file, { imports, processReferences, client }) {
       assert.ok(!authModules.has(target), `Authentication entry point imported by ${file}`);
     } else {
       const packageName = specifier.startsWith('@') ? specifier.split('/').slice(0, 2).join('/') : specifier.split('/')[0];
-      const workspaceSession = client && file === 'features/workspace/read-only-ideas.tsx' && specifier === '@clerk/nextjs';
+      const workspaceSession = client && file === 'features/workspace/workspace-session.tsx' && specifier === '@clerk/nextjs';
       assert.ok(browserPackages.has(packageName) || authImports?.includes(specifier) || workspaceSession,
         `Backend dependency ${specifier} in ${file}`);
     }
@@ -112,7 +112,12 @@ test('application imports remain inside their own workspace and browser-safe dep
       for (const specifier of imports) {
         if (specifier.startsWith('.')) {
           const target = path.resolve(path.dirname(file), specifier);
-          assert.ok(target.startsWith(appRoot + path.sep), `Cross-workspace import in ${file}: ${specifier}`);
+          // Only process entry points may delegate to the existing cross-workspace
+          // composition root. Domain, persistence and transport stay isolated.
+          const compositionEntry = ['worker', 'dispatcher'].includes(app) &&
+            path.relative(appRoot, file) === path.join('src', 'main.ts') &&
+            target === path.join(root, 'apps', 'generation', 'local-generation-runtime.mjs');
+          assert.ok(compositionEntry || target.startsWith(appRoot + path.sep), `Cross-workspace import in ${file}: ${specifier}`);
         } else if (!specifier.startsWith('node:')) {
           const packageName = specifier.startsWith('@') ? specifier.split('/').slice(0, 2).join('/') : specifier.split('/')[0];
           assert.ok(manifest.dependencies?.[packageName], `Undeclared runtime dependency ${specifier} in ${file}`);
@@ -172,4 +177,12 @@ test('demo configuration allows only the build toggle, derived mode and public R
     assert.throws(() => assertWebBoundary(file, inspect(file, 'const value = process.env.CLERK_SECRET_KEY;')),
       /Unauthorized configuration/);
   }
+});
+
+test('standalone packaging flag is limited to the Next.js server configuration', () => {
+  assertWebBoundary('next.config.ts', inspect('next.config.ts',
+    'const standalone = process.env.FL_WEB_STANDALONE === "1";'));
+  assert.throws(() => assertWebBoundary('features/workspace/endpoints.ts',
+    inspect('features/workspace/endpoints.ts', 'const standalone = process.env.FL_WEB_STANDALONE;')),
+  /Unauthorized configuration/);
 });

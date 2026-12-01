@@ -1,0 +1,14 @@
+**
+!package.json
+!package-lock.json
+!tsconfig.base.json
+!scripts/
+!scripts/runtime/
+!scripts/runtime/next-cli.mjs
+!apps/
+!apps/*/
+!apps/*/package.json
+!apps/web/**
+apps/web/.next/
+apps/web/node_modules/
+apps/web/.env*

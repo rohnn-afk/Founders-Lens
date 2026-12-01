@@ -5,7 +5,7 @@ The product name is **Founder's Lens**; “Thinking Partner” describes its pos
 
 The repository contains the web app, Express API, dispatcher, worker, Prisma migrations, and automated tests. The local P9 acceptance run verified a signed-in founder submission through Groq, a persisted assistant answer, and settlement of 804 provider-reported tokens. This is a local engineering baseline. The public MVP and hosted deployment are still in progress.
 
-For local AI runtime configuration and permission boundaries, see [P9 local runtime](scripts/p9-local-runtime.md). The [implementation roadmap](Docs/lld/09-implementation-strategy/implementation-readiness-integration-review.md#local-implementation-acceptance--2026-11-26) records local acceptance and remaining product gates. Run `npm run lint`, `npm run typecheck`, and `npm test` with the pinned toolchain to validate the workspace.
+For local AI runtime configuration and permission boundaries, see [P9 local runtime](scripts/acceptance/local-generation.md). The [implementation roadmap](Docs/lld/09-implementation-strategy/implementation-readiness-integration-review.md#local-implementation-acceptance--2026-11-26) records local acceptance and remaining product gates. Run `npm run lint`, `npm run typecheck`, and `npm test` with the pinned toolchain to validate the workspace.
 
 The selected stack is Next.js with TypeScript for the web, a separately deployed **Node.js + Express 5 + strict TypeScript** API, PostgreSQL with Prisma, Clerk authentication, and independent TypeScript workers using BullMQ + Redis. Shared Zod schemas provide runtime validation alongside TypeScript types.
 
@@ -21,6 +21,49 @@ Product and engineering documents:
 
 ## API reference
 
-Start the API with `npm run dev:api`. Swagger UI is at [http://127.0.0.1:3001/docs](http://127.0.0.1:3001/docs), and the OpenAPI 3.1 document is at [http://127.0.0.1:3001/openapi.json](http://127.0.0.1:3001/openapi.json). The default local shell shows health routes. A workspace runtime adds its admitted operations at startup.
+Start the application with `npm run dev`. Swagger UI is at [http://127.0.0.1:3001/docs](http://127.0.0.1:3001/docs), and the OpenAPI 3.1 document is at [http://127.0.0.1:3001/openapi.json](http://127.0.0.1:3001/openapi.json). The workspace runtime adds its admitted operations at startup.
 
 See the [API authentication guide](apps/api/API-AUTHENTICATION.md) for the signed-in developer workflow and documentation modes. See [Deployment](DEPLOYMENT.md) for the staging URLs and release gates.
+
+## Daily local development
+
+The approved scope and acceptance evidence are in [Local runtime alignment](Docs/lld/09-implementation-strategy/runtime-alignment.md).
+
+Start the isolated daily development runtime with:
+
+```powershell
+npm.cmd run dev
+```
+
+Before the first run, start Docker Desktop with the `desktop-linux` context selected and ensure `.env.clerk-staging.local` contains the existing Clerk Development test configuration. The launcher creates a separate Git-ignored loopback Clerk manifest without editing the staging source. It owns only the `fl-dev-local` Docker project and its persistent PostgreSQL, authority and Redis volumes. It checks their identities and health before starting the API, web app, dispatcher and offline worker. Open `http://127.0.0.1:3000/app` and sign in with the designated Clerk Development account. Daily startup uses a verified local operational policy and does not require a P9 signed decision or a selected conversation.
+
+```powershell
+npm.cmd run dev:status
+npm.cmd run dev:stop
+```
+
+The launcher watches API, dispatcher and worker TypeScript with the installed compiler. After a successful build it gracefully restarts the backend group; type errors keep the last successful processes running until corrected. Next.js handles frontend updates. `dev:status` follows the current process IDs across restarts. Use `dev:stop` for clean shutdown on Windows; it closes backend resources before stopping the persistent Compose services. The compiled dispatcher publishes and reconciles outbox events; the compiled worker consumes generation jobs and recovers expired leases. Their normal `start` commands require explicit local admission and reject hosted activation.
+
+The P6 and P9 acceptance environments remain separate. Use `scripts/acceptance/local-generation.md` and `scripts/acceptance/offline-generation.mjs` when you need signed operator-key acceptance coverage; do not reuse their databases, volumes, manifests or keys for daily development.
+
+### Docker lifecycle and safe cleanup
+
+Canonical local projects are `fl-dev-local` for daily development and `fl-p9-cedar-acceptance` for the retained acceptance environment. The root `founders-lens-local` and `fl-p6-local` projects are also persistent. Audit before removing anything:
+
+```powershell
+npm.cmd run docker:status
+```
+
+Disposable integration-test containers and unused volumes can be cleaned automatically from the audited allowlist:
+
+```powershell
+npm.cmd run docker:cleanup:test
+```
+
+This never removes daily development, P6, the retained acceptance environment, historical acceptance projects, databases, authority records, or operator keys. To remove a historical acceptance project, first inspect `docker:status`, then name the exact project and confirm explicitly:
+
+```powershell
+npm.cmd run docker:cleanup:legacy -- fl-p9-offline-acceptance --confirm
+```
+
+Do not use broad `docker system prune`, `docker volume prune`, or `docker rm $(docker ps -aq)` commands in this repository. Development does not build or publish release images; release-image builds remain CI-only.
