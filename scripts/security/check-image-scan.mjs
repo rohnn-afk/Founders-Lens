@@ -67,12 +67,15 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   // Bind that assessment to the exact official amd64 libz binary in the scanned image.
   let bookwormZlibVerified = false;
   if (scan.Results.some(r => r.Type === 'debian' && r.Vulnerabilities?.some(v => v.VulnerabilityID === 'CVE-2023-45853'))) {
+    const release = run('docker', ['run', '--rm', '--network=none', '--entrypoint', 'cat', localId, '/etc/debian_version']);
     const proof = run('docker', ['run', '--rm', '--network=none', '--entrypoint', 'sh', localId, '-ec',
-      'test "$(cat /etc/debian_version | cut -d. -f1)" = 12 && dpkg-query -W zlib1g || true']);
+      'dpkg-query -W zlib1g']);
     const hash = run('docker', ['run', '--rm', '--network=none', '--entrypoint', 'sha256sum', localId,
       '/lib/x86_64-linux-gnu/libz.so.1.2.13']);
-    bookwormZlibVerified = proof.split('\n').includes('zlib1g\t1:1.2.13.dfsg-1+deb12u1') &&
+    bookwormZlibVerified = scan.Metadata.OS?.Family === 'debian' && release.split('.')[0] === '12' && proof.split('\n').includes('zlib1g\t1:1.2.13.dfsg-1+deb12u1') &&
       hash.startsWith('ace5150912a174a4db94f1f8a92e201ded2cce24b50d535ef4617cb569efbb93 ');
+    console.log(artifact, 'Debian libz evidence', /^[0-9.]+$/.test(release) ? release : 'unrecognized release',
+      proof === 'zlib1g\t1:1.2.13.dfsg-1+deb12u1', hash.match(/^[a-f0-9]{64}/)?.[0], bookwormZlibVerified);
   }
   const report = evaluate(scan, { kev: await response.json(), openssl, now: Date.now(), staging, bookwormZlibVerified });
   if (!['debian', 'node-pkg'].every(type => report.packages.some(pkg => pkg.type === type && pkg.name && pkg.version))) {

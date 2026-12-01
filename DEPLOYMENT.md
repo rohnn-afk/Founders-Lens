@@ -100,7 +100,7 @@ Follow the staging release controls below for publication and activation. Restri
 
 Pull-request image checks use a synthetic public Clerk key. Staging-branch image builds require the configured development key and fail if it is absent. The staging merge builds and scans the actual publishable image before promotion; the pull-request artifact is never published.
 
-The pinned Trivy image scanner misidentifies the verified public Clerk development publishable key as a Stripe publishable token. The web scan uses one generated exact-prefix allow rule because this Trivy rule matches only the first 32 characters after `pk_test_`. It keeps all built-in rules, adds a Clerk secret-key rule, and tests that distinct Stripe and Clerk secrets still fail. 
+The pinned Trivy image scanner misidentifies the verified public Clerk development publishable key as a Stripe publishable token. The web scan uses one generated exact-prefix allow rule because this Trivy rule matches only the first 32 characters after `pk_test_`. It keeps all built-in rules, adds a Clerk secret-key rule, and tests that distinct Stripe and Clerk secrets still fail.
 
 After release approval, configure both existing authenticated services as image-backed with Auto-Deploy Off and their image commands. Switching source can trigger a deployment, so schedule this step as part of the approved cutover. Render owns the web Clerk secret and authorized parties at runtime. Match any existing public environment overrides to the image values. Save the API standing policy and account allowlist together with removal of the legacy decision source and static decision variables. Preserve the prior releases and configuration for rollback. Keep the public demo outside this change.
 
