@@ -20,6 +20,9 @@ export function evaluate(scan, { kev, openssl, now }) {
   if (!Number.isFinite(catalogAge) || catalogAge < 0 || catalogAge > 14 * day) throw new Error('Stale CISA KEV catalog');
   const exploited = new Set(kev.vulnerabilities.map(v => v.cveID));
   if (!/^\d+\.\d+\.\d+[a-z]*$/.test(openssl)) throw new Error('Missing embedded OpenSSL inventory');
+  const packages = scan.Results.flatMap(result => (result.Packages ?? []).map(pkg => ({
+    name: pkg.Name, version: pkg.Version, source: pkg.SrcName, sourceVersion: pkg.SrcVersion, type: result.Type
+  })));
   const findings = scan.Results.flatMap(r => (r.Vulnerabilities ?? []).map(v => ({
     id: v.VulnerabilityID, severity: v.Severity, package: v.PkgName, installed: v.InstalledVersion,
     fixed: v.FixedVersion, scope: r.Class === 'os-pkgs' && r.Type === 'debian' ? 'debian' : r.Type
@@ -34,7 +37,7 @@ export function evaluate(scan, { kev, openssl, now }) {
       !['UNKNOWN','LOW','MEDIUM','HIGH','CRITICAL'].includes(f.severity)) throw new Error('Malformed vulnerability record');
   }
   const secretCount = scan.Results.reduce((n,r) => n + (r.Secrets?.length ?? 0), 0);
-  return { openssl, kevVersion: kev.catalogVersion, vulnerabilities: findings, secretCount,
+  return { packages, openssl, kevVersion: kev.catalogVersion, vulnerabilities: findings, secretCount,
     blockers: findings.filter(f => exploited.has(f.id) || f.severity === 'CRITICAL' || f.severity === 'HIGH') };
 }
 
@@ -52,6 +55,9 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   const runtime = JSON.parse(run('docker',['run','--rm','--network=none','--entrypoint','node',localId,'-p','JSON.stringify({node:process.versions.node,openssl:process.versions.openssl,quic:process.features.quic})']));
   const { openssl } = runtime;
   const report = evaluate(scan, { kev: await response.json(), openssl, now: Date.now() });
+  if (!['debian', 'node-pkg'].every(type => report.packages.some(pkg => pkg.type === type && pkg.name && pkg.version))) {
+    throw new Error('Missing runtime package inventory');
+  }
   writeFileSync(output, JSON.stringify({ ...report, imageConfigDigest: digest, sourceRevision: process.env.GITHUB_SHA,
     node: runtime.node, scanner: 'Trivy 0.70.0' }, null, 2));
   for (const f of report.blockers) console.error(artifact,f.id,f.scope,f.package,f.installed,f.severity);

@@ -9,10 +9,12 @@ const finding = { VulnerabilityID: id, Severity: 'HIGH', PkgName: 'libssl3t64', 
 const scan = { SchemaVersion: 2, Results: [{Class:'os-pkgs',Type:'debian',Vulnerabilities:[finding]}, {Class:'lang-pkgs',Type:'node-pkg'}] };
 test('system and embedded highs always block and published fields omit secret content', () => {
   const input = structuredClone(scan);
+  input.Results[0].Packages = [{ Name: 'libssl', Version: '1', SrcName: 'openssl', SrcVersion: '1', FilePath: 'PRIVATE_SENTINEL' }];
   input.Metadata = { ImageConfig: { Env: ['PRIVATE_SENTINEL'] } };
   input.Results[0].Secrets = [{ Match: 'PRIVATE_SENTINEL' }];
   input.Results[0].Vulnerabilities[0].Description = 'PRIVATE_SENTINEL';
   const report = evaluate(input,context);
+  assert.deepEqual(report.packages, [{name:'libssl',version:'1',source:'openssl',sourceVersion:'1',type:'debian'}]);
   assert.equal(report.blockers.length,3);
   assert.equal(report.secretCount,1);
   assert.ok(!JSON.stringify(report).includes('PRIVATE_SENTINEL'));
