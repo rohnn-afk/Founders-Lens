@@ -1,5 +1,59 @@
 # Founder's Lens staging deployment
 
+## Foundation investigation — 2026-12-01
+
+Candidate `27b83d79f30d0259ba4b4456a34cc350d44b076c`, CI run
+`46446253370`: application validation, disposable integration checks, dependency
+and secret checks, both image builds and both smoke tests passed. Both scan steps
+failed on CVE-2026-107494 and CVE-2026-124709 in Debian libssl3t64
+3.5.9-1~deb13u1 and embedded Node OpenSSL 3.5.9. Historical CI also failed during report encryption. CI now retains sanitized summaries.
+The advisory target is OpenSSL 3.5.10; a scheduled upstream release is not proof
+that a supported Node/Distroless replacement is available or verified.
+
+No live Render digest, events or configuration were retrieved in this investigation.
+These CI failures establish blocked candidate promotion, not a live startup root cause.
+API startup denial now includes a fixed stage code without exception text or secrets.
+
+### Free-tier feasibility gate
+
+Render Free offers 512 MB per web service, sleeps after 15 idle minutes and shares
+750 instance hours per workspace/month. Two continuously active services exceed
+that budget. Free background workers are unavailable. Consolidating all four roles
+into one web service is a candidate, not an accepted topology: measure aggregate
+RSS under Next.js cold startup and concurrent requests, database pool usage,
+shutdown and interrupted-job recovery before changing the paired coordinator.
+Separate role credentials in sibling processes do not provide container-level
+isolation. Preserve existing trust boundaries until that review passes.
+
+Keep Neon primary and independent authority. Do not use expiring Render Postgres
+or volatile Redis as durable suppression authority. Upstash documents BullMQ
+compatibility but warns of commands even while idle; measure actual command
+consumption and current free quotas before selecting it. Preserve PostgreSQL
+outbox recovery and the existing BullMQ worker path. Sleeping compute cannot
+promise background progress; queued work resumes only after an ordinary request
+wakes an admitted runtime. No artificial keep-alive traffic is permitted.
+
+The smallest currently supported free configuration remains the existing paired
+read-only services used intermittently within the shared budget. Complete MVP
+hosting is pending measured consolidation and queue/provider budget evidence;
+do not enable hosted writes or generation based on this assessment.
+
+Sources: https://render.com/docs/free,
+https://render.com/articles/how-much-does-cloud-application-hosting-cost-for-small-businesses,
+https://upstash.com/docs/redis/integrations/bullmq.
+
+### Operator evidence required before cutover
+
+In Render Events record API/web deploy IDs and immutable image identities. In
+Settings verify image source, command, Auto-Deploy Off and health paths. Compare
+environment setting names with the exact deployed revision without exporting
+secret values. The candidate requires standing-read-only admission and rejects
+legacy decision settings; the older deployed image may still require the signer.
+Keep both release switches disabled until scans, recipient configuration, schema
+compatibility, signed-in/denied access, restart and compatible rollback pass.
+Retain the prior approved digest and its admission configuration; do not retire
+the signer or manual rollback tooling before successful cutover.
+
 ## Current deployment decision
 
 PR [#15](https://github.com/rohnn-afk/Founders-Lens/pull/15) is an open, undeployed candidate. Its paired API/web image pipeline remains the only candidate release coordinator; release switches remain off until its security and hosted acceptance gates pass. Do not sync the historical `render.yaml` or remove the current signer, image pipeline, or rollback tooling before confirming the live Render services and rollback dependencies.
@@ -8,13 +62,13 @@ The [staging release decision](Docs/lld/09-implementation-strategy/staging-relea
 
 Render's native Node runtime is a possible later simplification, not an approved cutover. The pinned Node build still needs verified embedded OpenSSL and system-library inventory plus an enforced security gate equivalent to the current image scan. Moving to a managed runtime does not remediate Node's embedded OpenSSL findings. Render Free web services sleep after 15 minutes idle, share 750 monthly instance hours per workspace, and support rollback to only the two most recent prior deploys. Free Render Postgres expires after 30 days; free Key Value data is in-memory and can be lost on restart. Neither is suitable as the durable primary database or independent privacy authority. The current external Neon primary and independent authority must remain intact. See the dated runtime assessment in [deployment-runtime-choice.md](Docs/lld/09-implementation-strategy/deployment-runtime-choice.md).
 
-Work in the primary checkout. Push a focused branch and open its PR into `staging`. Require **Build and test**, **Secret and dependency checks**, and **Build and smoke-test the API image** in branch protection. Merge after review.
+Work in the primary checkout. Push a focused branch and open its PR into `staging`. Require **Build and test**, **Secret and dependency checks**, and **Build, smoke-test and scan API and web images** in branch protection. Before merging, replace the former API-only check name in the staging ruleset with this image job. Merge after review.
 
 ## Release flow
 
 Staging push CI repeats the checks against the merge SHA. It builds the Linux amd64 API image, smoke-tests it offline, and scans its filesystem and configuration. Critical findings, unexpected highs and image secret matches block promotion. Download `workspace-image-scans` and `workspace-promotion-scans` for redacted findings and exception decisions.
 
-The proposed staging policy blocks every HIGH until approved. See [the policy and exposure limits](#staging-image-security-policy). Historical fingerprint approvals are archived and confer no release permission.
+The staging policy blocks every HIGH. See [the policy and exposure limits](#staging-image-security-policy). Historical fingerprint approvals are archived and confer no release permission.
 
 After the paired cutover below, the protected `staging` job publishes already-tested API and authenticated web images with `GITHUB_TOKEN`, using tags named for the full SHA. The job is serialized and checks the staging tip before publication and deployment. Download `staging-workspace-release` for both immutable registry references and platform manifests. The public demo remains outside this promotion.
 
@@ -141,14 +195,6 @@ For workspace-read-v1, verify the deployed schema supports the five documented r
 
 ## Staging image security policy
 
-Proposed 2026-11-30, disabled pending approval. Set FL_SCAN_REPORT_PUBLIC_KEY to an operator-controlled public OpenPGP encryption key for complete Trivy evidence in this public repository. Keep the private key offline. A missing recipient or failed encryption fails the job.
+Both verification and promotion block HIGH and CRITICAL findings, CISA KEV matches at any severity, and secret matches. Summaries include image identity, revision, scanner version, findings and counts. Raw scanner reports are removed at scanner exit.
 
-Only protected staging releases and PR checks targeting staging may use the low-exposure rule. An operator enables the reviewed policy version with FL_STAGING_RISK_POLICY=quic-v1 after approval. Every other context blocks all HIGH findings. All contexts block secrets, CRITICAL findings, CISA KEV matches at any severity, missing evidence and scanner failures.
-
-Only the two reviewed QUIC denial-of-service advisories in Debian libssl3t64 3.5.9-1~deb13u1 and embedded Node OpenSSL 3.5.9 qualify. Staging must remain restricted to authenticated reads and TCP TLS without QUIC clients, servers or experimental QUIC options. Changes to exposure invalidate approval and require disabling the policy before merging. No general exemption applies to unfixed highs. New advisory classes require reviewed policy changes.
-
-The limit is 21 days from public disclosure, independent of builds. CVE-2026-124709 expires December 8 at 00:00 UTC and CVE-2026-107494 expires December 15 at 00:00 UTC. A Trivy fixed version blocks the affected high immediately. A supported Node 24 OpenSSL fix ends eligibility. Resolve findings by updating upstream components and rescanning both images. Expiry prevents new promotion; operators must patch or take affected staging services offline by the deadline. Monitor upstream and KEV changes during service operation.
-
-Full scanner JSON can include image configuration, build history and secret-match context. This public repository provides no private per-artifact reader ACL. Keep routine diagnostics in the sanitized summaries. To meet the separate complete-report requirement, use an existing operator-controlled encryption recipient for the full reports. The runner needs only its public key. The private GHCR release token is intentionally unavailable to pull-request jobs. Do not grant PR jobs registry write permissions to store reports.
-
-The evaluator probes each scanned image by immutable ID. A changed Node version, QUIC support, image entrypoint or command, or injected runtime loader options invalidates eligibility. At cutover verify the Render image command and environment match those assumptions. New native transports or application-level QUIC implementations require a new exposure review.
+For the approved API cutover set FL_STAGING_ADMISSION=standing-read-only, FL_STAGING_PRIMARY_PROVIDER=neon and FL_STAGING_ALLOWED_ACCOUNTS to a JSON array of approved internal account UUIDs. Remove FL_STAGING_DECISION_SOURCE, FL_STAGING_IDEAS_DECISION, FL_STAGING_TRANSCRIPT_DECISION and FL_DEV_LOCAL_POLICY from the candidate environment. Preserve the previous configuration privately with the rollback digest. Keep release and activation switches off until separately authorized.

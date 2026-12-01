@@ -13,10 +13,12 @@ const config = z.object({
 }).safeParse({ port: process.env['API_PORT'] });
 
 const deployment = process.env['FL_DEPLOYMENT'];
+let startupStage: 'DOCUMENTATION_CONFIG' | 'STAGING_CONFIG' | 'WORKSPACE_INITIALIZATION' = 'DOCUMENTATION_CONFIG';
 function logLifecycle(event: string, localMessage: string, failure = false, port?: number) {
   const log = failure ? console.error : console.log;
   log(deployment === 'staging' ? JSON.stringify({
-    event, service: 'api', environment: 'staging', ...(port !== undefined && { port })
+    event, service: 'api', environment: 'staging', ...(port !== undefined && { port }),
+    ...(event === 'api_startup_denied' && { reason: startupStage })
   }) : localMessage);
 }
 if (deployment !== undefined && deployment !== 'staging') {
@@ -36,7 +38,9 @@ if (deployment !== undefined && deployment !== 'staging') {
 
 async function startApi(localPort: number) {
   const docs = documentationMode(process.env);
+  startupStage = 'STAGING_CONFIG';
   const staging = deployment === 'staging' ? stagingConfig(process.env) : undefined;
+  startupStage = 'WORKSPACE_INITIALIZATION';
   const hosted = staging && await stagingWorkspace(process.env, staging);
   const local = hosted ?? await localWorkspaceComposition(process.env).catch(error => {
     if (process.env['FL_P9_OFFLINE_ACCEPTANCE'] === '1' || process.env['FL_DEV_LOCAL_POLICY'] !== undefined) throw error;

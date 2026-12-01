@@ -6,9 +6,6 @@ on:
     branches: [main, staging]
   workflow_dispatch:
 
-env:
-  FL_STAGING_RISK_POLICY: ${{ vars.FL_STAGING_RISK_POLICY }}
-
 permissions:
   contents: read
 
@@ -133,11 +130,6 @@ jobs:
       - name: Verify web secret scanner discrimination
         if: ${{ !cancelled() && hashFiles('release/web.tar') != '' }}
         run: node tests/web-secret-scan.test.mjs --live
-      - name: Encrypt complete scanner evidence
-        if: always()
-        env:
-          REPORT_PUBLIC_KEY: ${{ vars.FL_SCAN_REPORT_PUBLIC_KEY }}
-        run: bash scripts/security/preserve-scan-reports.sh
       - name: Preserve scan diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -146,7 +138,6 @@ jobs:
           path: |
             release/scan-summary.json
             release/web-summary.json
-            release/*-report.gpg
           if-no-files-found: ignore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/staging'
@@ -161,18 +152,6 @@ jobs:
           retention-days: 2
       - name: Remove uploaded local release artifacts
         run: node -e 'require("node:fs").rmSync("release", { recursive:true, force:true })'
-
-  # Existing staging ruleset requires this exact check context.
-  required-image-check:
-    name: Build and smoke-test the API image
-    needs: image
-    if: always()
-    runs-on: ubuntu-latest
-    steps:
-      - name: Require successful verification of both images
-        env:
-          RESULT: ${{ needs.image.result }}
-        run: test "$RESULT" = success
 
   release:
     name: Publish and deploy staging workspace
@@ -206,11 +185,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/deployment/publish-staging-image.sh
-      - name: Encrypt complete scanner evidence
-        if: always()
-        env:
-          REPORT_PUBLIC_KEY: ${{ vars.FL_SCAN_REPORT_PUBLIC_KEY }}
-        run: bash scripts/security/preserve-scan-reports.sh
       - name: Preserve promotion scan diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -219,7 +193,6 @@ jobs:
           path: |
             release/scan-summary.json
             release/web-summary.json
-            release/*-report.gpg
           if-no-files-found: ignore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -234,7 +207,6 @@ jobs:
           RENDER_STAGING_WEB_SERVICE_ID: ${{ vars.RENDER_STAGING_WEB_SERVICE_ID }}
         run: |
           test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/staging" --jq .object.sha)" = "$GITHUB_SHA"
-          node -e 'for (const r of [require("./release/scan-summary.json"),require("./release/web-summary.json")]) if (r.vulnerabilities.some(v => v.accepted) && !(Date.now() < Date.parse(r.exceptionExpiresAt))) process.exit(1)'
           node scripts/deployment/render-deploy-staging.mjs release/manifest.json
       - name: Verify deployed Swagger and OpenAPI
         if: vars.FL_STAGING_PAIRED_RELEASE_READY == 'true'

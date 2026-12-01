@@ -2,7 +2,7 @@
 set -euo pipefail
 image=${1:-founders-lens-web:ci}
 scan_config=$(mktemp -d)
-trap 'rm -rf -- "$scan_config"' EXIT
+trap 'rm -rf -- "$scan_config"; rm -f -- release/web-scan.json' EXIT
 node scripts/security/prepare-web-secret-scan.mjs "$image" "$scan_config/web-secret-config.yaml"
 docker run --rm -v "$PWD/release:/release" -v "$scan_config:/scan-config:ro" \
   aquasec/trivy:0.70.0@sha256:be1190afcb28352bfddc4ddeb71470835d16462af68d310f9f4bca710961a41e \

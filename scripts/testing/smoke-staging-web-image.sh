@@ -8,7 +8,7 @@ if docker image inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$i
 fi
 container=$(docker run -d --network none "$image")
 trap 'docker rm -f "$container" >/dev/null' EXIT
-docker exec "$container" /nodejs/bin/node -e '
+docker exec "$container" node -e '
   const assert = require("node:assert/strict");
   (async () => {
     for (let i = 0; i < 40; i++) {

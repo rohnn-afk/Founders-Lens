@@ -15,8 +15,9 @@ ENV NEXT_PUBLIC_FL_WEB_ORIGIN=https://founders-lens-workspace-staging.onrender.c
 RUN node -e 'if (!/^pk_test_[A-Za-z0-9_-]+$/.test(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY ?? "")) process.exit(1)' \
     && FL_WEB_STANDALONE=1 npm run build --workspace=@founders-lens/web
 
-FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:675c532423b908f9e56f9d60a4e62309b63cd2a3175acb90a46b96f7ee68e121
+FROM node:24.22.3-trixie-slim@sha256:6709bf854652e2d21610e952df82ff9c0b98cc7315acdce75236bbb66bd8aa06
 WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 ARG SOURCE_SHA
 ARG NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
 LABEL org.opencontainers.image.revision=$SOURCE_SHA
@@ -27,5 +28,5 @@ ENV NODE_ENV=production HOSTNAME=0.0.0.0 PORT=3000 \
 COPY --from=build /app/apps/web/.next/standalone ./
 COPY --from=build /app/apps/web/.next/static ./apps/web/.next/static
 USER 1000:1000
-ENTRYPOINT ["/nodejs/bin/node"]
+ENTRYPOINT ["node"]
 CMD ["apps/web/server.js"]

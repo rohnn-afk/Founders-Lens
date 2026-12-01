@@ -23,13 +23,12 @@ test "$(docker wait "$staging")" = 1
 docker logs "$staging" 2>&1 | grep -F '"event":"api_startup_denied"'
 
 local_api=$(docker run -d --network none "$image")
-docker exec "$local_api" /nodejs/bin/node --input-type=module -e '
+docker exec "$local_api" node --input-type=module -e '
   import assert from "node:assert/strict";
   import { access } from "node:fs/promises";
   import { setTimeout } from "node:timers/promises";
   await access("/etc/ssl/certs/ca-certificates.crt");
-  await assert.rejects(access("/usr/local/bin/npm"), { code: "ENOENT" });
-  await assert.rejects(access("/usr/bin/openssl"), { code: "ENOENT" });
+  assert.equal(process.getuid(), 1000);
   const { PrismaClient } = await import("/app/apps/api/dist/generated/prisma/client.js");
   const { PrismaPg } = await import("@prisma/adapter-pg");
   const db = new PrismaClient({

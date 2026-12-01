@@ -18,8 +18,9 @@ FROM workspace AS dependencies
 RUN npm pkg delete devDependencies \
     && npm ci --workspace=@founders-lens/api --include-workspace-root=false --omit=dev --omit=peer --ignore-scripts
 
-FROM gcr.io/distroless/nodejs24-debian13:nonroot@sha256:675c532423b908f9e56f9d60a4e62309b63cd2a3175acb90a46b96f7ee68e121 AS runtime
+FROM node:24.22.3-trixie-slim@sha256:6709bf854652e2d21610e952df82ff9c0b98cc7315acdce75236bbb66bd8aa06 AS runtime
 WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production
 ARG SOURCE_SHA
 LABEL org.opencontainers.image.source="https://github.com/rohnn-afk/Founders-Lens" \
@@ -28,5 +29,5 @@ COPY --from=dependencies /app/node_modules ./node_modules
 COPY --from=dependencies /app/apps/api/package.json ./apps/api/package.json
 COPY --from=build /app/apps/api/dist ./apps/api/dist
 USER 1000:1000
-ENTRYPOINT ["/nodejs/bin/node"]
+ENTRYPOINT ["node"]
 CMD ["apps/api/dist/main.js"]
