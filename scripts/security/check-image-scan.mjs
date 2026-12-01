@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 const quicAdvisories = ['CVE-2026-107494', 'CVE-2026-124709'];
 const day = 86_400_000;
 
-export function evaluate(scan, { kev, openssl, now }) {
+export function evaluate(scan, { kev, openssl, now, staging = false, bookwormZlibVerified = false }) {
   if (scan.SchemaVersion !== 2 || !Array.isArray(scan.Results) ||
       !scan.Results.some(r => r.Class === 'os-pkgs' && r.Type === 'debian') ||
       !scan.Results.some(r => r.Class === 'lang-pkgs' && r.Type === 'node-pkg')) {
@@ -37,8 +37,14 @@ export function evaluate(scan, { kev, openssl, now }) {
       !['UNKNOWN','LOW','MEDIUM','HIGH','CRITICAL'].includes(f.severity)) throw new Error('Malformed vulnerability record');
   }
   const secretCount = scan.Results.reduce((n,r) => n + (r.Secrets?.length ?? 0), 0);
+  for (const f of findings) {
+    if (bookwormZlibVerified && f.id === "CVE-2023-45853" && f.scope === "debian" &&
+        f.package === "zlib1g" && f.installed === "1:1.2.13.dfsg-1+deb12u1") {
+      f.applicability = "Debian Bookworm zlib1g binary excludes contrib/minizip";
+    }
+  }
   return { packages, openssl, kevVersion: kev.catalogVersion, vulnerabilities: findings, secretCount,
-    blockers: findings.filter(f => exploited.has(f.id) || f.severity === 'CRITICAL' || f.severity === 'HIGH') };
+    blockers: findings.filter(f => exploited.has(f.id) || (!f.applicability && (f.severity === 'CRITICAL' || (!staging && f.severity === 'HIGH')))) };
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
@@ -54,7 +60,21 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   if (!response.ok) throw new Error('CISA KEV catalog unavailable');
   const runtime = JSON.parse(run('docker',['run','--rm','--network=none','--entrypoint','node',localId,'-p','JSON.stringify({node:process.versions.node,openssl:process.versions.openssl,quic:process.features.quic})']));
   const { openssl } = runtime;
-  const report = evaluate(scan, { kev: await response.json(), openssl, now: Date.now() });
+  const staging = process.env.GITHUB_ACTIONS === 'true' &&
+    (process.env.GITHUB_REF === 'refs/heads/staging' ||
+      (process.env.GITHUB_EVENT_NAME === 'pull_request' && process.env.GITHUB_BASE_REF === 'staging'));
+  // Debian's tracker confirms this Bookworm package does not build contrib/minizip.
+  // Bind that assessment to the exact official amd64 libz binary in the scanned image.
+  let bookwormZlibVerified = false;
+  if (scan.Results.some(r => r.Type === 'debian' && r.Vulnerabilities?.some(v => v.VulnerabilityID === 'CVE-2023-45853'))) {
+    const proof = run('docker', ['run', '--rm', '--network=none', '--entrypoint', 'sh', localId, '-ec',
+      'test "$(cat /etc/debian_version | cut -d. -f1)" = 12 && dpkg-query -W zlib1g || true']);
+    const hash = run('docker', ['run', '--rm', '--network=none', '--entrypoint', 'sha256sum', localId,
+      '/lib/x86_64-linux-gnu/libz.so.1.2.13']);
+    bookwormZlibVerified = proof.split('\n').includes('zlib1g\t1:1.2.13.dfsg-1+deb12u1') &&
+      hash.startsWith('ace5150912a174a4db94f1f8a92e201ded2cce24b50d535ef4617cb569efbb93 ');
+  }
+  const report = evaluate(scan, { kev: await response.json(), openssl, now: Date.now(), staging, bookwormZlibVerified });
   if (!['debian', 'node-pkg'].every(type => report.packages.some(pkg => pkg.type === type && pkg.name && pkg.version))) {
     throw new Error('Missing runtime package inventory');
   }

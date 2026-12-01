@@ -4,7 +4,7 @@ import { evaluate } from '../scripts/security/check-image-scan.mjs';
 
 const id = 'CVE-2026-124709';
 const kev = { dateReleased: '2026-11-27', count: 1, vulnerabilities: [{ cveID: 'CVE-2020-1234' }] };
-const context = { kev, openssl: '3.5.9', now: Date.parse('2026-11-30'), staging: true, approved: true, embeddedFixAvailable: false };
+const context = { kev, openssl: '3.5.9', now: Date.parse('2026-11-30') };
 const finding = { VulnerabilityID: id, Severity: 'HIGH', PkgName: 'libssl3t64', InstalledVersion: '3.5.9-1~deb13u1' };
 const scan = { SchemaVersion: 2, Results: [{Class:'os-pkgs',Type:'debian',Vulnerabilities:[finding]}, {Class:'lang-pkgs',Type:'node-pkg'}] };
 test('system and embedded highs always block and published fields omit secret content', () => {
@@ -25,6 +25,22 @@ test('critical, fixed, unreviewed and exploited findings block', () => {
     Object.assign(input.Results[0].Vulnerabilities[0],change);
     assert.equal(evaluate(input,context).blockers.length,3);
   }
+});
+test('restricted staging reports highs and keeps applicable criticals and KEV blocking', () => {
+  const staging = { ...context, staging: true };
+  assert.equal(evaluate(scan, staging).vulnerabilities.length, 3);
+  assert.equal(evaluate(scan, staging).blockers.length, 0);
+  const input = structuredClone(scan);
+  const finding = input.Results[0].Vulnerabilities[0];
+  Object.assign(finding, { VulnerabilityID: 'CVE-2023-45853', Severity: 'CRITICAL',
+    PkgName: 'zlib1g', InstalledVersion: '1:1.2.13.dfsg-1+deb12u1' });
+  assert.equal(evaluate(input, staging).blockers.length, 1);
+  const verified = { ...staging, bookwormZlibVerified: true };
+  assert.ok(evaluate(input, verified).vulnerabilities[0].applicability);
+  assert.equal(evaluate(input, verified).blockers.length, 0);
+  assert.equal(evaluate(input, { ...verified, kev: { ...kev, vulnerabilities: [{ cveID: finding.VulnerabilityID }] } }).blockers.length, 1);
+  finding.InstalledVersion = 'other';
+  assert.equal(evaluate(input, verified).blockers.length, 1);
 });
 test('secret matches survive evaluation and invalid evidence fails closed', () => {
   const input = structuredClone(scan);

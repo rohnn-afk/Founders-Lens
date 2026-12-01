@@ -155,7 +155,7 @@ jobs:
 
   release:
     name: Publish and deploy staging workspace
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/staging' && vars.FL_STAGING_RELEASE_ENABLED == 'true'
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/staging' && vars.FL_STAGING_RELEASE_ENABLED == 'true' && vars.FL_STAGING_SYNTHETIC_DATA_VERIFIED == 'true'
     needs: [validate, security, image]
     runs-on: ubuntu-latest
     timeout-minutes: 40

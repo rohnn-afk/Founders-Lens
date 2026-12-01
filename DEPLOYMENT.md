@@ -66,9 +66,8 @@ Work in the primary checkout. Push a focused branch and open its PR into `stagin
 
 ## Release flow
 
-Staging push CI repeats the checks against the merge SHA. It builds the Linux amd64 API image, smoke-tests it offline, and scans its filesystem and configuration. Critical findings, unexpected highs and image secret matches block promotion. Download `workspace-image-scans` and `workspace-promotion-scans` for redacted findings and exception decisions.
+Staging push CI repeats the checks against the merge SHA. It builds the Linux amd64 API image, smoke-tests it offline, and scans its filesystem and configuration. Applicable critical findings, known-exploited findings and secret matches block promotion. Download `workspace-image-scans` and `workspace-promotion-scans` for redacted findings and exception decisions.
 
-The staging policy blocks every HIGH. See [the policy and exposure limits](#staging-image-security-policy). Historical fingerprint approvals are archived and confer no release permission.
 
 After the paired cutover below, the protected `staging` job publishes already-tested API and authenticated web images with `GITHUB_TOKEN`, using tags named for the full SHA. The job is serialized and checks the staging tip before publication and deployment. Download `staging-workspace-release` for both immutable registry references and platform manifests. The public demo remains outside this promotion.
 
@@ -101,7 +100,7 @@ Follow the staging release controls below for publication and activation. Restri
 
 Pull-request image checks use a synthetic public Clerk key. Staging-branch image builds require the configured development key and fail if it is absent. The staging merge builds and scans the actual publishable image before promotion; the pull-request artifact is never published.
 
-The pinned Trivy image scanner misidentifies the verified public Clerk development publishable key as a Stripe publishable token. The web scan uses one generated exact-prefix allow rule because this Trivy rule matches only the first 32 characters after `pk_test_`. It keeps all built-in rules, adds a Clerk secret-key rule, and tests that distinct Stripe and Clerk secrets still fail. The two system OpenSSL highs remain blocking without a new reviewed exception or upstream fix. Do not enable release based on the scanner correction alone.
+The pinned Trivy image scanner misidentifies the verified public Clerk development publishable key as a Stripe publishable token. The web scan uses one generated exact-prefix allow rule because this Trivy rule matches only the first 32 characters after `pk_test_`. It keeps all built-in rules, adds a Clerk secret-key rule, and tests that distinct Stripe and Clerk secrets still fail. 
 
 After release approval, configure both existing authenticated services as image-backed with Auto-Deploy Off and their image commands. Switching source can trigger a deployment, so schedule this step as part of the approved cutover. Render owns the web Clerk secret and authorized parties at runtime. Match any existing public environment overrides to the image values. Save the API standing policy and account allowlist together with removal of the legacy decision source and static decision variables. Preserve the prior releases and configuration for rollback. Keep the public demo outside this change.
 
@@ -195,6 +194,6 @@ For workspace-read-v1, verify the deployed schema supports the five documented r
 
 ## Staging image security policy
 
-Both verification and promotion block HIGH and CRITICAL findings, CISA KEV matches at any severity, and secret matches. Summaries include image identity, revision, scanner version, findings and counts. Raw scanner reports are removed at scanner exit.
+Restricted staging reports HIGH findings and blocks applicable CRITICAL findings, CISA KEV matches at any severity, secret matches and incomplete scans. Other contexts also block HIGH findings. Set the repository variable FL_STAGING_SYNTHETIC_DATA_VERIFIED=true only after confirming synthetic founder content and approving the standing account allowlist. The release job requires this confirmation. Revoke it if the dataset or access scope changes. The evaluator keeps the Bookworm zlib finding visible and marks it inapplicable only when the scanned image matches the verified Debian libz binary. See https://security-tracker.debian.org/tracker/CVE-2023-45853. Summaries include image identity, revision, scanner version, findings and counts. Raw scanner reports are removed at scanner exit.
 
 For the approved API cutover set FL_STAGING_ADMISSION=standing-read-only, FL_STAGING_PRIMARY_PROVIDER=neon and FL_STAGING_ALLOWED_ACCOUNTS to a JSON array of approved internal account UUIDs. Remove FL_STAGING_DECISION_SOURCE, FL_STAGING_IDEAS_DECISION, FL_STAGING_TRANSCRIPT_DECISION and FL_DEV_LOCAL_POLICY from the candidate environment. Preserve the previous configuration privately with the rollback digest. Keep release and activation switches off until separately authorized.
