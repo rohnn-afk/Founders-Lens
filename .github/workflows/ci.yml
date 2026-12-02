@@ -131,14 +131,15 @@ jobs:
           docker save --output release/api.tar founders-lens-api:ci
       - name: Build and smoke-test authenticated web image
         env:
-          NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${{ vars.FL_STAGING_CLERK_PUBLISHABLE_KEY }}
+          STAGING_RELEASE_BUILD: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/staging' && !inputs.preflight_only }}
+          NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/staging' && !inputs.preflight_only && vars.FL_STAGING_CLERK_PUBLISHABLE_KEY || '' }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+          if [[ "$STAGING_RELEASE_BUILD" == true ]]; then
+            test -n "$NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY"
+          else
             NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY=$(node -p "'pk_test_' + Buffer.from('fixture.clerk.accounts.dev\$').toString('base64url')")
             export NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
-          else
-            test -n "$NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY"
           fi
           context=$(mktemp -d)
           trap 'rm -rf "$context"' EXIT
@@ -168,7 +169,7 @@ jobs:
             release/web-summary.json
           if-no-files-found: ignore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/staging'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/staging' && !inputs.preflight_only
         with:
           name: tested-workspace-images
           path: |
@@ -183,7 +184,7 @@ jobs:
 
   release:
     name: Publish and deploy staging workspace
-    if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.preflight_only)) && github.ref == 'refs/heads/staging' && vars.FL_STAGING_RELEASE_ENABLED == 'true' && vars.FL_STAGING_SYNTHETIC_DATA_VERIFIED == 'true'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/staging' && !inputs.preflight_only && vars.FL_STAGING_RELEASE_ENABLED == 'true' && vars.FL_STAGING_SYNTHETIC_DATA_VERIFIED == 'true'
     needs: [validate, security, image]
     runs-on: ubuntu-latest
     timeout-minutes: 40
