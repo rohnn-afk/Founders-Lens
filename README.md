@@ -46,6 +46,8 @@ Install the pinned Node and npm versions from `package.json`, then run `npm ci`.
 
 Isolated acceptance targets retain separate fixture credentials and recovery keys. Keep hosted Render configuration and recovery records separate from local inputs. Configure Next.js through the launcher and leave app-directory dotenv files absent so Next.js cannot silently load a second profile.
 
+When upgrading an existing daily checkout, stop the runtime first. Transfer only the six Clerk settings listed in `.env.example` into root `.env.local`. Move the generated daily operator, primary runtime and worker manifests into `.dev-local/config/` as `operator.env`, `runtime.env` and `worker.env`. The old daily API file duplicates the runtime file without its signed genesis record. Verify the copy and keep the genesis record and associated volumes together. Consolidate local database and Compose settings into `.env.operator.local` and optional Groq settings into `.env.test.local`. Remove the old inputs only after checking the transferred values. Start the same persistent project with `npm run dev`.
+
 ```powershell
 npm.cmd run dev:status
 npm.cmd run dev:stop

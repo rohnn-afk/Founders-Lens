@@ -144,6 +144,11 @@ function requestStop(state) {
 }
 async function start() {
   if (process.env.FL_DEPLOYMENT || process.env.NODE_ENV === 'production') fail('Daily development runtime is local-only.');
+  // Next's workspace-relative dotenv loading must not supply values omitted
+  // from the explicit web process environment.
+  for (const name of ['.env', '.env.local', '.env.development', '.env.development.local']) {
+    if (existsSync(`apps/web/${name}`)) fail(`Move apps/web/${name} settings to the documented root configuration before starting.`);
+  }
   if (existsSync(stateFile)) {
     const state = await loadState();
     if ((state.pids ?? []).some(processAlive)) fail('Daily development processes are already running. Use npm run dev:status or npm run dev:stop.');
