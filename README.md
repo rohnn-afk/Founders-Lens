@@ -55,6 +55,8 @@ npm.cmd run dev:stop
 
 The launcher watches API, dispatcher and worker TypeScript with the installed compiler. After a successful build it gracefully restarts the backend group; type errors keep the last successful processes running until corrected. Next.js handles frontend updates. `dev:status` follows the current process IDs across restarts. Use `dev:stop` for clean shutdown on Windows; it closes backend resources before stopping the persistent Compose services. The compiled dispatcher publishes and reconciles outbox events; the compiled worker consumes generation jobs and recovers expired leases. Their normal `start` commands require explicit local admission and reject hosted activation.
 
+If Clerk sign-in succeeds but the workspace reports that it could not verify your session and the ideas request returns HTTP 401, check the workstation clock. The API verifies session token timestamps with zero clock tolerance. On Windows, open **Settings → Time & language → Date & time**, select **Sync now**, and reload the workspace. See the [local Clerk clock check](scripts/acceptance/local-generation.md#local-clerk-clock-check) for an offset measurement command.
+
 The P6 and P9 acceptance environments remain separate. Use `scripts/acceptance/local-generation.md` and `scripts/acceptance/offline-generation.mjs` when you need signed operator-key acceptance coverage; do not reuse their databases, volumes, manifests or keys for daily development.
 
 ### Docker lifecycle and safe cleanup

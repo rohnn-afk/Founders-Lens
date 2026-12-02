@@ -116,6 +116,18 @@ the launcher. Stop the three `fl-p9-offline-acceptance` project containers to
 retain state. A reset deletes only that project's volumes and its matching
 ignored manifests after verifying their identities and reviewing data retention.
 
+For routine automated acceptance, use the disposable `--live` tests below.
+Their per-run targets are isolated from the fixed interactive profiles. If a
+test is interrupted, use `npm.cmd run docker:status` followed by
+`npm.cmd run docker:cleanup:test` to remove eligible leftovers. The fixed
+offline and signed recovery profiles retain state for interactive inspection
+and restart proofs. Retire them only after reviewing their stored data and
+stopping their containers. Use the exact project name with
+`npm.cmd run docker:cleanup:legacy -- <project> --confirm`, then remove only the
+ignored manifests verified to belong to that project. Bootstrap recreates a
+fresh fixture target and its credentials. It does not replay earlier sessions,
+ideas or generated replies.
+
 ## Runtime configuration
 
 ### Groq Free evaluation
