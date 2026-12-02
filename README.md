@@ -3,7 +3,7 @@ An AI-powered thinking partner helping entrepreneurs challenge assumptions, expl
 
 The product name is **Founder's Lens**; “Thinking Partner” describes its positioning. The MVP is a private, authenticated workspace for conversations, reviewed idea memory, bounded evidence research, experiments and reflection, and reviewed Idea Snapshot PDF exports.
 
-The repository contains the web app, Express API, dispatcher, worker, Prisma migrations, and automated tests. The local P9 acceptance run verified a signed-in founder submission through Groq, a persisted assistant answer, and settlement of 804 provider-reported tokens. This is a local engineering baseline. The public MVP and hosted deployment are still in progress.
+The repository contains the web app, Express API, dispatcher, worker, Prisma migrations, and automated tests. The local P9 acceptance run verified a signed-in founder submission through Groq, a persisted assistant answer, and settlement of 804 provider-reported tokens. This is a local engineering baseline. Hosted staging serves the authenticated read-only workspace. The public MVP remains in development.
 
 For local AI runtime configuration and permission boundaries, see [P9 local runtime](scripts/acceptance/local-generation.md). The [implementation roadmap](Docs/lld/09-implementation-strategy/implementation-readiness-integration-review.md#local-implementation-acceptance--2026-11-26) records local acceptance and remaining product gates. Run `npm run lint`, `npm run typecheck`, and `npm test` with the pinned toolchain to validate the workspace.
 
@@ -23,7 +23,7 @@ Product and engineering documents:
 
 Start the application with `npm run dev`. Swagger UI is at [http://127.0.0.1:3001/docs](http://127.0.0.1:3001/docs), and the OpenAPI 3.1 document is at [http://127.0.0.1:3001/openapi.json](http://127.0.0.1:3001/openapi.json). The workspace runtime adds its admitted operations at startup.
 
-See the [API authentication guide](apps/api/API-AUTHENTICATION.md) for the signed-in developer workflow and documentation modes. See [Deployment](DEPLOYMENT.md) for the staging URLs and release gates.
+See the [API authentication guide](apps/api/API-AUTHENTICATION.md) for the signed-in developer workflow and documentation modes. See [Deployment](DEPLOYMENT.md) for staging configuration, automatic CI, manual releases and recovery.
 
 ## Daily local development
 
@@ -35,7 +35,18 @@ Start the isolated daily development runtime with:
 npm.cmd run dev
 ```
 
-Before the first run, start Docker Desktop with the `desktop-linux` context selected and ensure `.env.clerk-staging.local` contains the existing Clerk Development test configuration. The launcher creates a separate Git-ignored loopback Clerk manifest without editing the staging source. It owns only the `fl-dev-local` Docker project and its persistent PostgreSQL, authority and Redis volumes. It checks their identities and health before starting the API, web app, dispatcher and offline worker. Open `http://127.0.0.1:3000/app` and sign in with the designated Clerk Development account. Daily startup uses a verified local operational policy and does not require a P9 signed decision or a selected conversation.
+Install the pinned Node and npm versions from `package.json`, then run `npm ci`. Start Docker Desktop with the `desktop-linux` context and put the designated Clerk Development settings in the repository-root `.env.local`. Use [.env.example](.env.example) for the setting names. The launcher supplies loopback origins, generates project-owned database credentials on first setup, and verifies the primary, independent authority and Redis before starting the API, web app, dispatcher and offline worker. Open `http://127.0.0.1:3000/app` and sign in with the designated Clerk Development account.
+
+| Configuration | Owner and consumers |
+|---|---|
+| `.env.local` | Developer-managed Clerk Development settings. The launcher passes only the public key, secret key and authorized parties to Next.js. The API receives identity verification settings. |
+| `.env.operator.local` | Local administrative and migration URLs and standalone Compose credentials. Used by `db:plan`, `db:provision`, `db:migrate` and the opt-in Compose integration check. Keep separate from application configuration. |
+| `.env.test.local` | Optional Groq fixture provider key and approved quota settings. Used by the offline acceptance runner, provider diagnostics and the admitted local generation worker. |
+| `.dev-local/config/` | Launcher-managed operator, API and generation settings bound to the persistent daily Compose volumes. The launcher passes only the settings each runtime consumes. Preserve these files with the corresponding volumes. |
+
+Isolated acceptance targets keep their own credentials, target guards and signed decisions under `.dev-local/acceptance/`. The [acceptance runbook](scripts/acceptance/local-generation.md) describes the offline and signed generation profiles. Keep hosted recovery and operator credentials under `.dev-local/operations/`. Those records are separate from daily inputs and never loaded into application processes. Configure Next.js through the launcher and leave app-directory dotenv files absent so Next.js cannot silently load a second profile.
+
+When upgrading an existing daily checkout, stop the runtime first. Transfer only the six Clerk settings listed in `.env.example` into root `.env.local`. Move the generated daily operator, primary runtime and worker manifests into `.dev-local/config/` as `operator.env`, `runtime.env` and `worker.env`. The old daily API file duplicates the runtime file without its signed genesis record. Verify the copy and keep the genesis record and associated volumes together. Consolidate local database and Compose settings into `.env.operator.local` and optional Groq settings into `.env.test.local`. Remove the old inputs only after checking the transferred values. Start the same persistent project with `npm run dev`.
 
 ```powershell
 npm.cmd run dev:status
@@ -43,6 +54,8 @@ npm.cmd run dev:stop
 ```
 
 The launcher watches API, dispatcher and worker TypeScript with the installed compiler. After a successful build it gracefully restarts the backend group; type errors keep the last successful processes running until corrected. Next.js handles frontend updates. `dev:status` follows the current process IDs across restarts. Use `dev:stop` for clean shutdown on Windows; it closes backend resources before stopping the persistent Compose services. The compiled dispatcher publishes and reconciles outbox events; the compiled worker consumes generation jobs and recovers expired leases. Their normal `start` commands require explicit local admission and reject hosted activation.
+
+If Clerk sign-in succeeds but the workspace reports that it could not verify your session and the ideas request returns HTTP 401, check the workstation clock. The API verifies session token timestamps with zero clock tolerance. On Windows, open **Settings → Time & language → Date & time**, select **Sync now**, and reload the workspace. See the [local Clerk clock check](scripts/acceptance/local-generation.md#local-clerk-clock-check) for an offset measurement command.
 
 The P6 and P9 acceptance environments remain separate. Use `scripts/acceptance/local-generation.md` and `scripts/acceptance/offline-generation.mjs` when you need signed operator-key acceptance coverage; do not reuse their databases, volumes, manifests or keys for daily development.
 

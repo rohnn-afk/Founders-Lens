@@ -33,15 +33,15 @@ async function main() {
       for (const entry of selectedCases) console.log(JSON.stringify({ id: entry.id, lookFor: entry.lookFor }));
     } else {
       if (process.env.FL_DEPLOYMENT !== undefined || process.env.NODE_ENV === 'production') throw new Error('Local evaluation required');
-      const operator = parseEnv(await read('.env.groq-free.local'));
+      const operator = parseEnv(await read('.env.test.local'));
       const policy = freeGroqPolicy({ ...operator, FL_P9_ISOLATED: '1' });
-      const broker = new URL(parseEnv(await read('.env.p9-offline-worker.local')).FL_P9_REDIS_URL);
+      const broker = new URL(parseEnv(await read('.dev-local/acceptance/offline-generation.worker.env')).FL_P9_REDIS_URL);
       if (broker.protocol !== 'redis:' || broker.hostname !== '127.0.0.1' || broker.port !== '56385' ||
         broker.pathname !== '/0' || broker.username || !broker.password || broker.hash || broker.search) {
         throw new Error('Approved isolated Redis required');
       }
       limiter = await openGroqFreeQuota(broker, operator.FL_GROQ_ORGANIZATION_SCOPE, policy);
-      const key = parseEnv(await read('.env.p9-groq-worker.local')).GROQ_API_KEY;
+      const key = parseEnv(await read('.env.test.local')).GROQ_API_KEY;
       let httpStatus;
       const provider = groqFounderProvider(key, async (url, options) => {
         const response = await fetch(url, options);

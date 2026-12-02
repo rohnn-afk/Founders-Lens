@@ -15,11 +15,6 @@
     "apps/dispatcher"
   ],
   "scripts": {
-    "signer:check": "node scripts/security/windows-staging-signer.mjs check",
-    "signer:start": "node scripts/security/windows-staging-signer.mjs start",
-    "signer:stop": "node scripts/security/windows-staging-signer.mjs stop",
-    "signer:status": "node scripts/security/windows-staging-signer.mjs status",
-    "deploy:staging-api": "node scripts/deployment/deploy-staging-api.mjs",
     "check-toolchain": "node scripts/testing/check-toolchain.mjs",
     "dev": "node scripts/development/local-runtime.mjs start",
     "dev:status": "node scripts/development/local-runtime.mjs status",

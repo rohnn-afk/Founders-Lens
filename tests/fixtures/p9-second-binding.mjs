@@ -70,12 +70,12 @@ export async function bindSecondP9Scope(context, identity, resolve, { cedar = fa
   assert.ok(context.isolated, 'Verified isolated P9 target required');
   await context.verify();
   const [title, prompt, hash, output] = cedar
-    ? ['Cedar Desk', cedarDeskPrompt, cedarDeskHash, context.recheck ? '.env.p9-cedar-recheck-scope.local' : '.env.p9-cedar-scope.local']
-    : ['Harbor Cart', harborCartPrompt, harborCartHash, '.env.p9-second-scope.local'];
+    ? ['Cedar Desk', cedarDeskPrompt, cedarDeskHash, context.recheck ? '.dev-local/acceptance/signed-generation-recovery-scope.env' : '.dev-local/acceptance/signed-generation-scope.env']
+    : ['Harbor Cart', harborCartPrompt, harborCartHash, '.dev-local/acceptance/secondary-generation-scope.env'];
   assert.equal(createHash('sha256').update(prompt, 'utf8').digest('hex'), hash);
   assert.ok(!context.cedar || cedar, 'Cedar fixture required on acceptance target');
   const files = context.cedar ? []
-    : cedar ? ['.env.p9-scope.local', '.env.p9-second-scope.local'] : ['.env.p9-scope.local'];
+    : cedar ? ['.dev-local/acceptance/generation-scope.env', '.dev-local/acceptance/secondary-generation-scope.env'] : ['.dev-local/acceptance/generation-scope.env'];
   const previous = await Promise.all(files.map(async file => parseEnv(await readFile(file, 'utf8'))));
   const history = () => Promise.all(previous.map(scope => readFirstExperiment(context.primary, scope, identity)));
   const historical = JSON.stringify(await history());

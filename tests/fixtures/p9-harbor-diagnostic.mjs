@@ -25,9 +25,9 @@ export async function diagnoseHarbor({ context, config, boundary, provider, eval
   assert.ok(context.isolated, 'Isolated P9 target required');
   const { primaryTarget } = await context.verify();
   const env = async file => parseEnv(await readFile(file, 'utf8'));
-  const scope = await env('.env.p9-second-scope.local');
-  const first = await env('.env.p9-scope.local');
-  const credentials = await env('.env.p9-api.local');
+  const scope = await env('.dev-local/acceptance/secondary-generation-scope.env');
+  const first = await env('.dev-local/acceptance/generation-scope.env');
+  const credentials = await env('.dev-local/acceptance/generation-api.env');
   assert.equal(scope.FL_P9_SYNTHETIC_TEXT_SHA256, harborCartHash);
   assert.equal(createHash('sha256').update(harborCartPrompt, 'utf8').digest('hex'), harborCartHash);
   const accountId = scope.FL_P9_SYNTHETIC_ACCOUNT, conversationId = scope.FL_P9_SYNTHETIC_CONVERSATION;

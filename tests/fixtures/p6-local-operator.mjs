@@ -1,7 +1,7 @@
 // Operator-only helpers for the two fixed P6 targets. Express never imports this module.
 import assert from 'node:assert/strict';
 import { createHash, createHmac, createPrivateKey, createPublicKey, pbkdf2Sync, randomBytes, randomUUID, sign } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { parseEnv } from 'node:util';
 import pg from 'pg';
 import { createSuppressionLedger } from '../../apps/api/dist/security/suppression-ledger.js';
@@ -148,20 +148,20 @@ export async function seedP9Conversation(context, accountId, title = 'Lantern Lo
 export async function prepareP7IdeaWriter(context, confirmation) {
   assert.ok(confirmation === 'prepare-p7-idea-writer', 'Explicit operator approval required');
   await prepareWorkspaceRole(context, 'fl_p7_idea_create', './p7-idea-create-grants.sql',
-    '.env.p7.writer.local', 'FL_P7_IDEA_CREATE_PASSWORD');
+    '.dev-local/acceptance/idea-create-writer.env', 'FL_P7_IDEA_CREATE_PASSWORD');
 }
 
 export async function prepareIdeaEditor(context, confirmation) {
   assert.ok(!context.isolated && confirmation === 'prepare-local-idea-editor', 'Explicit local P6 approval required');
   await prepareWorkspaceRole(context, 'fl_idea_edit', './idea-edit-grants.sql',
-    '.env.idea-editor.local', 'FL_IDEA_EDIT_PASSWORD');
+    '.dev-local/acceptance/idea-edit-writer.env', 'FL_IDEA_EDIT_PASSWORD');
 }
 
 /** Provision only the P8 role on the verified local primary, without inserting application data. */
 export async function prepareP8Conversations(context, confirmation) {
   assert.ok(confirmation === 'prepare-p8-conversations', 'Explicit operator approval required');
   await prepareWorkspaceRole(context, 'fl_p8_conversations', './p8-conversation-grants.sql',
-    '.env.p8.role.local', 'FL_P8_CONVERSATIONS_PASSWORD');
+    '.dev-local/acceptance/conversation-reader.env', 'FL_P8_CONVERSATIONS_PASSWORD');
 }
 
 async function prepareWorkspaceRole(context, role, grantFile, environmentFile, passwordName) {
@@ -173,6 +173,7 @@ async function prepareWorkspaceRole(context, role, grantFile, environmentFile, p
   assert.ok(state.active === 1 && state.absent && state.provision_closed, 'Local role requires a bound workspace and fresh setup');
   const password = randomBytes(32).toString('hex');
   const grants = await readFile(new URL(grantFile, import.meta.url), 'utf8');
+  await mkdir('.dev-local/acceptance', { recursive: true, mode: 0o700 });
   await writeFile(environmentFile, `${passwordName}=${password}\n`, { flag: 'wx', mode: 0o600 });
   const client = await context.primary.connect();
   try {
@@ -192,10 +193,11 @@ export async function p6Operator(t, { isolated = false, cedar = false, recheck =
   assert.ok(!offline || isolated && !cedar, 'Dedicated offline operator target required');
   assert.ok(!dev || isolated && offline && !cedar && !recheck, 'Dedicated development target required');
   const target = dev ? devLocalTarget : offline ? p9OfflineTarget : recheck ? p9RecheckTarget : p9AcceptanceTarget;
-  const envPrefix = dev ? '.env.dev-local-primary.' : offline ? '.env.p9-offline-primary.' : recheck ? '.env.p9-cedar-recheck-primary.' :
-    cedar ? '.env.p9-cedar-primary.' : isolated ? '.env.p9-primary.' : '.env.p6.';
-  const local = parseEnv(await readFile(envPrefix + 'runtime.local', 'utf8'));
-  const operator = parseEnv(await readFile(envPrefix + 'operator.local', 'utf8'));
+  const profile = offline ? 'offline-generation' : recheck ? 'signed-generation-recovery' :
+    cedar ? 'signed-generation' : isolated ? 'isolated-generation' : 'workspace';
+  const prefix = dev ? '.dev-local/config/' : '.dev-local/acceptance/' + profile + '.';
+  const local = parseEnv(await readFile(prefix + 'runtime.env', 'utf8'));
+  const operator = parseEnv(await readFile(prefix + 'operator.env', 'utf8'));
   const { record, integrity } = JSON.parse(Buffer.from(local.FL_P6_GENESIS, 'base64url').toString('utf8'));
   assert.ok(integrity === createHmac('sha256', Buffer.from(operator.FL_P6_GENESIS_KEY, 'hex'))
     .update(JSON.stringify(['p6-fresh-genesis-v1', record])).digest('hex'), 'Genesis could not be authenticated');

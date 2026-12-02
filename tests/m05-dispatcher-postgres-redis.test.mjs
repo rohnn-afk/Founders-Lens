@@ -24,7 +24,7 @@ const fresh = async (scope, query) => ({
 test('isolated M05 PostgreSQL and Redis crash, fencing and reconciliation', {
   skip: !process.argv.includes('--live'), timeout: 80_000
 }, async t => {
-  const env = parseEnv(await readFile('.env.m05.test', 'utf8'));
+  const env = parseEnv(await readFile('.dev-local/acceptance/dispatch-integration.env', 'utf8'));
   const targets = testTargets(env);
   const run = env.M05_RUN_ID;
   const docker = path.join(process.env.LOCALAPPDATA, 'Programs/DockerDesktop/resources/bin/docker.exe');

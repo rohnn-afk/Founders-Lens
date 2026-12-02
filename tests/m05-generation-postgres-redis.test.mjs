@@ -132,8 +132,8 @@ async function namespace(redis) {
 }
 
 test('restricted T02 PostgreSQL and Redis generation lifecycle', { skip: !process.argv.includes('--live'), timeout: 60_000 }, async t => {
-  const env = parseEnv(readFileSync('.env.m05.t02.test', 'utf8'));
-  const prior = parseEnv(readFileSync('.env.m05.test', 'utf8'));
+  const env = parseEnv(readFileSync('.dev-local/acceptance/generation-integration.env', 'utf8'));
+  const prior = parseEnv(readFileSync('.dev-local/acceptance/dispatch-integration.env', 'utf8'));
   assert.equal(env.M05_T02_RUN_ID, runId);
   assert.equal(env.M05_T02_POSTGRES_CONTAINER_ID, '59d72d4e680e7cae6515ac0ac61d47c4f710c4cd35e146b63c5af1078747fd33');
   assert.equal(env.M05_T02_REDIS_CONTAINER_ID, 'b6642372eec06e04659ceef96aa3146e043df89f0e648cbfeaf0f8c8923530fc');

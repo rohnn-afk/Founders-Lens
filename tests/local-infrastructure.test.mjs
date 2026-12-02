@@ -22,9 +22,9 @@ const live = process.argv.includes('--live');
 test('local infrastructure: configuration, health, connectivity and persistent restart', {
   skip: !live, timeout: 240_000
 }, async (t) => {
-  const ignored = spawnSync('git', ['check-ignore', '--quiet', '--', '.env.infrastructure'], { cwd: root });
+  const ignored = spawnSync('git', ['check-ignore', '--quiet', '--', '.env.operator.local'], { cwd: root });
   assert.equal(ignored.status, 0, 'Infrastructure credentials must be ignored by Git.');
-  const credentials = parseEnv(readFileSync(path.join(root, '.env.infrastructure'), 'utf8'));
+  const credentials = parseEnv(readFileSync(path.join(root, '.env.operator.local'), 'utf8'));
   for (const key of ['POSTGRES_PASSWORD', 'REDIS_PASSWORD']) {
     assert.ok(/^[a-f0-9]{64}$/.test(credentials[key] ?? ''), 'Use independently generated development passwords.');
   }
@@ -38,7 +38,10 @@ test('local infrastructure: configuration, health, connectivity and persistent r
   const exe = process.env.DOCKER_EXE ?? (process.platform === 'win32'
     ? path.join(homedir(), 'AppData/Local/Programs/DockerDesktop/resources/bin/docker.exe') : 'docker');
   const context = process.platform === 'win32' ? 'desktop-linux' : 'default';
-  const env = { ...process.env, ...credentials };
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) =>
+    /^(PATH|SystemRoot|TEMP|TMP|USERPROFILE|HOME|APPDATA|LOCALAPPDATA|COMSPEC|DOCKER_CONFIG)$/i.test(name))),
+  ...Object.fromEntries(['POSTGRES_USER', 'POSTGRES_DB', 'POSTGRES_PORT', 'POSTGRES_PASSWORD', 'REDIS_PORT', 'REDIS_PASSWORD']
+    .map(name => [name, credentials[name]])) };
   const pathKey = Object.keys(env).find((key) => key.toLowerCase() === 'path') ?? 'PATH';
   if (path.isAbsolute(exe)) env[pathKey] = path.dirname(exe) + path.delimiter + (env[pathKey] ?? '');
   const redact = (text) => [credentials.POSTGRES_PASSWORD, credentials.REDIS_PASSWORD]
@@ -51,7 +54,7 @@ test('local infrastructure: configuration, health, connectivity and persistent r
     assert.ok(result.status === 0, redact(`Docker ${args[0]} failed: ${result.error?.message ?? ''} ${result.stderr}`));
     return result.stdout.trim();
   }
-  const composeArgs = ['compose', '--project-name', project, '--file', 'compose.yaml', '--env-file', '.env.infrastructure'];
+  const composeArgs = ['compose', '--project-name', project, '--file', 'compose.yaml'];
   const compose = (args, input) => docker([...composeArgs, ...args], input);
   const inspect = (id) => JSON.parse(docker(['inspect', id]))[0];
   const info = JSON.parse(docker(['context', 'inspect', context]))[0];

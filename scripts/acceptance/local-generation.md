@@ -81,10 +81,12 @@ For the recorded Groq acceptance conversation, run
 scoped launcher is running. Sign in in the isolated Edge window. The check
 compares the reconnect event and persisted reply without exporting a token.
 
-Build API, dispatcher and worker, then create the dedicated loopback stores
-once with `node scripts/runtime/local-infrastructure-bootstrap.mjs --offline`. The command refuses
-existing resources. An interrupted run before coverage initialization can
-resume with `--offline --resume` against the same verified Docker project.
+Build the API, dispatcher and worker, then select an explicit fixture profile:
+
+- `--profile=offline-generation` for the persistent offline acceptance stores.
+- `--profile=signed-generation` or `--profile=signed-generation-recovery` for a signed generation fixture or its separate recovery target. Set `FL_ACCEPTANCE_BOOTSTRAP_CONFIRM=create-isolated-generation-fixture` for either signed target.
+
+Pass the profile to `node scripts/runtime/local-infrastructure-bootstrap.mjs`. The command refuses existing resources. For an interrupted offline bootstrap before coverage initialization, rerun the same profile with `--resume`. The profile names select fixed local targets. Existing database names, ports and volume identities remain the same.
 
 Start the Clerk-enabled web at `http://127.0.0.1:3000`. Run
 `tests/clerk-session-browser.test.mjs --offline-bind-account` with the ignored
@@ -114,6 +116,18 @@ the launcher. Stop the three `fl-p9-offline-acceptance` project containers to
 retain state. A reset deletes only that project's volumes and its matching
 ignored manifests after verifying their identities and reviewing data retention.
 
+For routine automated acceptance, use the disposable `--live` tests below.
+Their per-run targets are isolated from the fixed interactive profiles. If a
+test is interrupted, use `npm.cmd run docker:status` followed by
+`npm.cmd run docker:cleanup:test` to remove eligible leftovers. The fixed
+offline and signed recovery profiles retain state for interactive inspection
+and restart proofs. Retire them only after reviewing their stored data and
+stopping their containers. Use the exact project name with
+`npm.cmd run docker:cleanup:legacy -- <project> --confirm`, then remove only the
+ignored manifests verified to belong to that project. Bootstrap recreates a
+fresh fixture target and its credentials. It does not replay earlier sessions,
+ideas or generated replies.
+
 ## Runtime configuration
 
 ### Groq Free evaluation
@@ -123,7 +137,7 @@ Console. Confirm Free in Billing, then open Limits and record RPM, RPD, TPM
 and TPD for each enabled GPT-OSS model. If Limits shows separate input and
 output TPM, include both and use the smallest of the displayed per-minute
 token ceilings as the conservative combined cap. Record the lower limits
-in ignored `.env.groq-free.local` as `FL_GROQ_ORG_PLAN=free` and
+in ignored `.env.test.local` as `FL_GROQ_ORG_PLAN=free` and
 `FL_GROQ_ORG_RPM`, `FL_GROQ_ORG_RPD`, `FL_GROQ_ORG_TPM`, `FL_GROQ_ORG_TPD`.
 Use one stable SHA-256 organization identifier in `FL_GROQ_ORGANIZATION_SCOPE`
 across models and restarts. Keep the key only in the existing ignored worker
@@ -205,11 +219,11 @@ on its separate local P9 submit/status configuration.
 
 ```powershell
 npm.cmd run build --workspace=@founders-lens/api --workspace=@founders-lens/dispatcher --workspace=@founders-lens/worker
-node --env-file=.env.p9-runtime.local apps/generation/local-generation-runtime.mjs
+node --env-file=.dev-local/acceptance/provider-runtime.env apps/generation/local-generation-runtime.mjs
 ```
 
 Verify the env file is ignored before placing any credentials in it
-(`git check-ignore .env.p9-runtime.local`). Use another existing ignored path
+(`git check-ignore .dev-local/acceptance/provider-runtime.env`). Use another existing ignored path
 if needed. The launcher starts the dispatcher and worker and exits on console
 interrupt or signed permission expiry. It never provisions data or renews a
 decision.
@@ -286,7 +300,7 @@ Set `FL_P9_ISOLATED=1` in both API and worker environments. This separately
 approved profile pins the primary to `127.0.0.1:55435/founders_lens_p9_local`
 and its independent authority to `127.0.0.1:55438/suppression_proof`. It
 requires its own authenticated genesis in the ignored files
-`.env.p9-primary.runtime.local` and `.env.p9-primary.operator.local`.
+`.dev-local/acceptance/isolated-generation.runtime.env` and `.dev-local/acceptance/isolated-generation.operator.env`.
 Keep the existing P6–P8 target separate.
 
 On that approved target, set `P6_OPERATOR_CONFIRM=approve-p9-isolated-runtime`
@@ -298,7 +312,7 @@ node --test-name-pattern '^P9 operator signs isolated runtime permissions$' test
 ```
 
 This verifies exact genesis, retained keys and authority inventory, then
-creates `.env.p9.decisions.local` with six five-minute permissions sharing
+creates `.dev-local/acceptance/generation-permissions.env` with six five-minute permissions sharing
 one recovery run. The API needs workspace read, conversation read, submit and
 status. The dispatcher and worker need dispatch and execute. Both need the
 pinned public key. The signer refuses to overwrite an existing file. Keep the
@@ -353,7 +367,7 @@ $env:FL_P9_REQUESTS_PER_MINUTE = '1'
 In the worker shell only, remove inherited `GROQ_API_KEY` and
 `P9_GEMINI_API_KEY`. Load a worker configuration with the existing restricted
 database, authority and Redis credentials and no Gemini key. The launcher
-reads `GROQ_API_KEY` directly from the ignored `.env.p9-groq-worker.local`
+reads `GROQ_API_KEY` directly from the ignored `.env.test.local`
 file. Do not pass that file to the API or web app. Set
 `FL_P9_LOCAL_RUNTIME=groq` and
 `FL_P9_GROQ_CONFIRM=approve-one-synthetic-invocation` only after explicit
