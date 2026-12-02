@@ -56,7 +56,22 @@ the signer or manual rollback tooling before successful cutover.
 
 ## Current deployment decision
 
-PR [#15](https://github.com/rohnn-afk/Founders-Lens/pull/15) is an open, undeployed candidate. Its paired API/web image pipeline remains the only candidate release coordinator; release switches remain off until its security and hosted acceptance gates pass. Do not sync the historical `render.yaml` or remove the current signer, image pipeline, or rollback tooling before confirming the live Render services and rollback dependencies.
+The paired API and authenticated web release at `e9d56c3a22561868b2ce0f5bda4b29251b902838` is the accepted standing-admission recovery baseline. Staging pushes run validation. Releases require an explicit staging dispatch. Paired activation is off during recovery verification.
+
+### Recovery evidence and retirement gate
+
+The [baseline release](https://github.com/rohnn-afk/Founders-Lens/actions/runs/46828610404) passed fresh container startup, liveness, readiness, anonymous API denial and hosted OpenAPI checks. The owner verified sign-in, ideas retrieval, refresh, sign-out, signed-out redirection and re-authentication. The [protected live identity check](https://github.com/rohnn-afk/Founders-Lens/actions/runs/46830024650) confirmed standing admission and the exact image pair. The Windows signer task was idle during the subsequent healthy public probes.
+
+| Service | Live deploy ID at verification | GHCR digest | Linux amd64 manifest digest |
+|---|---|---|---|
+| API | `dep-dc7s4buq1p3s73ehc6bg` | `sha256:9488ef2adee130e46d52541a84dd18096a8f3a3eb1ffaaf7e7eb58d4316299c9` | `sha256:b9208b0cd5dc6c0c24ce77024666526286832b352f009f5825887d54f3e44c2a` |
+| Web | `dep-dc7s4kl9fdbs73c6fve0` | `sha256:5e295c47ea4d833967ca3d5ab4df216173b87f07f8fb4975444d3808d2b4187e` | `sha256:684a32b030037873352bbec66089bdb091e6501036821452c96bc984cfd25a5d` |
+
+Retain the release manifest and the matching private standing configuration with the existing recovery evidence. The previous signed-admission release had an expired mailbox and is unsuitable as a healthy recovery target.
+
+Recovery acceptance is pending. Record actual Render spin-down before probing idle wake. For the same-image restart drill, restart the API from its current deploy, confirm identity, readiness and anonymous denial, then restart the web and verify its identity and readiness. Repeat the signed-in workspace check with the designated account. Preserve the baseline pair throughout the drill.
+
+After this evidence passes, remove the hosted-only signer entry points and service definition, signing and renewal scripts, unused signed staging composition, manual API deploy command and their dedicated tests. Reconcile the disposable mailbox test caller before removing the mailbox provisioning SQL. Verify no active Render Blueprint or hook depends on the historical source configuration. Shared local recovery clearance and independent privacy authority remain active. Hosted resource, secret and privilege removal requires separate approval.
 
 The [staging release decision](Docs/lld/09-implementation-strategy/staging-release-decision.md) binds the current OpenSSL assessment to the exact candidate and CI evidence. It records a hold, not an exception or release approval.
 
