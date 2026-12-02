@@ -69,7 +69,9 @@ The [baseline release](https://github.com/rohnn-afk/Founders-Lens/actions/runs/4
 
 Retain the release manifest and the matching private standing configuration with the existing recovery evidence. The previous signed-admission release had an expired mailbox and is unsuitable as a healthy recovery target.
 
-Recovery acceptance is pending. Record actual Render spin-down before probing idle wake. For the same-image restart drill, restart the API from its current deploy, confirm identity, readiness and anonymous denial, then restart the web and verify its identity and readiness. Repeat the signed-in workspace check with the designated account. Preserve the baseline pair throughout the drill.
+Same-image restart recovery passed on 2026-12-02. After the owner restarted both services, the [protected preflight](https://github.com/rohnn-afk/Founders-Lens/actions/runs/46833337745) confirmed the same live deploy IDs, image references, Linux amd64 digests and standing read-only admission. Public probes returned HTTP 200 for both services' liveness and readiness and HTTP 401 for anonymous ideas access. The local Windows signer task was Ready and idle during the checks.
+
+Idle wake remains unverified. Record actual Render spin-down before probing idle wake. Repeat the signed-in workspace check with the designated account after recovery. Preserve the baseline pair and keep legacy tooling until the remaining checks pass.
 
 After this evidence passes, remove the hosted-only signer entry points and service definition, signing and renewal scripts, unused signed staging composition, manual API deploy command and their dedicated tests. Reconcile the disposable mailbox test caller before removing the mailbox provisioning SQL. Verify no active Render Blueprint or hook depends on the historical source configuration. Shared local recovery clearance and independent privacy authority remain active. Hosted resource, secret and privilege removal requires separate approval.
 
