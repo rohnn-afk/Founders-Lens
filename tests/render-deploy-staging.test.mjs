@@ -90,3 +90,22 @@ test('rejects an incompatible web revision before either deployment', async () =
     transport(calls)), /artifact configuration/);
   assert.equal(calls.filter(c => c.method === 'POST').length, 0);
 });
+
+test('manual preflight inspects both services and reports safe live identities without deploying', async () => {
+  const calls = [], reports = [];
+  const request = transport(calls, { service: { name: 'untrusted-provider-data' },
+    history: [{ deploy: { id: 'dep-previous', status: 'live', image: { ref: reference, sha: platform } } }] });
+  await assert.rejects(deployStaging({ ...env, GITHUB_EVENT_NAME: 'workflow_dispatch' }, undefined, request,
+    async () => {}, message => reports.push(JSON.parse(message)), true), /preflight rejected/);
+  assert.ok(calls.every(c => c.method === 'GET'));
+  assert.equal(reports[0].fields.name, false);
+  assert.deepEqual(reports[0].live, { id: 'dep-previous', reference, digest: platform });
+  assert.equal(reports.at(-1).service, 'web');
+  assert.equal(JSON.stringify(reports).includes('untrusted-provider-data'), false);
+});
+
+test('preflight-only rejects push events before accessing Render', async () => {
+  const calls = [];
+  await assert.rejects(deployStaging(env, undefined, transport(calls), async () => {}, () => {}, true), /Check staging ref/);
+  assert.equal(calls.length, 0);
+});
