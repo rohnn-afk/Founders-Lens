@@ -5,6 +5,11 @@ on:
   push:
     branches: [main, staging]
   workflow_dispatch:
+    inputs:
+      preflight_only:
+        description: Inspect staging Render configuration without building, publishing, or deploying
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -14,7 +19,28 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/staging' }}
 
 jobs:
+  render-preflight:
+    name: Inspect Render staging preflight
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/staging' && inputs.preflight_only
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: staging
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version-file: .node-version
+      - name: Verify both service configurations and record live image identities
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_STAGING_API_SERVICE_ID: ${{ vars.RENDER_STAGING_API_SERVICE_ID }}
+          RENDER_STAGING_WEB_SERVICE_ID: ${{ vars.RENDER_STAGING_WEB_SERVICE_ID }}
+        run: node scripts/deployment/render-deploy-staging.mjs --preflight-only
+
   validate:
+    if: github.event_name != 'workflow_dispatch' || !inputs.preflight_only
     name: Build and test
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -59,6 +85,7 @@ jobs:
         run: node tests/m05-local-generation.test.mjs --live
 
   security:
+    if: github.event_name != 'workflow_dispatch' || !inputs.preflight_only
     name: Secret and dependency checks
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -87,6 +114,7 @@ jobs:
             "$RUNNER_TEMP/gitleaks" git --redact=100 --no-banner --log-opts="$BASE..HEAD" .
           fi
   image:
+    if: github.event_name != 'workflow_dispatch' || !inputs.preflight_only
     name: Build, smoke-test and scan API and web images
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -155,7 +183,7 @@ jobs:
 
   release:
     name: Publish and deploy staging workspace
-    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/staging' && vars.FL_STAGING_RELEASE_ENABLED == 'true' && vars.FL_STAGING_SYNTHETIC_DATA_VERIFIED == 'true'
+    if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.preflight_only)) && github.ref == 'refs/heads/staging' && vars.FL_STAGING_RELEASE_ENABLED == 'true' && vars.FL_STAGING_SYNTHETIC_DATA_VERIFIED == 'true'
     needs: [validate, security, image]
     runs-on: ubuntu-latest
     timeout-minutes: 40
