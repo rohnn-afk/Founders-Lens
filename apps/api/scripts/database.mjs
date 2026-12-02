@@ -31,7 +31,7 @@ export const localMigrationChecksumMatches = (step, checksum) => checksum === st
   historicalLocalChecksums.get(step.name) === checksum;
 
 export async function settings(readSettingsFile = readFile) {
-  const values = parseEnv(await readSettingsFile(path.join(root, '.env.database'), 'utf8'));
+  const values = parseEnv(await readSettingsFile(path.join(root, '.env.operator.local'), 'utf8'));
   const keys = ['MIGRATION_DATABASE_URL', 'TEST_MIGRATION_DATABASE_URL', 'SHADOW_DATABASE_URL', 'DATABASE_URL', 'TEST_DATABASE_URL'];
   const targets = [databases[0], databases[1], databases[2], databases[0], databases[1]];
   for (const [index, key] of keys.entries()) {
@@ -49,7 +49,7 @@ export async function settings(readSettingsFile = readFile) {
     new URL(values.DATABASE_URL).password === new URL(values.MIGRATION_DATABASE_URL).password) {
     throw new Error('Role credentials must be consistent and separate');
   }
-  return values;
+  return Object.fromEntries(keys.map(key => [key, values[key]]));
 }
 
 export function connection(url) {
@@ -102,7 +102,7 @@ export async function reviewedMigration() {
 }
 
 async function adminConnection() {
-  const env = parseEnv(await readFile(path.join(root, '.env.infrastructure'), 'utf8'));
+  const env = parseEnv(await readFile(path.join(root, '.env.operator.local'), 'utf8'));
   if (env.POSTGRES_USER !== 'founders_lens_local' || env.POSTGRES_DB !== 'founders_lens_local' ||
     env.POSTGRES_PORT !== '55432' || !/^[a-f0-9]{64}$/.test(env.POSTGRES_PASSWORD ?? '')) {
     throw new Error('Unexpected infrastructure target');
@@ -117,9 +117,10 @@ async function inventory(client) {
   return { roles: roleRows, databases: dbRows };
 }
 
-async function prismaDeploy(values, url) {
-  const env = { ...process.env, ...values, MIGRATION_DATABASE_URL: url, CHECKPOINT_DISABLE: '1' };
-  delete env.DEBUG;
+async function prismaDeploy(url) {
+  const base = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA']
+    .filter(name => process.env[name]).map(name => [name, process.env[name]]));
+  const env = { ...base, MIGRATION_DATABASE_URL: url, CHECKPOINT_DISABLE: '1' };
   const result = await new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy', '--config', 'prisma.config.mjs'],
       { cwd: root, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -220,7 +221,7 @@ async function migrate(current, values, migration) {
     } finally { await client.end(); }
   }
   for (const key of ['MIGRATION_DATABASE_URL', 'TEST_MIGRATION_DATABASE_URL']) {
-    await prismaDeploy(values, values[key]);
+    await prismaDeploy(values[key]);
     const client = connection(values[key]);
     await client.connect();
     try { await client.query(await readFile(path.join(root, 'apps/api/prisma/privileges.sql'), 'utf8')); }

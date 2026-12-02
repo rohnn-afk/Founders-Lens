@@ -1,13 +1,13 @@
 # Local synthetic-data infrastructure only; no application schema or jobs.
-# Use --env-file .env.infrastructure. Never print resolved config with secrets.
+# The opt-in integration runner passes only the Compose settings from .env.operator.local.
 name: founders-lens-local
 
 services:
   postgres:
     image: docker.io/library/postgres:17.12-bookworm@sha256:40865bc877a289da75963d97d72b59633f639fc5af7a4e856bfa3714cae5b536
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env.infrastructure}
-      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env.infrastructure}
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env.operator.local}
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env.operator.local}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set a random development POSTGRES_PASSWORD}
       POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
     ports:

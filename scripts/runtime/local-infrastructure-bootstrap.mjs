@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseEnv } from 'node:util';
@@ -13,14 +13,17 @@ import { p9AcceptanceTarget, p9RecheckTarget, p9OfflineTarget, devLocalTarget } 
 import { createSuppressionLedger } from '../../apps/api/dist/security/suppression-ledger.js';
 import { DOCKER_PROJECTS } from '../development/docker-projects.mjs';
 
+import { devConfigFiles } from '../development/local-config.mjs';
+
 const recheck = process.env.FL_P9_CEDAR_ACCEPTANCE === '2';
 const dev = process.argv.includes('--dev');
 const offline = process.argv.includes('--offline') || dev;
 const resume = offline && process.argv.includes('--resume');
 const target = dev ? devLocalTarget : offline ? p9OfflineTarget : recheck ? p9RecheckTarget : p9AcceptanceTarget;
 const project = dev ? DOCKER_PROJECTS.daily : offline ? 'fl-p9-offline-acceptance' : recheck ? 'fl-p9-cedar-recheck' : DOCKER_PROJECTS.acceptance;
-const root = dev ? '.env.dev-local-' : offline ? '.env.p9-offline-' : recheck ? '.env.p9-cedar-recheck-' : '.env.p9-cedar-';
-const files = [root + 'primary.operator.local', root + 'primary.runtime.local', root + 'api.local', root + 'worker.local'];
+const root = offline ? '.env.p9-offline-' : recheck ? '.env.p9-cedar-recheck-' : '.env.p9-cedar-';
+const files = dev ? [devConfigFiles.operator, devConfigFiles.runtime, devConfigFiles.worker]
+  : [root + 'primary.operator.local', root + 'primary.runtime.local', root + 'api.local', root + 'worker.local'];
 const roles = {
   fl_p6_workspace: 'FL_P6_WORKSPACE_PASSWORD', fl_p6_provision: 'FL_P6_PROVISION_PASSWORD',
   fl_p8_conversations: 'FL_P8_CONVERSATIONS_PASSWORD', fl_p9_submit: 'FL_P9_SUBMIT_PASSWORD',
@@ -70,6 +73,7 @@ try {
     'Local bootstrap authorization required');
   assert.ok([undefined, '1', '2'].includes(process.env.FL_P9_CEDAR_ACCEPTANCE), 'Invalid Cedar profile');
   step('ignored local manifest audit');
+  if (dev) await mkdir('.dev-local/config', { recursive: true, mode: 0o700 });
   for (const [index, file] of files.entries()) {
     assert.ok(existsSync(file) === (resume && index === 0) && spawnSync('git', ['check-ignore', '-q', '--', file]).status === 0,
       'Cedar local configuration already exists or is not ignored');
@@ -188,8 +192,8 @@ try {
     ...(offline && { FL_P7_IDEA_CREATE_PASSWORD: env.FL_P7_IDEA_CREATE_PASSWORD, FL_IDEA_EDIT_PASSWORD: env.FL_IDEA_EDIT_PASSWORD }) };
   await save(files[1], { ...api, FL_P6_GENESIS: Buffer.from(JSON.stringify({ record,
     integrity: mac(env.FL_P6_GENESIS_KEY, ['p6-fresh-genesis-v1', record]) })).toString('base64url') });
-  await save(files[2], api);
-  await save(files[3], { ...shared, FL_P9_RETAINED_VERSIONS: '1', FL_P9_REDIS_URL: redisUrl,
+  if (!dev) await save(files[2], api);
+  await save(files[dev ? 2 : 3], { ...shared, FL_P9_RETAINED_VERSIONS: '1', FL_P9_REDIS_URL: redisUrl,
     FL_P9_AUTHORITY_DATABASE_URL: pgUrl(target.authorityPort, 'suppression_proof', 'ledger_reader', env.FL_SUPPRESSION_READER_PASSWORD),
     FL_P9_DISPATCH_DATABASE_URL: pgUrl(target.primaryPort, target.database, 'fl_p9_dispatch', env.FL_P9_DISPATCH_PASSWORD),
     FL_P9_VERIFIER_DATABASE_URL: pgUrl(target.primaryPort, target.database, 'fl_p9_context_verifier', env.FL_P9_VERIFIER_PASSWORD),
