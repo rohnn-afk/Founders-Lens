@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { parseEnv } from 'node:util';
 import test from 'node:test';
 import { Pool } from 'pg';
@@ -15,7 +15,7 @@ const resume = process.argv.includes('--p6-resume-verified-bootstrap');
 const verify = process.argv.includes('--p6-local-verify');
 const migration = '0001_approved_baseline';
 const migrationFile = 'apps/api/prisma/migrations/' + migration + '/migration.sql';
-const runtimeFile = '.env.p6.runtime.local';
+const runtimeFile = '.dev-local/acceptance/workspace.runtime.env';
 const image = 'docker.io/library/postgres:17.12-bookworm@sha256:40865bc877a289da75963d97d72b59633f639fc5af7a4e856bfa3714cae5b536';
 const denied = { code: '42501' };
 
@@ -180,6 +180,7 @@ test('P6 persistent genesis and restricted roles', { skip: !bootstrap && !verify
       'FL_P6_AUTHORITY_EPOCH=' + epoch, 'FL_P6_AUTHORITY_NAMESPACE=' + namespace,
       'FL_P6_GENESIS=' + Buffer.from(JSON.stringify(provenance)).toString('base64url'), ''
     ].join('\n');
+    await mkdir('.dev-local/acceptance', { recursive: true, mode: 0o700 });
     await writeFile(runtimeFile, runtimeEnv, { flag: 'wx', mode: 0o600 });
   } else {
     const local = parseEnv(await readFile(runtimeFile, 'utf8'));

@@ -28,6 +28,6 @@ Staging documents its health probes and five workspace reads after the staging c
 
 The daily profile uses only the isolated `fl-dev-local` project and deterministic offline generation. It does not enable Groq, Gemini, hosted writes or staging activation. Other local acceptance commands documented in `scripts/acceptance/local-generation.md` are purpose-specific and are not required for routine development.
 
-With the standard P6 operator environment loaded, run `node tests/clerk-session-browser.test.mjs --prepare-idea-editor` with `P6_OPERATOR_CONFIRM=prepare-local-idea-editor`. Then run the same script with `--sign-idea-edit` and `P6_OPERATOR_CONFIRM=approve-local-idea-edit`. Load `.env.idea-editor.local` and `.env.idea-edit.decision.local` into the local API with `FL_IDEA_EDIT=1`.
+With the standard P6 operator environment loaded, run `node tests/clerk-session-browser.test.mjs --prepare-idea-editor` with `P6_OPERATOR_CONFIRM=prepare-local-idea-editor`. Then run the same script with `--sign-idea-edit` and `P6_OPERATOR_CONFIRM=approve-local-idea-edit`. Load `.dev-local/acceptance/idea-edit-writer.env` and `.dev-local/acceptance/idea-edit-permission.env` into the local API with `FL_IDEA_EDIT=1`.
 
 When adding a runtime operation, register it through `documentedRoute`, add its contract in `src/documentation/specification.ts`, and mount its router with `mountDocumentedRouter` when composing a workspace. Reuse the runtime Zod contracts and update the route-coverage fixtures in `tests/openapi.test.mjs`.

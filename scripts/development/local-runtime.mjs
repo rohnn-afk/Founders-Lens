@@ -167,9 +167,9 @@ async function start() {
   await run(process.execPath, [npmCli, 'run', 'db:generate'], base);
   await run(process.execPath, [npmCli, 'run', 'build', '--workspace=@founders-lens/api'], base);
   if (!existsSync(devConfigFiles.operator)) {
-    await run(process.execPath, ['scripts/runtime/local-infrastructure-bootstrap.mjs', '--dev'], env);
+    await run(process.execPath, ['scripts/runtime/local-infrastructure-bootstrap.mjs', '--profile=development'], env);
   } else if (!devManifestFiles.every(existsSync)) {
-    await run(process.execPath, ['scripts/runtime/local-infrastructure-bootstrap.mjs', '--dev', '--resume'], env);
+    await run(process.execPath, ['scripts/runtime/local-infrastructure-bootstrap.mjs', '--profile=development', '--resume'], env);
   }
   const config = await loadDevConfig();
   startDaily(config.operator);

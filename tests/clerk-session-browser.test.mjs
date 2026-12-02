@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -38,6 +38,7 @@ const groqSseLive = process.argv.includes('--groq-sse-browser-live');
 const modes = [browserLive, reverificationLive, p6Bind, offlineBind, p6Sign, p7Sign, p7Prepare, ideaEditPrepare, ideaEditSign, workspaceCreateLive,
   p8Prepare, p8Sign, p8Live, p9Sign, p9Bind, p9SecondBind, p9CedarBind, p9CedarReadiness, p9Diagnose, groqSseLive];
 const interactiveMode = modes.some(Boolean);
+if (interactiveMode) await mkdir('.dev-local/acceptance', { recursive: true, mode: 0o700 });
 if (modes.filter(Boolean).length > 1) throw new Error('Select exactly one Clerk test mode.');
 
 test('local operator prepares and signs idea edit admission', {
@@ -51,7 +52,7 @@ test('local operator prepares and signs idea edit admission', {
   }
   const { FL_IDEA_EDIT_DECISION } = await signIdeaEditClearance(context, process.env.P6_OPERATOR_PRIVATE_KEY_FILE,
     process.env.P6_OPERATOR_PUBLIC_KEY_FILE, process.env.P6_OPERATOR_CONFIRM);
-  await writeFile('.env.idea-edit.decision.local', `FL_IDEA_EDIT_DECISION='${FL_IDEA_EDIT_DECISION}'\n`, { flag: 'wx', mode: 0o600 });
+  await writeFile('.dev-local/acceptance/idea-edit-permission.env', `FL_IDEA_EDIT_DECISION='${FL_IDEA_EDIT_DECISION}'\n`, { flag: 'wx', mode: 0o600 });
 });
 
 test('P9 operator signs isolated runtime permissions', { skip: !p9Sign, timeout: 25_000 }, async t => {
@@ -62,7 +63,7 @@ test('P9 operator signs isolated runtime permissions', { skip: !p9Sign, timeout:
   const recheck = process.env.FL_P9_CEDAR_ACCEPTANCE === '2';
   const values = await signP9Clearances(await p6Operator(t, { isolated: true, cedar, recheck }),
     process.env.P6_OPERATOR_PRIVATE_KEY_FILE, process.env.P6_OPERATOR_PUBLIC_KEY_FILE, process.env.P6_OPERATOR_CONFIRM);
-  await writeFile(recheck ? '.env.p9-cedar-recheck.decisions.local' : cedar ? '.env.p9-cedar.decisions.local' : '.env.p9.decisions.local',
+  await writeFile(recheck ? '.dev-local/acceptance/signed-generation-recovery-permissions.env' : cedar ? '.dev-local/acceptance/signed-generation-permissions.env' : '.dev-local/acceptance/generation-permissions.env',
     Object.entries(values).map(([key, value]) => `${key}='${value}'`).join('\n') + '\n',
     { flag: 'wx', mode: 0o600 });
 });
@@ -76,7 +77,7 @@ test('P8 operator signs conversation permissions', { skip: !p8Sign, timeout: 25_
   const { p6Operator, signP8Clearances } = await import('./fixtures/p6-local-operator.mjs');
   const values = await signP8Clearances(await p6Operator(t), process.env.P6_OPERATOR_PRIVATE_KEY_FILE,
     process.env.P6_OPERATOR_PUBLIC_KEY_FILE, process.env.P6_OPERATOR_CONFIRM);
-  await writeFile('.env.p8.decisions.local', Object.entries(values).map(([key,value]) => `${key}='${value}'`).join('\n') + '\n',
+  await writeFile('.dev-local/acceptance/conversation-permissions.env', Object.entries(values).map(([key,value]) => `${key}='${value}'`).join('\n') + '\n',
     { flag: 'wx', mode: 0o600 });
 });
 
@@ -247,7 +248,7 @@ test(p7Sign ? 'P7 operator signs idea creation clearance' : 'P6 operator signs l
   const context = await p6Operator(t);
   const values = await signP6Clearance(context, process.env.P6_OPERATOR_PRIVATE_KEY_FILE,
     process.env.P6_OPERATOR_PUBLIC_KEY_FILE, process.env.P6_OPERATOR_CONFIRM, p7Sign);
-  await writeFile(p7Sign ? '.env.p7.decision.local' : '.env.p6.decision.local', Object.entries(values)
+  await writeFile(p7Sign ? '.dev-local/acceptance/idea-create-permission.env' : '.dev-local/acceptance/workspace-permission.env', Object.entries(values)
     .map(([key, value]) => `${key}='${value}'`).join('\n') + '\n', { flag: 'wx', mode: 0o600 });
 });
 
@@ -270,7 +271,7 @@ test(p9CedarReadiness ? 'P9 Cedar Desk read-only browser readiness' : p9Diagnose
   if (p9CedarBind) assert.ok(['1', '2'].includes(env.FL_P9_CEDAR_ACCEPTANCE), 'Cedar binding requires the dedicated target');
   if (p9CedarReadiness) assert.equal(env.FL_P9_CEDAR_ACCEPTANCE, '2', 'Cedar readiness requires the recheck target');
   const cedarTarget = p9CedarBind || p9CedarReadiness;
-  const expectedSubject = cedarTarget ? parseEnv(await readFile('.env.p9-second-bind.local', 'utf8')).FL_P9_SECOND_CLERK_TEST_USER_ID
+  const expectedSubject = cedarTarget ? parseEnv(await readFile('.dev-local/acceptance/secondary-test-identity.env', 'utf8')).FL_P9_SECOND_CLERK_TEST_USER_ID
     : p9Diagnose ? env.FL_P9_SECOND_CLERK_TEST_USER_ID : second ? second.secondBindingSubject(env)
     : p9Bind ? env.FL_P9_CLERK_TEST_USER_ID : env.CLERK_TEST_USER_ID;
   if (p9CedarBind) assert.equal(env.FL_P9_CEDAR_BIND_CONFIRM, 'approve-p9-cedar-desk-binding');
@@ -375,10 +376,10 @@ test(p9CedarReadiness ? 'P9 Cedar Desk read-only browser readiness' : p9Diagnose
     const scope = await readScope();
     await context.verify();
     const values = `FL_P9_SYNTHETIC_ACCOUNT=${scope.account}\nFL_P9_SYNTHETIC_CONVERSATION=${scope.conversation}\nFL_P9_SYNTHETIC_TEXT_SHA256=${sha}\n`;
-    try { await writeFile('.env.p9-scope.local', values, { flag: 'wx', mode: 0o600 }); }
+    try { await writeFile('.dev-local/acceptance/generation-scope.env', values, { flag: 'wx', mode: 0o600 }); }
     catch (error) {
       if (error?.code !== 'EEXIST') throw error;
-      assert.ok(await readFile('.env.p9-scope.local', 'utf8') === values, 'Existing scope file differs');
+      assert.ok(await readFile('.dev-local/acceptance/generation-scope.env', 'utf8') === values, 'Existing scope file differs');
     }
     console.info('P9 binding verified. Accounts 1, ideas 1, conversations 1, messages 0, attempts 0.');
     return;
@@ -431,7 +432,7 @@ async function verifyCedarRecheckBrowser(t, context, evaluate, origin, identity)
   const { localWorkspaceComposition } = await import('../apps/api/dist/workspace/local-composition.js');
   const load = async file => parseEnv(await readFile(file, 'utf8'));
   const { readSecondScope } = await import('./fixtures/p9-second-binding.mjs');
-  const scope = await load('.env.p9-cedar-recheck-scope.local');
+  const scope = await load('.dev-local/acceptance/signed-generation-recovery-scope.env');
   const [digest] = context.subjectKeys.derive(identity.instanceId, identity.subject);
   const owned = await readSecondScope(context.primary, identity, digest, { title: 'Cedar Desk' });
   assert.ok(owned?.account === scope.FL_P9_SYNTHETIC_ACCOUNT &&
@@ -440,8 +441,8 @@ async function verifyCedarRecheckBrowser(t, context, evaluate, origin, identity)
   const decisions = await signP9Clearances(context, join(dir, 'operator-ed25519-private.pem'),
     join(dir, 'operator-ed25519-public.pem'), 'approve-p9-isolated-runtime');
   const local = await localWorkspaceComposition({
-    ...await load('apps/web/.env.local'), ...await load('.env.p9-cedar-recheck-api.local'),
-    ...await load('.env.p9-cedar-recheck-defaults.local'),
+    ...await (await import('../scripts/development/local-config.mjs')).loadDevelopmentClerk(), ...await load('.dev-local/acceptance/signed-generation-recovery.api.env'),
+    ...await load('.dev-local/acceptance/signed-generation-recovery-defaults.env'),
     FL_P6_OPERATOR_PUBLIC_KEY: decisions.FL_P6_OPERATOR_PUBLIC_KEY,
     FL_P6_RECOVERY_DECISION: decisions.FL_P6_RECOVERY_DECISION, FL_P8_READ_DECISION: decisions.FL_P8_READ_DECISION,
     FL_P6_CURSOR_KEY: randomBytes(32).toString('hex'), FL_P6_READ_ONLY: '1', FL_P8_CONVERSATIONS: '1', FL_P9_SUBMIT: '0'

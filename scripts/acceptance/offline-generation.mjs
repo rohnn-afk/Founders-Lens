@@ -45,8 +45,10 @@ try {
   }
   const secretInput = await loadDevelopmentClerk();
   const target = dev ? devLocalTarget : p9OfflineTarget;
-  const local = await manifest(dev ? devConfigFiles.runtime : '.env.p9-offline-api.local');
-  const worker = await manifest(dev ? devConfigFiles.worker : '.env.p9-offline-worker.local');
+  const local = await manifest(dev ? devConfigFiles.runtime : '.dev-local/acceptance/offline-generation.runtime.env');
+  // The signed genesis is for the operator's target checks, not API input.
+  delete local.FL_P6_GENESIS;
+  const worker = await manifest(dev ? devConfigFiles.worker : '.dev-local/acceptance/offline-generation.worker.env');
   assert.ok(!dev || process.env.FL_DEV_LOCAL_BOOTSTRAP === '1', 'Development runtime authorization required');
   const context = await p6Operator({ after: fn => cleanup.push(fn) }, { isolated: true, offline: true, dev });
   if (dev) {

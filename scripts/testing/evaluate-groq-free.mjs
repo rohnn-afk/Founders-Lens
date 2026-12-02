@@ -35,7 +35,7 @@ async function main() {
       if (process.env.FL_DEPLOYMENT !== undefined || process.env.NODE_ENV === 'production') throw new Error('Local evaluation required');
       const operator = parseEnv(await read('.env.test.local'));
       const policy = freeGroqPolicy({ ...operator, FL_P9_ISOLATED: '1' });
-      const broker = new URL(parseEnv(await read('.env.p9-offline-worker.local')).FL_P9_REDIS_URL);
+      const broker = new URL(parseEnv(await read('.dev-local/acceptance/offline-generation.worker.env')).FL_P9_REDIS_URL);
       if (broker.protocol !== 'redis:' || broker.hostname !== '127.0.0.1' || broker.port !== '56385' ||
         broker.pathname !== '/0' || broker.username || !broker.password || broker.hash || broker.search) {
         throw new Error('Approved isolated Redis required');

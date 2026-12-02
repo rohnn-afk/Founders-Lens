@@ -15,15 +15,23 @@ import { DOCKER_PROJECTS } from '../development/docker-projects.mjs';
 
 import { devConfigFiles } from '../development/local-config.mjs';
 
-const recheck = process.env.FL_P9_CEDAR_ACCEPTANCE === '2';
-const dev = process.argv.includes('--dev');
-const offline = process.argv.includes('--offline') || dev;
+const profiles = new Map([
+  ['--profile=development', { target: devLocalTarget, project: DOCKER_PROJECTS.daily }],
+  ['--profile=offline-generation', { target: p9OfflineTarget, project: 'fl-p9-offline-acceptance' }],
+  ['--profile=signed-generation', { target: p9AcceptanceTarget, project: DOCKER_PROJECTS.acceptance }],
+  ['--profile=signed-generation-recovery', { target: p9RecheckTarget, project: 'fl-p9-cedar-recheck' }]
+]);
+const selected = process.argv.slice(2).filter(arg => profiles.has(arg));
+const profile = selected[0];
+const dev = profile === '--profile=development';
+const offline = dev || profile === '--profile=offline-generation';
+const recheck = profile === '--profile=signed-generation-recovery';
 const resume = offline && process.argv.includes('--resume');
-const target = dev ? devLocalTarget : offline ? p9OfflineTarget : recheck ? p9RecheckTarget : p9AcceptanceTarget;
-const project = dev ? DOCKER_PROJECTS.daily : offline ? 'fl-p9-offline-acceptance' : recheck ? 'fl-p9-cedar-recheck' : DOCKER_PROJECTS.acceptance;
-const root = offline ? '.env.p9-offline-' : recheck ? '.env.p9-cedar-recheck-' : '.env.p9-cedar-';
-const files = dev ? [devConfigFiles.operator, devConfigFiles.runtime, devConfigFiles.worker]
-  : [root + 'primary.operator.local', root + 'primary.runtime.local', root + 'api.local', root + 'worker.local'];
+const { target, project } = profiles.get(profile) ?? {};
+const root = '.dev-local/acceptance/' + profile?.slice('--profile='.length);
+const files = dev ? Object.values(devConfigFiles)
+  : (offline ? ['operator', 'runtime', 'worker'] : ['operator', 'runtime', 'api', 'worker'])
+    .map(role => root + '.' + role + '.env');
 const roles = {
   fl_p6_workspace: 'FL_P6_WORKSPACE_PASSWORD', fl_p6_provision: 'FL_P6_PROVISION_PASSWORD',
   fl_p8_conversations: 'FL_P8_CONVERSATIONS_PASSWORD', fl_p9_submit: 'FL_P9_SUBMIT_PASSWORD',
@@ -34,7 +42,7 @@ if (offline) Object.assign(roles, { fl_p7_idea_create: 'FL_P7_IDEA_CREATE_PASSWO
 const fresh = () => randomBytes(32).toString('hex');
 const docker = (args, env = process.env, input) => {
   const command = spawnSync('docker', ['--context', 'desktop-linux', ...args], { env, input, encoding: 'utf8', timeout: 90_000 });
-  assert.ok(command.status === 0, 'Cedar Docker command failed');
+  assert.ok(command.status === 0, 'Fixture Docker command failed');
   return command.stdout.trim();
 };
 const save = (path, values) => writeFile(path, Object.entries(values).map(([key, value]) => `${key}=${value}`).join('\n') + '\n',
@@ -58,7 +66,7 @@ async function waitForStore(pool) {
     if (id) return id;
     await sleep(1000);
   }
-  throw new Error('Cedar database did not become ready');
+  throw new Error('Fixture database did not become ready');
 }
 
 const pools = [];
@@ -66,14 +74,15 @@ let redis;
 let phase = 'authorization';
 const step = value => { phase = value; };
 try {
+  assert.ok(selected.length === 1 && process.argv.slice(2).every(arg => profiles.has(arg) || arg === '--resume') &&
+    (!process.argv.includes('--resume') || offline), 'Select one local fixture profile');
   assert.ok(process.env.NODE_ENV !== 'production' && process.env.FL_DEPLOYMENT === undefined &&
     (!dev || process.env.FL_DEV_LOCAL_BOOTSTRAP === '1') &&
-    (offline ? process.env.FL_P9_CEDAR_ACCEPTANCE === undefined :
-      process.env.FL_P9_CEDAR_BOOTSTRAP_CONFIRM === 'create-one-disposable-cedar-target'),
+    process.env.FL_P9_CEDAR_ACCEPTANCE === undefined &&
+    (offline || process.env.FL_ACCEPTANCE_BOOTSTRAP_CONFIRM === 'create-isolated-generation-fixture'),
     'Local bootstrap authorization required');
-  assert.ok([undefined, '1', '2'].includes(process.env.FL_P9_CEDAR_ACCEPTANCE), 'Invalid Cedar profile');
   step('ignored local manifest audit');
-  if (dev) await mkdir('.dev-local/config', { recursive: true, mode: 0o700 });
+  await mkdir(dev ? '.dev-local/config' : '.dev-local/acceptance', { recursive: true, mode: 0o700 });
   for (const [index, file] of files.entries()) {
     assert.ok(existsSync(file) === (resume && index === 0) && spawnSync('git', ['check-ignore', '-q', '--', file]).status === 0,
       'Cedar local configuration already exists or is not ignored');
@@ -88,8 +97,8 @@ try {
     await Promise.all([target.primaryPort, target.authorityPort, target.redisPort].map(verifyPort));
   }
   step('historical cluster identity audit');
-  const historicalFiles = dev ? ['.env.p6.runtime.local', '.env.p9-offline-primary.runtime.local'] : offline ? ['.env.p6.runtime.local'] :
-    ['.env.p9-primary.runtime.local', ...(recheck ? ['.env.p9-cedar-primary.runtime.local'] : [])];
+  const historicalFiles = dev ? ['.dev-local/acceptance/workspace.runtime.env', '.dev-local/acceptance/offline-generation.runtime.env'] : offline ? ['.dev-local/acceptance/workspace.runtime.env'] :
+    ['.dev-local/acceptance/isolated-generation.runtime.env', ...(recheck ? ['.dev-local/acceptance/signed-generation.runtime.env'] : [])];
   const historicalClusters = new Set();
   for (const file of historicalFiles.filter(existsSync)) {
     const priorEnv = parseEnv(await readFile(file, 'utf8'));
@@ -150,7 +159,7 @@ try {
   const migration = spawnSync(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy', '--config', 'prisma.config.mjs'],
     { env: { ...process.env, SHADOW_DATABASE_URL: '', MIGRATION_DATABASE_URL: pgUrl(target.primaryPort, target.database, 'postgres',
       env.FL_P6_PRIMARY_ADMIN_PASSWORD) }, stdio: 'ignore', timeout: 60_000 });
-  assert.ok(migration.status === 0, 'Cedar migrations did not apply');
+  assert.ok(migration.status === 0, 'Fixture migrations did not apply');
   step('restricted role and grant setup');
   for (const [role, name] of Object.entries(roles)) {
     if (resume && (await primary.query('SELECT 1 FROM pg_roles WHERE rolname=$1', [role])).rowCount) continue;
@@ -192,8 +201,8 @@ try {
     ...(offline && { FL_P7_IDEA_CREATE_PASSWORD: env.FL_P7_IDEA_CREATE_PASSWORD, FL_IDEA_EDIT_PASSWORD: env.FL_IDEA_EDIT_PASSWORD }) };
   await save(files[1], { ...api, FL_P6_GENESIS: Buffer.from(JSON.stringify({ record,
     integrity: mac(env.FL_P6_GENESIS_KEY, ['p6-fresh-genesis-v1', record]) })).toString('base64url') });
-  if (!dev) await save(files[2], api);
-  await save(files[dev ? 2 : 3], { ...shared, FL_P9_RETAINED_VERSIONS: '1', FL_P9_REDIS_URL: redisUrl,
+  if (!offline) await save(files[2], api);
+  await save(files[offline ? 2 : 3], { ...shared, FL_P9_RETAINED_VERSIONS: '1', FL_P9_REDIS_URL: redisUrl,
     FL_P9_AUTHORITY_DATABASE_URL: pgUrl(target.authorityPort, 'suppression_proof', 'ledger_reader', env.FL_SUPPRESSION_READER_PASSWORD),
     FL_P9_DISPATCH_DATABASE_URL: pgUrl(target.primaryPort, target.database, 'fl_p9_dispatch', env.FL_P9_DISPATCH_PASSWORD),
     FL_P9_VERIFIER_DATABASE_URL: pgUrl(target.primaryPort, target.database, 'fl_p9_context_verifier', env.FL_P9_VERIFIER_PASSWORD),

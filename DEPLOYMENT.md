@@ -53,3 +53,5 @@ The [protected post-restart preflight](https://github.com/rohnn-afk/Founders-Len
 After the local signer task was retired, a [second protected preflight](https://github.com/rohnn-afk/Founders-Lens/actions/runs/46834443231) verified the same deploy IDs, digests and standing admission. Both services remained live and ready, and anonymous ideas access remained denied.
 
 Historical `render.yaml` is retained pending confirmation that no active Blueprint references it. The existing hosted mailbox schema, grants, roles, secrets and prior images require separate dependency review and approval before removal.
+
+Prior PR #15 runtime assessments and risk records describe superseded image builds and release policy. Their original files are preserved in [the reviewed repository history](https://github.com/rohnn-afk/Founders-Lens/tree/b6c533944542f32ce10b3b293661e9b8ea5655c9/Docs/lld/09-implementation-strategy). Use the release evidence above for the accepted pair.
