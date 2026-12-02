@@ -35,7 +35,18 @@ Start the isolated daily development runtime with:
 npm.cmd run dev
 ```
 
-Before the first run, start Docker Desktop with the `desktop-linux` context selected and ensure `.env.clerk-staging.local` contains the existing Clerk Development test configuration. The launcher creates a separate Git-ignored loopback Clerk manifest without editing the staging source. It owns only the `fl-dev-local` Docker project and its persistent PostgreSQL, authority and Redis volumes. It checks their identities and health before starting the API, web app, dispatcher and offline worker. Open `http://127.0.0.1:3000/app` and sign in with the designated Clerk Development account. Daily startup uses a verified local operational policy and does not require a P9 signed decision or a selected conversation.
+Install the pinned Node and npm versions from `package.json`, then run `npm ci`. Start Docker Desktop with the `desktop-linux` context and put the designated Clerk Development settings in the repository-root `.env.local`. Use [.env.example](.env.example) for the setting names. The launcher supplies loopback origins, generates project-owned database credentials on first setup, and verifies the primary, independent authority and Redis before starting the API, web app, dispatcher and offline worker. Open `http://127.0.0.1:3000/app` and sign in with the designated Clerk Development account.
+
+| Configuration | Owner and consumers |
+|---|---|
+| `.env.local` | Developer-managed Clerk Development settings. The launcher passes only the public key, secret key and authorized parties to Next.js. The API receives identity verification settings. |
+| `.env.operator.local` | Local administrative and migration URLs and standalone Compose credentials. Used by `db:plan`, `db:provision`, `db:migrate` and the opt-in Compose integration check. Keep separate from application configuration. |
+| `.env.test.local` | Optional Groq fixture provider key and approved quota settings. Used by the offline acceptance runner, provider diagnostics and the admitted local generation worker. |
+| `.dev-local/config/` | Launcher-managed operator, API and generation settings bound to the persistent daily Compose volumes. The launcher passes only the settings each runtime consumes. Preserve these files with the corresponding volumes. |
+
+Isolated acceptance targets retain separate fixture credentials and recovery keys. Keep hosted Render configuration and recovery records separate from local inputs. Configure Next.js through the launcher and leave app-directory dotenv files absent so Next.js cannot silently load a second profile.
+
+When upgrading an existing daily checkout, stop the runtime first. Transfer only the six Clerk settings listed in `.env.example` into root `.env.local`. Move the generated daily operator, primary runtime and worker manifests into `.dev-local/config/` as `operator.env`, `runtime.env` and `worker.env`. The old daily API file duplicates the runtime file without its signed genesis record. Verify the copy and keep the genesis record and associated volumes together. Consolidate local database and Compose settings into `.env.operator.local` and optional Groq settings into `.env.test.local`. Remove the old inputs only after checking the transferred values. Start the same persistent project with `npm run dev`.
 
 ```powershell
 npm.cmd run dev:status

@@ -160,7 +160,7 @@ export async function startLocalGeneration(env, report = () => {}, { determinist
     if (!daily && scope.rowCount !== 1) throw new Error('Approved local scope unavailable');
     let work, worker;
     if (consuming) {
-      const groqKey = groq || free ? parseEnv(await readFile(new URL('../../.env.p9-groq-worker.local', import.meta.url), 'utf8')).GROQ_API_KEY : undefined;
+      const groqKey = groq || free ? parseEnv(await readFile(new URL('../../.env.test.local', import.meta.url), 'utf8')).GROQ_API_KEY : undefined;
       const fallback = textHash ? syntheticOnlyProvider(gemini ? geminiFounderProvider(env, undefined, report)
         : groq ? groqFounderProvider(groqKey, undefined, report) : deterministicProvider ?? deterministicFounderProvider(), textHash)
         : deterministicFounderProvider({ contextual: true });

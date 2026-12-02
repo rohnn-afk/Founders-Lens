@@ -530,7 +530,7 @@ async function openEdge(t, url, interactive = false) {
 test('designated Clerk browser reconnects to a committed Groq reply', {
   skip: !groqSseLive, timeout: 240_000
 }, async t => {
-  const { CLERK_TEST_USER_ID: subject } = parseEnv(await readFile('.env.clerk-staging.local', 'utf8'));
+  const { CLERK_TEST_USER_ID: subject } = parseEnv(await readFile('.env.local', 'utf8'));
   assert.ok(/^user_[A-Za-z0-9_-]+$/.test(subject ?? ''), 'Designated Clerk subject required');
   const origin = 'http://127.0.0.1:3000';
   const idea = '696700c4-5c89-49b6-abd5-c4d63b659063';

@@ -192,10 +192,10 @@ export async function p6Operator(t, { isolated = false, cedar = false, recheck =
   assert.ok(!offline || isolated && !cedar, 'Dedicated offline operator target required');
   assert.ok(!dev || isolated && offline && !cedar && !recheck, 'Dedicated development target required');
   const target = dev ? devLocalTarget : offline ? p9OfflineTarget : recheck ? p9RecheckTarget : p9AcceptanceTarget;
-  const envPrefix = dev ? '.env.dev-local-primary.' : offline ? '.env.p9-offline-primary.' : recheck ? '.env.p9-cedar-recheck-primary.' :
+  const envPrefix = dev ? '.dev-local/config/' : offline ? '.env.p9-offline-primary.' : recheck ? '.env.p9-cedar-recheck-primary.' :
     cedar ? '.env.p9-cedar-primary.' : isolated ? '.env.p9-primary.' : '.env.p6.';
-  const local = parseEnv(await readFile(envPrefix + 'runtime.local', 'utf8'));
-  const operator = parseEnv(await readFile(envPrefix + 'operator.local', 'utf8'));
+  const local = parseEnv(await readFile(envPrefix + (dev ? 'runtime.env' : 'runtime.local'), 'utf8'));
+  const operator = parseEnv(await readFile(envPrefix + (dev ? 'operator.env' : 'operator.local'), 'utf8'));
   const { record, integrity } = JSON.parse(Buffer.from(local.FL_P6_GENESIS, 'base64url').toString('utf8'));
   assert.ok(integrity === createHmac('sha256', Buffer.from(operator.FL_P6_GENESIS_KEY, 'hex'))
     .update(JSON.stringify(['p6-fresh-genesis-v1', record])).digest('hex'), 'Genesis could not be authenticated');

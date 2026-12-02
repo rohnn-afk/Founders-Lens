@@ -6,7 +6,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { connect, createServer } from 'node:net';
 import { DOCKER_PROJECTS, projectStatus, startDaily, stopDaily } from './docker-projects.mjs';
-import { DEV_TARGET, ensureDevClerkManifest, loadDevConfig, verifyDevInfrastructure } from './local-config.mjs';
+import { DEV_TARGET, devConfigFiles, loadDevelopmentClerk, loadDevConfig, verifyDevInfrastructure } from './local-config.mjs';
 import pg from 'pg';
 import { watchBackend } from './backend-watch.mjs';
 
@@ -18,8 +18,7 @@ let controlServer;
 let shuttingDown;
 let backend;
 let runtimeState;
-const devManifestFiles = ['.env.dev-local-primary.operator.local', '.env.dev-local-primary.runtime.local',
-  '.env.dev-local-api.local', '.env.dev-local-worker.local'];
+const devManifestFiles = Object.values(devConfigFiles);
 
 function fail(message) { throw new Error(message); }
 function run(command, args, env = process.env) {
@@ -145,6 +144,11 @@ function requestStop(state) {
 }
 async function start() {
   if (process.env.FL_DEPLOYMENT || process.env.NODE_ENV === 'production') fail('Daily development runtime is local-only.');
+  // Next's workspace-relative dotenv loading must not supply values omitted
+  // from the explicit web process environment.
+  for (const name of ['.env', '.env.local', '.env.development', '.env.development.local']) {
+    if (existsSync(`apps/web/${name}`)) fail(`Move apps/web/${name} settings to the documented root configuration before starting.`);
+  }
   if (existsSync(stateFile)) {
     const state = await loadState();
     if ((state.pids ?? []).some(processAlive)) fail('Daily development processes are already running. Use npm run dev:status or npm run dev:stop.');
@@ -152,9 +156,17 @@ async function start() {
   if (await ready('http://127.0.0.1:3001/health/live') || await ready('http://127.0.0.1:3000/health/live')) {
     fail('A local application port is already in use. Stop that process before starting the daily runtime.');
   }
-  await ensureDevClerkManifest();
-  const env = { ...process.env, FL_DEV_LOCAL_BOOTSTRAP: '1' };
-  if (!existsSync('.env.dev-local-primary.operator.local')) {
+  await loadDevelopmentClerk();
+  const base = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA', 'COMSPEC']
+    .filter(name => process.env[name]).map(name => [name, process.env[name]]));
+  const env = { ...base, FL_DEV_LOCAL_BOOTSTRAP: '1' };
+  const npmCli = process.env.npm_execpath;
+  if (!npmCli || !existsSync(npmCli)) fail('Start this runtime through npm run dev so the npm entrypoint is available.');
+  // Bootstrap and account binding import the compiled API. Build before
+  // provisioning so a clean checkout needs no pre-existing generated files.
+  await run(process.execPath, [npmCli, 'run', 'db:generate'], base);
+  await run(process.execPath, [npmCli, 'run', 'build', '--workspace=@founders-lens/api'], base);
+  if (!existsSync(devConfigFiles.operator)) {
     await run(process.execPath, ['scripts/runtime/local-infrastructure-bootstrap.mjs', '--dev'], env);
   } else if (!devManifestFiles.every(existsSync)) {
     await run(process.execPath, ['scripts/runtime/local-infrastructure-bootstrap.mjs', '--dev', '--resume'], env);
@@ -176,17 +188,10 @@ async function start() {
   await run(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy', '--config', 'prisma.config.mjs'], {
     ...env, MIGRATION_DATABASE_URL: migrationUrl.href, SHADOW_DATABASE_URL: ''
   });
-  const npmCli = process.env.npm_execpath;
-  if (!npmCli || !existsSync(npmCli)) fail('Start this runtime through npm run dev so the npm entrypoint is available.');
-  // Account bootstrap imports the compiled API. The watch compiler owns the
-  // initial dispatcher/worker builds and every subsequent backend rebuild.
-  await run(process.execPath, [npmCli, 'run', 'build', '--workspace=@founders-lens/api'], env);
   const accountId = await accountBinding(config, identities);
   const cursor = await persistentValue(`${stateDir}/cursor-key`, value => /^[a-f0-9]{64}$/.test(value),
     () => randomBytes(32).toString('hex'));
   const redisRun = await persistentValue(`${stateDir}/redis-run`, value => /^[0-9a-f-]{36}$/.test(value), randomUUID);
-  const base = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA', 'COMSPEC']
-    .filter(name => process.env[name]).map(name => [name, process.env[name]]));
   const localPolicy = { NODE_ENV: 'development', FL_DEV_LOCAL_POLICY: '1', FL_P9_ISOLATED: '1',
     FL_P9_LOCAL_DEVELOPMENT: '1', FL_P9_LOCAL_RUNTIME: 'deterministic',
     FL_LOCAL_PRIMARY_PORT: String(DEV_TARGET.primaryPort), FL_LOCAL_AUTHORITY_PORT: String(DEV_TARGET.authorityPort),
@@ -212,11 +217,8 @@ async function start() {
   } });
   await backend.ready;
   await waitFor('http://127.0.0.1:3001/health/ready');
-  const webEnv = { ...base, ...config.clerk };
-  // The daily browser uses the application's existing loopback defaults.
-  delete webEnv.NEXT_PUBLIC_FL_WEB_ORIGIN;
-  delete webEnv.NEXT_PUBLIC_FL_API_ORIGIN;
-  delete webEnv.FL_INTERNAL_API_ORIGIN;
+  const { NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY, CLERK_SECRET_KEY, CLERK_AUTHORIZED_PARTIES } = config.clerk;
+  const webEnv = { ...base, NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY, CLERK_SECRET_KEY, CLERK_AUTHORIZED_PARTIES };
   const web = spawn(process.execPath, ['scripts/runtime/next-cli.mjs', 'dev', '--hostname', '127.0.0.1'],
     { env: webEnv, stdio: 'inherit', windowsHide: true });
   webProcess = web;

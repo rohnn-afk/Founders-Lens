@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { spawn, execFile } from 'node:child_process';
 import { cp, mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -231,7 +232,11 @@ test('Edge synthetic navigation, history, accessibility and identity isolation',
   for (const name of ['app', 'features', 'package.json', 'tsconfig.json', 'next.config.ts', 'next-env.d.ts', 'app-mode.ts']) {
     await cp(path.join(root, 'apps/web', name), path.join(web, name), { recursive: true });
   }
-  await symlink(path.join(root, 'node_modules'), path.join(isolated, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+  await symlink(path.join(root, 'node_modules'), path.join(isolated, 'node_modules'), linkType);
+  const webDependencies = path.join(root, 'apps/web/node_modules');
+  // npm can keep Clerk's dependencies under the web workspace.
+  if (existsSync(webDependencies)) await symlink(webDependencies, path.join(web, 'node_modules'), linkType);
   await writeFile(path.join(web, 'app/app/layout.tsx'), fixture);
   await mkdir(path.join(web, 'app/idea-edit-fixture'));
   await writeFile(path.join(web, 'app/idea-edit-fixture/page.tsx'), `

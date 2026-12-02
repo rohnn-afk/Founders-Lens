@@ -123,7 +123,7 @@ Console. Confirm Free in Billing, then open Limits and record RPM, RPD, TPM
 and TPD for each enabled GPT-OSS model. If Limits shows separate input and
 output TPM, include both and use the smallest of the displayed per-minute
 token ceilings as the conservative combined cap. Record the lower limits
-in ignored `.env.groq-free.local` as `FL_GROQ_ORG_PLAN=free` and
+in ignored `.env.test.local` as `FL_GROQ_ORG_PLAN=free` and
 `FL_GROQ_ORG_RPM`, `FL_GROQ_ORG_RPD`, `FL_GROQ_ORG_TPM`, `FL_GROQ_ORG_TPD`.
 Use one stable SHA-256 organization identifier in `FL_GROQ_ORGANIZATION_SCOPE`
 across models and restarts. Keep the key only in the existing ignored worker
@@ -353,7 +353,7 @@ $env:FL_P9_REQUESTS_PER_MINUTE = '1'
 In the worker shell only, remove inherited `GROQ_API_KEY` and
 `P9_GEMINI_API_KEY`. Load a worker configuration with the existing restricted
 database, authority and Redis credentials and no Gemini key. The launcher
-reads `GROQ_API_KEY` directly from the ignored `.env.p9-groq-worker.local`
+reads `GROQ_API_KEY` directly from the ignored `.env.test.local`
 file. Do not pass that file to the API or web app. Set
 `FL_P9_LOCAL_RUNTIME=groq` and
 `FL_P9_GROQ_CONFIRM=approve-one-synthetic-invocation` only after explicit
