@@ -188,7 +188,7 @@ approved rollback scope.
 
 ## Staging release controls
 
-After security clearance, FL_STAGING_RELEASE_ENABLED permits publication of the verified pair. Leave FL_STAGING_PAIRED_RELEASE_READY false while configuring Render image sources and private registry access. Enabling both permits hosted activation on a verified staging push or dispatch.
+Pull requests and pushes run CI validation. To publish the verified pair, manually run CI on `staging` with `preflight_only=false` and `FL_STAGING_RELEASE_ENABLED=true`. Set `FL_STAGING_PAIRED_RELEASE_READY=true` only for an approved hosted deployment. Use `preflight_only=true` to inspect Render without building or publishing images.
 
 For workspace-read-v1, verify the deployed schema supports the five documented reads with the restricted runtime roles on both the candidate and preceding API. Record the applied migration identifiers and compatible rollback digest before activation. The repository migration history currently ends at 0005_m06_approved_memory. A missing required table, column or grant blocks cutover. Apply any required additive schema change separately under review before deployment. Never run migrations with the application credentials.
 
