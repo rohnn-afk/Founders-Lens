@@ -79,7 +79,7 @@ jobs:
           docker pull docker.io/library/redis:7.4.12-bookworm@sha256:2e3eb11462c4e3759e6972678dd051d150ff54b1e60714b3c33b701260172a90
       - name: PostgreSQL and independent authority
         run: node tests/p6-runtime-recovery-clearance.test.mjs --p6-runtime-recovery-live
-      - name: Authority mailbox privilege and lifecycle checks
+      - name: Independent privacy authority privileges and lifecycle
         run: node tests/suppression-ledger.test.mjs --suppression-live
       - name: PostgreSQL, independent authority, and Redis pipeline
         run: node tests/m05-local-generation.test.mjs --live

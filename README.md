@@ -3,7 +3,7 @@ An AI-powered thinking partner helping entrepreneurs challenge assumptions, expl
 
 The product name is **Founder's Lens**; “Thinking Partner” describes its positioning. The MVP is a private, authenticated workspace for conversations, reviewed idea memory, bounded evidence research, experiments and reflection, and reviewed Idea Snapshot PDF exports.
 
-The repository contains the web app, Express API, dispatcher, worker, Prisma migrations, and automated tests. The local P9 acceptance run verified a signed-in founder submission through Groq, a persisted assistant answer, and settlement of 804 provider-reported tokens. This is a local engineering baseline. The public MVP and hosted deployment are still in progress.
+The repository contains the web app, Express API, dispatcher, worker, Prisma migrations, and automated tests. The local P9 acceptance run verified a signed-in founder submission through Groq, a persisted assistant answer, and settlement of 804 provider-reported tokens. This is a local engineering baseline. Hosted staging serves the authenticated read-only workspace. The public MVP remains in development.
 
 For local AI runtime configuration and permission boundaries, see [P9 local runtime](scripts/acceptance/local-generation.md). The [implementation roadmap](Docs/lld/09-implementation-strategy/implementation-readiness-integration-review.md#local-implementation-acceptance--2026-11-26) records local acceptance and remaining product gates. Run `npm run lint`, `npm run typecheck`, and `npm test` with the pinned toolchain to validate the workspace.
 
@@ -23,7 +23,7 @@ Product and engineering documents:
 
 Start the application with `npm run dev`. Swagger UI is at [http://127.0.0.1:3001/docs](http://127.0.0.1:3001/docs), and the OpenAPI 3.1 document is at [http://127.0.0.1:3001/openapi.json](http://127.0.0.1:3001/openapi.json). The workspace runtime adds its admitted operations at startup.
 
-See the [API authentication guide](apps/api/API-AUTHENTICATION.md) for the signed-in developer workflow and documentation modes. See [Deployment](DEPLOYMENT.md) for the staging URLs and release gates.
+See the [API authentication guide](apps/api/API-AUTHENTICATION.md) for the signed-in developer workflow and documentation modes. See [Deployment](DEPLOYMENT.md) for staging configuration, automatic CI, manual releases and recovery.
 
 ## Daily local development
 

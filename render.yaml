@@ -1,5 +1,6 @@
-# Render permits one Free Postgres per workspace.
-# Supply the independent authority using FL_AUTHORITY_DATABASE_URL.
+# Historical source-build Blueprint. Do not sync for authenticated staging.
+# DEPLOYMENT.md owns the image-backed release. Retain this file only until
+# existing Blueprint and public demo dependencies have been checked.
 services:
   - type: web
     name: founders-lens-staging-web

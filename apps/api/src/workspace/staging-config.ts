@@ -1,5 +1,5 @@
 ﻿/** Bound staging connection acquisition independently of query execution. */
-export function stagingConnectionTimeout(env: NodeJS.ProcessEnv): number {
+function stagingConnectionTimeout(env: NodeJS.ProcessEnv): number {
   const value = env['FL_STAGING_DB_CONNECT_TIMEOUT_MS'];
   if (value === undefined) return 4000;
   const timeout = Number(value);
