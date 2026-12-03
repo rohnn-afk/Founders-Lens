@@ -135,8 +135,8 @@ jobs:
       - name: Save tested image
         run: |
           mkdir release
-          docker image inspect --format '{{.Id}}' founders-lens-api:ci > release/index-digest
           docker save --output release/api.tar founders-lens-api:ci
+          sha256sum release/api.tar | cut -d ' ' -f 1 > release/api.tar.sha256
       - name: Build and smoke-test authenticated web image
         env:
           STAGING_RELEASE_BUILD: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' }}
@@ -156,8 +156,8 @@ jobs:
             --build-arg SOURCE_SHA="$GITHUB_SHA" --build-arg NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY \
             -t founders-lens-web:ci "$context"
           bash scripts/testing/smoke-staging-web-image.sh founders-lens-web:ci "$GITHUB_SHA"
-          docker image inspect --format '{{.Id}}' founders-lens-web:ci > release/web-index-digest
           docker save --output release/web.tar founders-lens-web:ci
+          sha256sum release/web.tar | cut -d ' ' -f 1 > release/web.tar.sha256
       - name: Scan API image filesystem and configuration
         if: ${{ !cancelled() && hashFiles('release/api.tar') != '' }}
         run: bash scripts/security/scan-api-image.sh
@@ -182,9 +182,9 @@ jobs:
           name: tested-workspace-images
           path: |
             release/api.tar
-            release/index-digest
+            release/api.tar.sha256
             release/web.tar
-            release/web-index-digest
+            release/web.tar.sha256
           compression-level: 0
           retention-days: 2
       - name: Remove uploaded local release artifacts
