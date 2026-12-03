@@ -20,10 +20,14 @@ The API rejects legacy decision variables and local admission flags even when th
 
 Pull requests and pushes run automatic validation, integration and browser tests, image builds, offline smoke tests and security scans. Require **Build and test**, **Secret and dependency checks**, and **Build, smoke-test and scan API and web images**. Push checks use a synthetic Clerk public key and do not upload release images, publish or deploy.
 
-1. Run the existing CI workflow manually on `staging` with `preflight_only=true` to inspect both services using GET requests. The protected job reports field-level results and current live digests.
-2. After approval, dispatch on `staging` with `preflight_only=false`. Set `FL_STAGING_RELEASE_ENABLED=true` to permit publication and `FL_STAGING_PAIRED_RELEASE_READY=true` only for authorized activation. Paired activation remains disabled during infrastructure closure.
-3. The serialized release job verifies the current staging tip, promotes both tested images to GHCR, verifies their immutable manifests and records the pair in `staging-workspace-release`. It deploys the API by digest, verifies identity, readiness and anonymous denial, then deploys the web image and checks identity, readiness and sign-in. Hosted Swagger and OpenAPI checks follow.
+Run **CI → Run workflow** on `staging` and select a mode.
+
+1. **Preflight** inspects both services with GET requests. The protected job reports configuration checks and both live image digests.
+2. **Publish** runs the application, security and image checks, then publishes the tested Linux amd64 pair to GHCR. It requires `FL_STAGING_RELEASE_ENABLED=true` and `FL_STAGING_SYNTHETIC_DATA_VERIFIED=true`. Keep `FL_STAGING_PAIRED_RELEASE_READY=false` during publication and review. Record the successful run ID and the numeric artifact ID from the `staging-workspace-release` upload step.
+3. **Deploy** takes those two IDs. After activation approval, enable `FL_STAGING_PAIRED_RELEASE_READY` and run this mode with the other two switches still enabled. It verifies the successful publication, artifact checksum and current staging tip, then pulls and scans both published images by digest. The protected deployment job has read-only registry access and performs no build. It deploys the API first and checks identity, readiness and anonymous denial before deploying and checking the frontend. Hosted Swagger and OpenAPI checks follow.
 4. Verify the designated account can sign in, read its workspace, refresh and sign out. Confirm denial for anonymous and out-of-scope access.
+
+If staging advances, publish the new tip before deploying. A successful manifest from an older commit, including a commit before this workflow change, cannot activate the new tip. Reuse the original successful publication for deploy retries. A fresh build for a commit that already has GHCR tags can produce different image configurations and will fail the immutable tag check.
 
 Synthetic staging reports HIGH findings and blocks applicable CRITICAL findings, known exploited vulnerabilities, secret matches and failed or incomplete scans. Other contexts also block HIGH findings. Sanitized reports retain package inventory, applicability and artifact identities. Raw reports stay on the runner and are cleaned up. Preserve release manifests and reviewed evidence in the approved archive. The tested-image upload is a temporary CI handoff.
 
