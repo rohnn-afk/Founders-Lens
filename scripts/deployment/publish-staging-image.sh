@@ -2,13 +2,6 @@
 set -euo pipefail
 
 fail() { printf 'Staging image release: %s\n' "$*" >&2; exit 1; }
-mode=${1:-publish}
-case "$mode" in publish|verify-published) ;; *) fail 'Expected publish or verify-published';; esac
-node scripts/deployment/verify-staging-publication.mjs check-tip
-export DOCKER_CONFIG
-DOCKER_CONFIG=$(mktemp -d)
-trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
-printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
 
 require_digest() {
   [[ "$2" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "$1 did not return a SHA-256 digest"
@@ -23,12 +16,12 @@ match_digest() {
 }
 
 archive_config() {
-  local service="$1" config hash
-  config=$(tar -xOf "release/$service.tar" manifest.json |
+  local archive="$1" config hash
+  config=$(tar -xOf "$archive" manifest.json |
     jq -er 'if length == 1 then .[0].Config else error("Expected one archived image") end') ||
-    fail "$service archive configuration entry could not be read"
-  hash=$(tar -xOf "release/$service.tar" "$config" | sha256sum | cut -d ' ' -f 1) ||
-    fail "$service archive configuration bytes could not be read"
+    fail "$archive configuration entry could not be read"
+  hash=$(tar -xOf "$archive" "$config" | sha256sum | cut -d ' ' -f 1) ||
+    fail "$archive configuration bytes could not be read"
   printf 'sha256:%s\n' "$hash"
 }
 
@@ -59,15 +52,14 @@ registry_config() {
 }
 
 publish_image() {
-  local service="$1" config="$2" image="ghcr.io/rohnn-afk/founders-lens-$1"
+  local service="$1" config="$2" image="$3" local_tag="$4"
   local tag="$image:$GITHUB_SHA" index ref platform
   require_digest "$service tested configuration" "$config"
   # Only a missing tag permits a push. Every existing tag must match the tested archive.
-  if ! docker buildx imagetools inspect --raw "$tag" >/dev/null 2>"$DOCKER_CONFIG/registry-error.log"; then
-    grep -Fxq "ERROR: $tag: not found" "$DOCKER_CONFIG/registry-error.log" ||
+  if ! docker buildx imagetools inspect --raw "$tag" >/dev/null 2>"$release_scratch/registry-error.log"; then
+    grep -Fxq "ERROR: $tag: not found" "$release_scratch/registry-error.log" ||
       fail "$service registry tag lookup failed for $GITHUB_SHA; tag absence was not confirmed"
-    node scripts/deployment/verify-staging-publication.mjs check-tip
-    docker tag "founders-lens-$service:ci" "$tag"
+    docker tag "$local_tag" "$tag"
     docker push "$tag" >&2
   fi
   index=$(tag_digest "$tag")
@@ -81,7 +73,7 @@ publish_image() {
 }
 
 verify_published_image() {
-  local service="$1" image="ghcr.io/rohnn-afk/founders-lens-$1" local_tag="founders-lens-$1:ci"
+  local service="$1" image="$2" local_tag="$3"
   local tag ref index platform config pinned
   tag=$(jq -er --arg service "$service" '.[$service].tag' release/manifest.json)
   ref=$(jq -er --arg service "$service" '.[$service].reference' release/manifest.json)
@@ -95,34 +87,55 @@ verify_published_image() {
   docker pull --platform linux/amd64 "$pinned"
   [[ "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$pinned")" == linux/amd64 ]] ||
     fail "$service pulled image platform is not linux/amd64"
-  match_digest "$service pulled configuration" "$config" "$(docker image inspect --format '{{.Id}}' "$pinned")"
   docker tag "$pinned" "$local_tag"
   docker save --output "release/$service.tar" "$local_tag"
-  match_digest "$service scan archive configuration" "$config" "$(archive_config "$service")"
+  match_digest "$service scan archive configuration" "$config" "$(archive_config "release/$service.tar")"
 }
 
 load_tested_image() {
-  local service="$1" digest_file="$2"
-  docker load --input "release/$service.tar"
-  match_digest "$service loaded configuration" "$(cat "$digest_file")" \
-    "$(docker image inspect --format '{{.Id}}' "founders-lens-$service:ci")"
-  match_digest "$service tested archive configuration" "$(cat "$digest_file")" "$(archive_config "$service")"
+  local service="$1" local_tag="$2" archive="release/$1.tar"
+  local config recorded observed
+  read -r recorded < "$archive.sha256" || fail "$service tested archive checksum is unavailable"
+  observed=$(sha256sum "$archive" | cut -d ' ' -f 1) || fail "$service tested archive could not be hashed"
+  match_digest "$service tested archive" "sha256:$recorded" "sha256:$observed"
+  config=$(archive_config "$archive") || return 1
+  docker load --input "$archive" >&2 || fail "$service tested archive could not be loaded"
+  # The local engine ID may represent a manifest or index. Compare config bytes instead.
+  docker save --platform linux/amd64 --output "$release_scratch/loaded.tar" "$local_tag" ||
+    fail "$service loaded linux/amd64 image could not be exported"
+  match_digest "$service loaded image configuration" "$config" "$(archive_config "$release_scratch/loaded.tar")"
+  rm -f -- "$release_scratch/loaded.tar"
+  printf '%s\n' "$config"
 }
 
-if [[ "$mode" == verify-published ]]; then
-  # Only the provenance verifier writes this manifest. Scan the exact pulled configurations before deploying.
-  verify_published_image api
-  verify_published_image web
-  bash scripts/security/scan-api-image.sh
-  bash scripts/security/scan-staging-web.sh
-else
-  load_tested_image api release/index-digest
-  bash scripts/testing/smoke-api-image.sh founders-lens-api:ci "$GITHUB_SHA"
-  bash scripts/security/scan-api-image.sh
-  load_tested_image web release/web-index-digest
-  bash scripts/security/scan-staging-web.sh
-  publish_image api "$(cat release/index-digest)" > release/api.json
-  publish_image web "$(cat release/web-index-digest)" > release/web.json
-  jq -s '{sourceRevision:.[0].sourceRevision, contract:"workspace-read-v1", api:.[0], web:.[1]}' \
-    release/api.json release/web.json > release/manifest.json
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  mode=${1:-publish}
+  case "$mode" in publish|verify-published) ;; *) fail 'Expected publish or verify-published';; esac
+  node scripts/deployment/verify-staging-publication.mjs check-tip
+  export DOCKER_CONFIG
+  DOCKER_CONFIG=$(mktemp -d)
+  release_scratch=$DOCKER_CONFIG
+  trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+  printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+  api=ghcr.io/rohnn-afk/founders-lens-api
+  web=ghcr.io/rohnn-afk/founders-lens-web
+  if [[ "$mode" == verify-published ]]; then
+    # Only the provenance verifier writes this manifest. Scan the exact pulled configurations before deploying.
+    verify_published_image api "$api" founders-lens-api:ci
+    verify_published_image web "$web" founders-lens-web:ci
+    bash scripts/security/scan-api-image.sh
+    bash scripts/security/scan-staging-web.sh
+  else
+    api_config=$(load_tested_image api founders-lens-api:ci)
+    bash scripts/testing/smoke-api-image.sh founders-lens-api:ci "$GITHUB_SHA"
+    bash scripts/security/scan-api-image.sh
+    web_config=$(load_tested_image web founders-lens-web:ci)
+    bash scripts/security/scan-staging-web.sh
+    node scripts/deployment/verify-staging-publication.mjs check-tip
+    publish_image api "$api_config" "$api" founders-lens-api:ci > release/api.json
+    node scripts/deployment/verify-staging-publication.mjs check-tip
+    publish_image web "$web_config" "$web" founders-lens-web:ci > release/web.json
+    jq -s '{sourceRevision:.[0].sourceRevision, contract:"workspace-read-v1", api:.[0], web:.[1]}' \
+      release/api.json release/web.json > release/manifest.json
+  fi
 fi

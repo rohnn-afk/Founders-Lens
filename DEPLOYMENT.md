@@ -29,6 +29,10 @@ Run **CI → Run workflow** on `staging` and select a mode.
 
 If staging advances, publish the new tip before deploying. A successful manifest from an older commit, including a commit before this workflow change, cannot activate the new tip. Reuse the original successful publication for deploy retries. A fresh build for a commit that already has GHCR tags can produce different image configurations and will fail the immutable tag check.
 
+The image job records the SHA-256 of each entire tested Docker archive. Publication checks those bytes before loading the archive, then checks that the re-exported Linux amd64 image has the same configuration hash as the tested archive. The release manifest records the registry index, Linux amd64 manifest and configuration digests separately. Deploy verifies the registry chain, pulls the platform manifest by digest and checks the re-exported scan archive's configuration hash. Docker's local image ID is store-dependent and is not used as a configuration digest.
+
+Run `bash tests/staging-image-lifecycle.sh` on a Linux Docker host to exercise the publication and deploy verification functions with a disposable loopback registry. The test needs Docker Buildx, `jq`, `curl` and a Linux daemon that can reach its published loopback ports.
+
 Synthetic staging reports HIGH findings and blocks applicable CRITICAL findings, known exploited vulnerabilities, secret matches and failed or incomplete scans. Other contexts also block HIGH findings. Sanitized reports retain package inventory, applicability and artifact identities. Raw reports stay on the runner and are cleaned up. Preserve release manifests and reviewed evidence in the approved archive. The tested-image upload is a temporary CI handoff.
 
 ## Database changes
