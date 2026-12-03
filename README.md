@@ -3,11 +3,26 @@ An AI-powered thinking partner helping entrepreneurs challenge assumptions, expl
 
 The product name is **Founder's Lens**; “Thinking Partner” describes its positioning. The MVP is a private, authenticated workspace for conversations, reviewed idea memory, bounded evidence research, experiments and reflection, and reviewed Idea Snapshot PDF exports.
 
-The repository contains the web app, Express API, dispatcher, worker, Prisma migrations, and automated tests. The local P9 acceptance run verified a signed-in founder submission through Groq, a persisted assistant answer, and settlement of 804 provider-reported tokens. This is a local engineering baseline. Hosted staging serves the authenticated read-only workspace. The public MVP remains in development.
+Local development supports signed-in idea creation and editing, conversations, and offline generation with persisted replies. Hosted staging serves the authenticated read-only workspace. The public demo is a separate build mode.
 
-For local AI runtime configuration and permission boundaries, see [P9 local runtime](scripts/acceptance/local-generation.md). The [implementation roadmap](Docs/lld/09-implementation-strategy/implementation-readiness-integration-review.md#local-implementation-acceptance--2026-11-26) records local acceptance and remaining product gates. Run `npm run lint`, `npm run typecheck`, and `npm test` with the pinned toolchain to validate the workspace.
+The current milestone, **M06**, covers approved AI context, response validation and live observation. The [implementation roadmap](Docs/lld/09-implementation-strategy/implementation-readiness-integration-review.md#local-implementation-acceptance--2026-11-26) records accepted local behavior and remaining product gates. See the [generation runbook](scripts/acceptance/local-generation.md) for scoped provider evaluation.
 
-The selected stack is Next.js with TypeScript for the web, a separately deployed **Node.js + Express 5 + strict TypeScript** API, PostgreSQL with Prisma, Clerk authentication, and independent TypeScript workers using BullMQ + Redis. Shared Zod schemas provide runtime validation alongside TypeScript types.
+## Repository map
+
+The web uses Next.js and Clerk. The Node.js Express API uses Zod, Prisma and PostgreSQL. The dispatcher sends durable outbox events to BullMQ on Redis, and the worker processes generation jobs. PostgreSQL owns the committed result.
+
+| Directory | Responsibility |
+|---|---|
+| [apps/web](apps/web/README.md) | Browser presentation, session integration and API client |
+| [apps/api](apps/api/README.md) | HTTP contracts, authorization, use cases and persistence |
+| [apps/dispatcher](apps/dispatcher/README.md) | Transactional outbox delivery and reconciliation |
+| [apps/worker](apps/worker/README.md) | Leased generation execution and finalization |
+| [apps/generation](apps/generation/README.md) | Shared local runtime composition, outside the npm workspace list |
+| [scripts](scripts/README.md) | Local startup, database operations, validation and release entry points |
+| [tests](tests/README.md) | Contracts, regression tests and isolated acceptance fixtures |
+| [Docs](Docs/README.md) | Product requirements, architecture, approved contracts and evidence |
+
+GitHub Actions runs validation automatically. The protected staging workflow has separate Preflight, Publish and Deploy modes. [Deployment](DEPLOYMENT.md) owns the operator procedure.
 
 Start with the [documentation index](Docs/README.md) for canonical specifications, approval status, validation evidence and open blockers.
 
@@ -46,8 +61,6 @@ Install the pinned Node and npm versions from `package.json`, then run `npm ci`.
 
 Isolated acceptance targets keep their own credentials, target guards and signed decisions under `.dev-local/acceptance/`. The [acceptance runbook](scripts/acceptance/local-generation.md) describes the offline and signed generation profiles. Keep hosted recovery and operator credentials under `.dev-local/operations/`. Those records are separate from daily inputs and never loaded into application processes. Configure Next.js through the launcher and leave app-directory dotenv files absent so Next.js cannot silently load a second profile.
 
-When upgrading an existing daily checkout, stop the runtime first. Transfer only the six Clerk settings listed in `.env.example` into root `.env.local`. Move the generated daily operator, primary runtime and worker manifests into `.dev-local/config/` as `operator.env`, `runtime.env` and `worker.env`. The old daily API file duplicates the runtime file without its signed genesis record. Verify the copy and keep the genesis record and associated volumes together. Consolidate local database and Compose settings into `.env.operator.local` and optional Groq settings into `.env.test.local`. Remove the old inputs only after checking the transferred values. Start the same persistent project with `npm run dev`.
-
 ```powershell
 npm.cmd run dev:status
 npm.cmd run dev:stop
@@ -58,6 +71,10 @@ The launcher watches API, dispatcher and worker TypeScript with the installed co
 If Clerk sign-in succeeds but the workspace reports that it could not verify your session and the ideas request returns HTTP 401, check the workstation clock. The API verifies session token timestamps with zero clock tolerance. On Windows, open **Settings → Time & language → Date & time**, select **Sync now**, and reload the workspace. See the [local Clerk clock check](scripts/acceptance/local-generation.md#local-clerk-clock-check) for an offset measurement command.
 
 The P6 and P9 acceptance environments remain separate. Use `scripts/acceptance/local-generation.md` and `scripts/acceptance/offline-generation.mjs` when you need signed operator-key acceptance coverage; do not reuse their databases, volumes, manifests or keys for daily development.
+
+## Validation
+
+Run `npm run lint`, `npm run typecheck` and `npm test` from the repository root with the pinned toolchain. `npm test` builds all workspaces first. See [tests](tests/README.md) for focused checks and opt-in integration tests.
 
 ### Docker lifecycle and safe cleanup
 

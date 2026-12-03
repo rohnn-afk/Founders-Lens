@@ -266,7 +266,7 @@ same runtime grants and uses
 the alternate primary/authority target pinning selected by
 `FL_P9_DISPOSABLE=1`.
 
-Run the disposable proof with `node tests/m05-local-generation.test.mjs --live`.
+Run the disposable proof with `node tests/local-generation-lifecycle.test.mjs --live`.
 The standalone adapter in this command records a clearly labeled offline
 observation. No external model is used.
 
@@ -286,8 +286,8 @@ operator procedure.
 Run these sequentially because they use the same disposable local ports.
 
 ```powershell
-node tests/m05-local-generation.test.mjs --live --p9-authority-loss
-node tests/m05-local-generation.test.mjs --live --p9-crash
+node tests/local-generation-lifecycle.test.mjs --live --p9-authority-loss
+node tests/local-generation-lifecycle.test.mjs --live --p9-crash
 ```
 
 The first withdraws live authority access before finalization. The second
@@ -384,6 +384,6 @@ Mocked Groq integration proofs use disposable primary, authority and Redis
 ports 55439, 55440 and 56382, separate from the persistent local targets:
 
 ```powershell
-node tests/m05-local-generation.test.mjs --live --p9-groq
-node tests/m05-local-generation.test.mjs --live --p9-groq-failure
+node tests/local-generation-lifecycle.test.mjs --live --p9-groq
+node tests/local-generation-lifecycle.test.mjs --live --p9-groq-failure
 ```

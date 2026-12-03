@@ -18,7 +18,7 @@ import { workspaceEndpoints } from './endpoints';
 const { origin } = workspaceEndpoints();
 
 /** Clear opaque recovery references before Clerk redirects away from the shell. */
-export function WorkspaceSignOut() {
+function WorkspaceSignOut() {
   return <span onClickCapture={() => createRecoveryStorage(() => window.sessionStorage, 300_000).clear()}>
     <SignOutButton redirectUrl="/sign-in"><button type="button">Sign out</button></SignOutButton>
   </span>;
@@ -33,7 +33,7 @@ function SessionExpired() {
 }
 
 /** Remount per verified browser session so a previous session's list cannot reappear. */
-export function ReadOnlyIdeas() {
+function ReadOnlyIdeas() {
   const { isLoaded, userId, sessionId, getToken } = useAuth();
   if (!isLoaded) return <p role="status">Checking your session…</p>;
   if (!userId || !sessionId) {
