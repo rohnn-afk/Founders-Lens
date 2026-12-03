@@ -35,6 +35,10 @@ Run `bash tests/staging-image-lifecycle.sh` on a Linux Docker host to exercise t
 
 Synthetic staging reports HIGH findings and blocks applicable CRITICAL findings, known exploited vulnerabilities, secret matches and failed or incomplete scans. Other contexts also block HIGH findings. Sanitized reports retain package inventory, applicability and artifact identities. Raw reports stay on the runner and are cleaned up. Preserve release manifests and reviewed evidence in the approved archive. The tested-image upload is a temporary CI handoff.
 
+## Hosted idea write readiness
+
+The accepted staging release is read-only. Local idea creation and editing are available for development. Hosted writes require separate owner approval and an account-scoped implementation and acceptance review. The release switches authorize image promotion and deployment. Workspace capabilities are governed by the [runtime and admission contract](Docs/lld/09-implementation-strategy/runtime-alignment.md).
+
 ## Database changes
 
 Verify the primary and authority identities and runtime grants with [the primary checks](apps/api/scripts/verify-staging-primary.sql) and the existing [grant contract](scripts/database/staging-read-grants.sql). Apply approved migrations separately from application startup using the locked Prisma CLI and the direct administrative connection with verified TLS. Compare recorded checksums and inspect drift before deploying. Verify the migration status again afterward and clear the administrative URL from the operator shell.
@@ -49,7 +53,13 @@ node node_modules/prisma/build/index.js migrate status --config prisma.config.mj
 
 Use the release job and matching Render Events deploy IDs to distinguish publication, submission, startup, readiness and authentication failures. On an ambiguous submission, reconcile Events before retrying. A ready API can be retained during a partial rollout if the previous frontend is compatible. Otherwise restore the previous accepted immutable pair and its compatible standing configuration after approval. Verify both identities, liveness, readiness, anonymous API denial and authenticated access. Never use the expired signed-admission release as a healthy rollback target.
 
-The accepted recovery baseline is `e9d56c3a22561868b2ce0f5bda4b29251b902838`. Archive its [release manifest](https://github.com/rohnn-afk/Founders-Lens/actions/runs/46828610404) and compatible private configuration.
+The accepted recovery baseline is `ae78575e5f84869610da23f000136f8bfdcded43`. Use the archived manifest and acceptance record in the private operator store. The [publication manifest](https://github.com/rohnn-afk/Founders-Lens/actions/runs/47118519747/artifacts/15726163834) and [deployment run](https://github.com/rohnn-afk/Founders-Lens/actions/runs/47121026184) record the exact pair. API deployment `dep-dc8nakajnfac73ed066g` and web deployment `dep-dc8naqajnfac73ed0o9g` passed image identity and smoke checks. The owner confirmed sign-in, authenticated ideas reads, refresh, sign-out and signed-out redirect.
+
+Rollback to this pair, a controlled same-image restart and natural idle wake have not been exercised on this revision. The normal Deploy mode requires the manifest's source to equal the current staging tip. Restoring an older release requires separate approval and compatible configuration, followed by the recovery checks above.
+
+### Previous recovery evidence
+
+The following recorded results are from the prior baseline `e9d56c3a22561868b2ce0f5bda4b29251b902838`. Its [publication evidence](https://github.com/rohnn-afk/Founders-Lens/actions/runs/46828610404) remains part of the recovery history.
 
 | Service | Live deploy ID at verification | GHCR digest | Linux amd64 manifest digest |
 |---|---|---|---|
@@ -60,6 +70,6 @@ The [protected post-restart preflight](https://github.com/rohnn-afk/Founders-Len
 
 After the local signer task was retired, a [second protected preflight](https://github.com/rohnn-afk/Founders-Lens/actions/runs/46834443231) verified the same deploy IDs, digests and standing admission. Both services remained live and ready, and anonymous ideas access remained denied.
 
-The owner deleted the legacy Render resources `founders-lens-staging-web` and `founders-lens-staging-primary` after confirming the image-backed services worked while both resources were suspended. Data retention on the deleted database was unverified at deletion. The owner confirmed there were no remaining Blueprint or deploy-hook consumers before the legacy Blueprint file was removed. The existing hosted mailbox schema, grants, roles, secrets and prior images require separate dependency review and approval before removal.
+The owner deleted the legacy Render resources `founders-lens-staging-web` and `founders-lens-staging-primary` after confirming the image-backed services worked while both resources were suspended. Data retention on the deleted database was unverified at deletion. The owner confirmed there were no remaining Blueprint or deploy-hook consumers before the legacy Blueprint file was removed. The old `staging_release.read_decisions` mailbox, its schema and the `staging_decision_writer` role were retired. The independent Neon authority and `ledger_reader` permissions were preserved. The [post-retirement preflight](https://github.com/rohnn-afk/Founders-Lens/actions/runs/46937518363) verified the then-live pair and standing admission.
 
 Prior PR #15 runtime assessments and risk records describe superseded image builds and release policy. Their original files are preserved in [the reviewed repository history](https://github.com/rohnn-afk/Founders-Lens/tree/b6c533944542f32ce10b3b293661e9b8ea5655c9/Docs/lld/09-implementation-strategy). Use the release evidence above for the accepted pair.

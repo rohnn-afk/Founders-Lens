@@ -2,7 +2,7 @@
 // keys while the view and injected transport own rendering and HTTP decoding.
 import type { Generation, GenerationApi, GenerationReply, GenerationState, Scope } from './contracts';
 
-export const observationPolicy = { initialMs: 1000, maximumMs: 5000, windowMs: 60_000 } as const;
+const observationPolicy = { initialMs: 1000, maximumMs: 5000, windowMs: 60_000 } as const;
 export function isTerminal(state: GenerationState) {
   return state === 'COMPLETED' || state === 'FAILED' || state === 'CANCELLED';
 }

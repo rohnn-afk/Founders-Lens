@@ -23,7 +23,6 @@ service-account*.json
 # Dependencies and generated output; keep dependency lockfiles tracked
 node_modules/
 .dev-local/
-.env.dev-local-*.local
 .next/
 out/
 dist/

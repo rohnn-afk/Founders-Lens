@@ -90,7 +90,7 @@ jobs:
       - name: Independent privacy authority privileges and lifecycle
         run: node tests/suppression-ledger.test.mjs --suppression-live
       - name: PostgreSQL, independent authority, and Redis pipeline
-        run: node tests/m05-local-generation.test.mjs --live
+        run: node tests/local-generation-lifecycle.test.mjs --live
 
   security:
     if: github.event_name != 'workflow_dispatch' || (github.ref == 'refs/heads/staging' && inputs.mode == 'publish')

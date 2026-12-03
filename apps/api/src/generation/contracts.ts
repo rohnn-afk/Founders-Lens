@@ -1,7 +1,7 @@
 // Wire and receipt schemas for the isolated generation HTTP operations.
 import { z } from 'zod';
 
-export const generationStatus = z.enum(['PENDING', 'RUNNING', 'CANCEL_REQUESTED', 'COMPLETED', 'FAILED', 'CANCELLED']);
+const generationStatus = z.enum(['PENDING', 'RUNNING', 'CANCEL_REQUESTED', 'COMPLETED', 'FAILED', 'CANCELLED']);
 export const regeneration = z.strictObject({ triggerMessageId: z.uuid() });
 export const generation = z.strictObject({
   id: z.uuid(), conversationId: z.uuid(), triggerMessageId: z.uuid(), status: generationStatus,
