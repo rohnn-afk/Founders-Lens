@@ -380,6 +380,16 @@ token. The ledger settles against the provider-reported total. Missing or
 inconsistent usage leaves the reservation unresolved. Provider rejections,
 timeouts, and transport failures never trigger a second request.
 
+The generation operator owns reconciliation for malformed or unresolved ledger
+rows. Compare the reservation ID, account, operation, unit, dispatch marker,
+and any immutable provider receipt in the authorized database. A proven no-call
+outcome may release a matching positive reservation with zero measured usage
+even when its amount differed from the required admission amount. Missing,
+zero-sized, or foreign rows are left untouched for operator review. Keep
+uncertain holds in place until approved evidence supports reconciliation.
+Escalate corrections to the database owner through the existing approval
+process.
+
 Mocked Groq integration proofs use disposable primary, authority and Redis
 ports 55439, 55440 and 56382, separate from the persistent local targets:
 

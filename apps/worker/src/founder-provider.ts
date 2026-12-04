@@ -23,8 +23,12 @@ export type FounderPrompt = { version: typeof founderPromptVersion; data: string
 export type ProviderUsage = { inputTokens: number; outputTokens: number; totalTokens: number };
 export type ProviderResult = { text: string | null; usage: ProviderUsage | null; responseId: string | null;
   assistantContent?: OfflineAssistantContent };
+/** An adapter may signal this only before it attempts provider transport. */
+export class ProviderBudgetDenied extends Error {
+  constructor() { super('Provider budget unavailable before invocation'); }
+}
 export interface FounderProvider {
-  /** Execute one bounded request. A thrown failure conveys no proof of zero spend. */
+  /** Execute one bounded request. Only ProviderBudgetDenied proves budget denial before transport. */
   generate(prompt: FounderPrompt, signal: AbortSignal): Promise<ProviderResult>;
 }
 

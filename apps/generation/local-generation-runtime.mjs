@@ -166,11 +166,11 @@ export async function startLocalGeneration(env, report = () => {}, { determinist
         : deterministicFounderProvider({ contextual: true });
       limiter = freePolicy && await openGroqFreeQuota(redis, required('FL_GROQ_ORGANIZATION_SCOPE'), freePolicy);
       const provider = limiter ? groqFounderProvider(groqKey, undefined, report, { policy: freePolicy, quota: limiter.quota }) : fallback;
-      work = generationRepository(workerPool, { bindClaimant: true, singleInvocation: true, metered: true,
+      work = generationRepository(workerPool, { bindClaimant: true, singleInvocation: true, budget: {
         operationType: budget?.operationType ?? 'generation',
-        ...(env.FL_P9_MAX_ADMISSIONS === '1' && {
-          oneInvocationReservation: budget?.reservationUnits ?? generationReservationTokens
-        }) });
+        reservationUnits: budget?.reservationUnits ?? generationReservationTokens,
+        oneInvocationPerAccount: env.FL_P9_MAX_ADMISSIONS === '1'
+      } });
       // The disposable fault seam runs after the accounting transaction commits
       // and before the coordinator starts its independent publication check.
       const repository = afterOfflineObservation ? { ...work, async recordUsage(...args) {
@@ -234,8 +234,10 @@ export async function startLocalGeneration(env, report = () => {}, { determinist
               FROM public."GenerationAttempt" g
               JOIN public."Conversation" c ON c.id=g."conversationId"
               JOIN public."Idea" i ON i.id=c."ideaId"
-              JOIN public."UsageLedger" u ON u."reservationId"=g.id AND u."accountId"=i."ownerId"
-              WHERE ($1::uuid IS NULL OR c.id=$1) AND i."ownerId"=$2 AND u.unit='tokens' AND u."operationType"=$3
+              LEFT JOIN public."UsageLedger" u ON u."reservationId"=g.id AND u."accountId"=i."ownerId"
+              WHERE ($1::uuid IS NULL OR c.id=$1) AND i."ownerId"=$2
+                AND ((u.unit='tokens' AND u."operationType"=$3)
+                  OR (u."reservationId" IS NULL AND g."leaseClaimant"=session_user::text))
                 AND (g."leaseUntil" IS NULL OR g."leaseUntil"<=clock_timestamp())
                 AND (g.status='RUNNING' OR
                   (g.status IN ('PENDING','CANCEL_REQUESTED') AND g."deadlineAt"<=clock_timestamp()))

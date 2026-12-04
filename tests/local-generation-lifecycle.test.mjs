@@ -38,8 +38,9 @@ import { syntheticContextResponse } from '../apps/worker/dist/generation-context
 import { deterministicFounderProvider, founderPrompt } from '../apps/worker/dist/founder-provider.js';
 import { groqFounderProvider } from '../apps/worker/dist/groq-provider.js';
 import { groqFreeQuota } from '../apps/worker/dist/groq-free-quota.js';
+import { freeGroqPolicy } from '../apps/worker/dist/groq-free-policy.js';
 import { generationConsumer } from '../apps/worker/dist/generation-consumer.js';
-import { createExecutionAuthorizer } from '../apps/api/dist/generation/execution-scope.js';
+import { createContextGrantIssuer, createExecutionAuthorizer } from '../apps/api/dist/generation/execution-scope.js';
 import { createSuppressionLedger } from '../apps/api/dist/security/suppression-ledger.js';
 import { createRuntimeRecoveryClearance } from '../apps/api/dist/privacy/runtime-recovery-clearance.js';
 import { startLocalGeneration } from '../apps/generation/local-generation-runtime.mjs';
@@ -456,6 +457,7 @@ async function postgres(id, run, credentials) {
         await admin.query(`GRANT INSERT (provenance) ON public."MemoryRevision" TO ${roles.fixture};
           GRANT SELECT ("contextEpoch") ON public."Idea" TO ${roles.fixture};
           GRANT UPDATE ("contextEpoch") ON public."Idea" TO ${roles.fixture};
+          GRANT UPDATE ("reservedUnits","reservationId","accountId") ON public."UsageLedger" TO ${roles.fixture};
           GRANT SELECT (id,"ideaId",status,"currentVersion"), UPDATE (status,"currentVersion","currentContent","updatedAt")
             ON public."ConfirmedMemory" TO ${roles.fixture};
           GRANT INSERT (id,"ideaId","sourceMessageId","resultMemoryId",kind,candidate,status,"reviewedById","reviewedAt")
@@ -1377,38 +1379,131 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
       maximumMicrosPerMillionTokens: groqSettings.maximumMicrosPerMillionTokens,
       budgetMicros: groqSettings.budgetMicros, tokenBudget: groqSettings.tokenBudget,
       requestsPerMinute: '1', maximumAdmissions: '1', accountId: account, conversationId: evaluation }, true, true).policy;
-    const evaluationService = createSubmissionService(createSubmissionRepository(submissionPrisma), trusted.ledger.authority, {
-      clock: () => new Date(), policy: evaluationPolicy, executionAdmission: trusted.decision('submit')
-    });
-    const accept = () => evaluationService.submit(principal, evaluation, randomUUID(),
-      { clientSubmissionId: randomUUID(), content: 'Synthetic evaluation only' });
-    const { generationId } = await accept();
+    const submitUnder = limits => {
+      const service = createSubmissionService(createSubmissionRepository(submissionPrisma), trusted.ledger.authority, {
+        clock: () => new Date(), policy: limits, executionAdmission: trusted.decision('submit')
+      });
+      return conversation => service.submit(principal, conversation, randomUUID(),
+        { clientSubmissionId: randomUUID(), content: 'Synthetic evaluation only' });
+    };
+    const newConversation = async () => {
+      const conversation = randomUUID();
+      await fixture.query('INSERT INTO "Conversation" (id,"ideaId","updatedAt") VALUES ($1,$2,now())', [conversation, idea]);
+      return conversation;
+    };
+    const contenders = [evaluation, await newConversation()];
+    const admit = submitUnder({ ...evaluationPolicy, maximumAdmissions: undefined, requestsPerMinute: undefined });
+    const begin = Promise.withResolvers();
+    const submissions = contenders.map(async conversation => { await begin.promise; return admit(conversation); });
+    begin.resolve();
+    const admissions = await Promise.allSettled(submissions);
+    assert.equal(admissions.filter(result => result.status === 'fulfilled').length, 1);
+    assert.equal(admissions.find(result => result.status === 'rejected').reason.code, 'QUOTA_EXCEEDED');
+    const { generationId } = admissions.find(result => result.status === 'fulfilled').value;
+    assert.deepEqual(await ledger(generationId), { reservationState: 'RESERVED', measuredUnits: '0.00000' });
+    const rejectedConversation = contenders[admissions.findIndex(result => result.status === 'rejected')];
+    assert.deepEqual((await history(rejectedConversation)).items, []);
+    const fixtureAdmission = submitUnder({ ...evaluationPolicy, maximumAdmissions: undefined, requestsPerMinute: undefined,
+      quotaUnits: evaluationPolicy.reservationUnits * 12 });
+    const competitor = await fixtureAdmission(rejectedConversation);
     const pool = new Pool({ connectionString: `postgresql://fl_p9_worker:${credentials.standaloneWorker}@127.0.0.1:55439/${database}` });
+    const quotaRedis = new Redis(redisUrl.href, { maxRetriesPerRequest: 0, connectTimeout: 1000 });
     try {
       const prior = await pool.query(`SELECT 1 FROM "UsageLedger" u JOIN "GenerationAttempt" g ON g.id=u."reservationId"
         WHERE u."accountId"=$1 AND u."operationType"='generation' AND g."dispatchAuthorizedAt" IS NOT NULL LIMIT 1`, [account]);
       assert.equal(prior.rowCount, 1);
-      const repo = generationRepository(pool, { singleInvocation: true, bindClaimant: true, metered: true,
-        operationType: evaluationPolicy.operationType, oneInvocationReservation: evaluationPolicy.reservationUnits });
-      const scope = await repo.scope(generationId);
-      const deadline = Date.now() + 4000;
-      const lease = await repo.claim(scope, false, deadline);
-      assert.ok(lease);
-      assert.equal(await repo.markInvocation(scope, lease.epoch, deadline), true);
-      assert.equal(await repo.markInvocation(scope, lease.epoch, deadline), false);
-      assert.equal(await repo.recordUsage(scope, lease.epoch, { text: 'Synthetic result', responseId: null,
-        usage: { inputTokens: 100, outputTokens: 50, totalTokens: 150 } }), true);
-      assert.equal(await repo.finish(scope, lease.epoch, { id: randomUUID(), text: 'Synthetic result' }, deadline), true);
-      assert.deepEqual(await ledger(generationId), { reservationState: 'SETTLED', measuredUnits: '150.00000' });
-      await assert.rejects(accept, { code: 'QUOTA_EXCEEDED' });
+      const repo = generationRepository(pool, { singleInvocation: true, bindClaimant: true, budget: {
+        operationType: evaluationPolicy.operationType, reservationUnits: evaluationPolicy.reservationUnits, oneInvocationPerAccount: true
+      } });
+      const uncapped = generationRepository(pool, { singleInvocation: true, bindClaimant: true, budget: {
+        operationType: evaluationPolicy.operationType, reservationUnits: evaluationPolicy.reservationUnits
+      } });
+      const decision = trusted.decision('execute');
+      const authorize = createExecutionAuthorizer(pools.contextVerifier, trusted.ledger.authority, decision, 'execute');
+      const readContext = leasedContextReader(pool,
+        createContextGrantIssuer(pools.contextVerifier, trusted.ledger.authority, decision, 'fl_p9_worker'));
+      const usage = { inputTokens: 100, outputTokens: 50, totalTokens: 150 };
+      const result = { text: 'Synthetic result', responseId: null, usage };
+      const calls = new Map();
+      const runner = (repository, ids, respond = async () => result) => generationWorker(repository, () => null,
+        id => ids.includes(id), undefined, Date.now, async (context, signal) => {
+          calls.set(context.current.id, (calls.get(context.current.id) ?? 0) + 1);
+          return respond(context, signal);
+        }, { verifyExecution: scope => authorize(scope.id), readContext });
+      const job = id => ({ id, name: 'generation.requested', data: { generationId: id } });
+      const competingIds = [generationId, competitor.generationId];
+      const atDispatch = Promise.withResolvers();
+      let ready = 0;
+      const racingWorker = runner({ ...repo, async markInvocation(scope, epoch, expiry) {
+        assert.equal(await repo.markInvocation(scope, epoch - 1, expiry), false);
+        if (++ready === competingIds.length) atDispatch.resolve();
+        await atDispatch.promise;
+        return repo.markInvocation(scope, epoch, expiry);
+      } }, competingIds);
+      await Promise.all(competingIds.map(id => racingWorker.process(job(id))));
+      const outcomes = await Promise.all(competingIds.map(status));
+      const completed = outcomes.find(outcome => outcome.status === 'COMPLETED');
+      const denied = outcomes.find(outcome => outcome.status === 'FAILED');
+      assert.ok(completed && denied);
+      assert.equal(calls.get(completed.triggerMessageId), 1);
+      assert.equal(calls.get(denied.triggerMessageId) ?? 0, 0);
+      assert.deepEqual(denied.error, { code: 'GENERATION_FAILED', retryable: false });
+      assert.deepEqual(await ledger(completed.id), { reservationState: 'SETTLED', measuredUnits: '150.00000' });
+      assert.deepEqual(await ledger(denied.id), { reservationState: 'RELEASED', measuredUnits: '0.00000' });
+      const { rows: [receipt] } = await fixture.query(`SELECT "inputTokens","outputTokens","totalTokens"
+        FROM "GenerationProviderReceipt" WHERE "attemptId"=$1`, [completed.id]);
+      assert.deepEqual(receipt, usage);
+      await Promise.all(competingIds.map(id => racingWorker.process(job(id))));
+      await racingWorker.recover(competingIds);
+      assert.deepEqual([...calls.values()], [1]);
 
-      const cancellationService = createSubmissionService(createSubmissionRepository(submissionPrisma), trusted.ledger.authority, {
-        clock: () => new Date(), policy: { ...evaluationPolicy, maximumAdmissions: 2, requestsPerMinute: undefined,
-          quotaUnits: evaluationPolicy.quotaUnits + 150 },
-        executionAdmission: trusted.decision('submit')
-      });
-      const cancelled = await cancellationService.submit(principal, evaluation, randomUUID(),
-        { clientSubmissionId: randomUUID(), content: 'Synthetic cancellation before expiry' });
+      for (const [column, replacement, disposition] of [
+        ['reservationId', randomUUID(), 'RESERVED'], ['reservedUnits', 0, 'RESERVED'],
+        ['reservedUnits', evaluationPolicy.reservationUnits - 1, 'RELEASED'], ['accountId', foreign, 'RESERVED']
+      ]) {
+        const { generationId: deniedId, messageId } = await fixtureAdmission(await newConversation());
+        await fixture.query('UPDATE "UsageLedger" SET "' + column + '"=$2 WHERE "reservationId"=$1', [deniedId, replacement]);
+        const deniedWorker = runner(uncapped, [deniedId]);
+        await deniedWorker.process(job(deniedId));
+        await deniedWorker.recover([deniedId]);
+        assert.equal(calls.get(messageId) ?? 0, 0);
+        const outcome = await status(deniedId);
+        assert.equal(outcome.status, 'FAILED');
+        assert.deepEqual(outcome.error, { code: 'GENERATION_FAILED', retryable: false });
+        const { rows: [attempt] } = await fixture.query('SELECT "dispatchAuthorizedAt" FROM "GenerationAttempt" WHERE id=$1', [deniedId]);
+        assert.equal(attempt.dispatchAuthorizedAt, null);
+        assert.deepEqual(await ledger(column === 'reservationId' ? replacement : deniedId),
+          { reservationState: disposition, measuredUnits: '0.00000' });
+      }
+
+      const freePolicy = freeGroqPolicy({ FL_P9_ISOLATED: '1', FL_GROQ_ORG_PLAN: 'free',
+        FL_GROQ_ORG_RPM: '30', FL_GROQ_ORG_RPD: '1000', FL_GROQ_ORG_TPM: '8000', FL_GROQ_ORG_TPD: '200000' });
+      const quota = groqFreeQuota(quotaRedis, createHash('sha256').update(run + ':budget-test').digest('hex'), freePolicy);
+      const releaseQuota = await quota.reserve();
+      assert.ok(releaseQuota);
+      let posts = 0;
+      const provider = groqFounderProvider('gsk_offline_synthetic_fixture', async () => {
+        posts++;
+        throw new Error('Synthetic transport uncertainty');
+      }, undefined, { policy: freePolicy, quota });
+      const respond = (context, signal) => provider.generate(founderPrompt(context), signal);
+      const blocked = await fixtureAdmission(await newConversation());
+      const blockedWorker = runner(uncapped, [blocked.generationId], respond);
+      await blockedWorker.process(job(blocked.generationId));
+      assert.equal(posts, 0);
+      assert.deepEqual((await status(blocked.generationId)).error, { code: 'GENERATION_FAILED', retryable: false });
+      assert.deepEqual(await ledger(blocked.generationId), { reservationState: 'RELEASED', measuredUnits: '0.00000' });
+      await releaseQuota(0);
+      const ambiguous = await fixtureAdmission(await newConversation());
+      const ambiguousWorker = runner(uncapped, [ambiguous.generationId], respond);
+      await ambiguousWorker.process(job(ambiguous.generationId));
+      await ambiguousWorker.process(job(ambiguous.generationId));
+      await ambiguousWorker.recover([ambiguous.generationId]);
+      assert.equal(posts, 1);
+      assert.deepEqual((await status(ambiguous.generationId)).error, { code: 'PROVIDER_OUTCOME_UNKNOWN', retryable: false });
+      assert.deepEqual(await ledger(ambiguous.generationId), { reservationState: 'RESERVED', measuredUnits: '0.00000' });
+
+      const cancelled = await fixtureAdmission(evaluation);
       assert.equal((await cancel(cancelled.generationId)).status, 'CANCEL_REQUESTED');
       await fixture.query(`UPDATE "GenerationAttempt" SET "deadlineAt"=clock_timestamp()-interval '1 second' WHERE id=$1`,
         [cancelled.generationId]);
@@ -1417,7 +1512,7 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
       assert.equal(cancelledStatus.status, 'CANCELLED');
       assert.equal(cancelledStatus.error, undefined);
       assert.deepEqual(await ledger(cancelled.generationId), { reservationState: 'RELEASED', measuredUnits: '0.00000' });
-    } finally { await pool.end(); }
+    } finally { quotaRedis.disconnect(); await pool.end(); }
   }
 }
 
@@ -1486,15 +1581,15 @@ test('isolated HTTP submission through outbox, BullMQ and the fake generation wo
       const organization = randomBytes(32).toString('hex');
       const policy = { inputTokens: 1800, completionTokens: 1200,
         limits: { rpm: 10, rpd: 40, tpm: 3000, tpd: 3000 } };
-      const attempts = await Promise.allSettled([redis, quotaClient].map(client => groqFreeQuota(client, organization, policy).reserve()));
-      const accepted = attempts.filter(attempt => attempt.status === 'fulfilled');
+      const attempts = await Promise.all([redis, quotaClient].map(client => groqFreeQuota(client, organization, policy).reserve()));
+      const accepted = attempts.filter(Boolean);
       assert.equal(accepted.length, 1);
-      await accepted[0].value(); // Unknown usage keeps the full reservation.
+      await accepted[0](); // Unknown usage keeps the full reservation.
       quotaClient.disconnect();
       quotaClient = connectQuotaClient();
       // Simulate lease expiry without advancing the usage window.
       await redis.del(`founders-lens:groq-free:{${organization}}:active`);
-      await assert.rejects(groqFreeQuota(quotaClient, organization, policy).reserve(), /quota is currently unavailable/);
+      assert.equal(await groqFreeQuota(quotaClient, organization, policy).reserve(), undefined);
     } finally { quotaClient.disconnect(); }
     const liveBroker = (await redis.info('server')).match(/^run_id:(\w+)/m)?.[1];
     assert.ok(liveBroker);

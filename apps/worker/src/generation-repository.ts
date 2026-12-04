@@ -12,7 +12,7 @@ export type Scope = {
 };
 export type Lease = { epoch: number; remainingMs: number };
 type Finalization =
-  | { kind: 'rebuild-unavailable' }
+  | { kind: 'rebuild-unavailable' | 'provider-budget-denied' }
   | { kind: 'standard' | 'context-change-only'; observation?: ProviderResult };
 
 function sameScopeIdentity(expected: Scope, current: Scope) {
@@ -64,12 +64,18 @@ async function settle(operationType: string, tx: PoolClient, scope: Scope, usage
         AND (NOT $3::boolean OR ("operationType"=$4 AND unit='tokens')) FOR UPDATE`, [scope.accountId, scope.id, metered, operationType]);
   if (usage === 'SETTLED' && reservation?.reservationState === 'SETTLED' &&
     (metered || Number(reservation.reservedUnits) === 1) && Number(reservation.measuredUnits) === measured) return;
+  const units = Number(reservation?.reservedUnits);
   if (!reservation || reservation.reservationState !== 'RESERVED' ||
-    (metered ? Number(reservation.reservedUnits) < 1 : Number(reservation.reservedUnits) !== 1) ||
+    (metered ? !Number.isSafeInteger(units) || units < 1 : units !== 1) ||
     Number(reservation.measuredUnits) !== 0) {
+    // A proven no-call outcome can finish even when there is no safe
+    // reservation to release. Never repair malformed accounting here.
+    if (metered && usage === 'RELEASED') return;
     throw new Error('Generation reservation unavailable');
   }
   if (usage === 'UNKNOWN') return;
+  // Admission requires the configured amount. Release only clears an owned,
+  // unused hold after a proven no-call outcome, even if its amount was wrong.
   const result = await tx.query(`UPDATE "UsageLedger" SET "reservationState"=$3,"measuredUnits"=$4
     WHERE "accountId"=$1 AND "reservationId"=$2 AND "reservationState"='RESERVED'`,
   [scope.accountId, scope.id, usage, usage === 'SETTLED' ? measured : 0]);
@@ -77,12 +83,16 @@ async function settle(operationType: string, tx: PoolClient, scope: Scope, usage
 }
 
 /** Use single invocation for a run that cannot safely repeat an external side effect. */
-export function generationRepository(pool: Pool, { singleInvocation = false, bindClaimant = false, metered = false, operationType = 'generation',
-  oneInvocationReservation }: { singleInvocation?: boolean; bindClaimant?: boolean; metered?: boolean;
-    operationType?: 'generation' | 'groq_free_evaluation'; oneInvocationReservation?: number } = {}) {
+export function generationRepository(pool: Pool, { singleInvocation = false, bindClaimant = false, budget }: {
+  singleInvocation?: boolean; bindClaimant?: boolean;
+  budget?: { operationType: 'generation' | 'groq_free_evaluation'; reservationUnits: number; oneInvocationPerAccount?: boolean };
+} = {}) {
+  const metered = budget !== undefined;
+  const operationType = budget?.operationType ?? 'generation';
   if (metered && (!singleInvocation || !bindClaimant)) throw new Error('Metering requires a single claimant invocation');
-  if (oneInvocationReservation !== undefined && (!metered || !Number.isSafeInteger(oneInvocationReservation) ||
-    oneInvocationReservation < 1)) throw new Error('Invalid single-invocation budget');
+  if (budget && (!Number.isSafeInteger(budget.reservationUnits) || budget.reservationUnits < 1)) {
+    throw new Error('Invalid metered reservation');
+  }
   const usageFor = (tx: PoolClient, scope: Scope) => metered ? observedUsage(tx, scope.id) : knownUsage(tx, scope);
   const measuredUnits = (receipt: Awaited<ReturnType<typeof usageFor>>) =>
     receipt && 'totalTokens' in receipt ? receipt.totalTokens : 1;
@@ -220,19 +230,20 @@ export function generationRepository(pool: Pool, { singleInvocation = false, bin
           state.leaseEpoch !== epoch || state.contextEpoch !== scope.contextEpoch) return false;
         // The account lock serializes this check with every approved generation
         // marker. Any prior marker consumes the cap even when no receipt exists.
-        if (oneInvocationReservation !== undefined) {
-          const { rows: [budget] } = await tx.query<{ permitted: boolean }>(`SELECT EXISTS (
+        if (budget) {
+          const { rows: [admission] } = await tx.query<{ permitted: boolean }>(`SELECT EXISTS (
             SELECT 1 FROM public."UsageLedger" WHERE "reservationId"=$1 AND "accountId"=$2
               AND unit='tokens' AND "operationType"=$4 AND "reservationState"='RESERVED'
               AND "reservedUnits"=$3 AND "measuredUnits"=0
-          ) AND NOT EXISTS (
+            FOR UPDATE
+          ) AND (NOT $5::boolean OR NOT EXISTS (
             SELECT 1 FROM public."GenerationAttempt" g JOIN public."Conversation" c ON c.id=g."conversationId"
             JOIN public."Idea" i ON i.id=c."ideaId"
             WHERE i."ownerId"=$2 AND g."dispatchAuthorizedAt" IS NOT NULL
               AND ($4='generation' OR EXISTS (SELECT 1 FROM public."UsageLedger" u
                 WHERE u."reservationId"=g.id AND u."accountId"=$2 AND u."operationType"=$4 AND u.unit='tokens'))
-          ) AS permitted`, [scope.id, scope.accountId, oneInvocationReservation, operationType]);
-          if (budget?.permitted !== true) return false;
+          )) AS permitted`, [scope.id, scope.accountId, budget.reservationUnits, operationType, budget.oneInvocationPerAccount === true]);
+          if (admission?.permitted !== true) return false;
         }
         const result = await tx.query(`UPDATE "GenerationAttempt" SET "dispatchAuthorizedAt"=clock_timestamp()
           WHERE id=$1 AND "leaseUntil">clock_timestamp() AND "deadlineAt">clock_timestamp()
@@ -268,11 +279,13 @@ export function generationRepository(pool: Pool, { singleInvocation = false, bin
         if (!await clearanceCurrent(tx, clearanceExpiry)) return false;
         // Account for validated metered usage even when the candidate cannot
         // be published. Without a receipt, a marked dispatch stays reserved.
-        if (changed && metered && state.started && outcome.kind !== 'rebuild-unavailable' && outcome.observation?.usage) {
+        if (changed && metered && state.started && 'observation' in outcome && outcome.observation?.usage) {
           await recordObservation(tx, scope.id, epoch, outcome.observation);
         }
         const receipt = state.started ? await usageFor(tx, scope) : undefined;
-        if (!cancelled && !invalidated && completion) {
+        const providerBudgetDenied = outcome.kind === 'provider-budget-denied';
+        if (providerBudgetDenied && (!metered || !state.started || receipt)) return false;
+        if (!cancelled && !invalidated && !providerBudgetDenied && completion) {
           if (receipt?.leaseEpoch !== epoch) return false;
           const { rows: [row] } = await tx.query<{ sequence: number }>(`UPDATE "Conversation"
             SET "nextSequence"="nextSequence"+1 WHERE id=$1 RETURNING "nextSequence"-1 AS sequence`, [scope.conversationId]);
@@ -291,12 +304,14 @@ export function generationRepository(pool: Pool, { singleInvocation = false, bin
           await tx.query(`UPDATE "GenerationAttempt" SET "selectedAt"=NULL
             WHERE "triggerMessageId"=$1 AND "conversationId"=$2 AND "selectedAt" IS NOT NULL`, [scope.triggerMessageId,scope.conversationId]);
         }
-        await settle(operationType, tx, scope, receipt ? 'SETTLED' : state.started ? 'UNKNOWN' : 'RELEASED', measuredUnits(receipt), metered);
-        const status = cancelled ? 'CANCELLED' : invalidated || !completion ? 'FAILED' : 'COMPLETED';
+        await settle(operationType, tx, scope, receipt ? 'SETTLED' : state.started && !providerBudgetDenied ? 'UNKNOWN' : 'RELEASED',
+          measuredUnits(receipt), metered);
+        const status = cancelled ? 'CANCELLED' : invalidated || providerBudgetDenied || !completion ? 'FAILED' : 'COMPLETED';
         let errorCode = null;
         if (status === 'FAILED') {
           errorCode = invalidated ? 'CONTEXT_CHANGED' :
-            singleInvocation && state.started && !receipt ? 'PROVIDER_OUTCOME_UNKNOWN' : 'FAKE_EXECUTION_FAILED';
+            singleInvocation && state.started && !receipt && !providerBudgetDenied ? 'PROVIDER_OUTCOME_UNKNOWN' :
+              metered ? 'GENERATION_FAILED' : 'FAKE_EXECUTION_FAILED';
         }
         const result = await tx.query(`UPDATE "GenerationAttempt" SET status=$2::"GenerationStatus","completedAt"=clock_timestamp(),
           "selectedAt"=CASE WHEN $2::"GenerationStatus"='COMPLETED' THEN clock_timestamp() END,

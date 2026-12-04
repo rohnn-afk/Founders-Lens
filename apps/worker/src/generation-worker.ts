@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { assembleGenerationContext, offlineAssistantContent, type GenerationContext, type OfflineAssistantContent } from './generation-context.js';
 import type { Lease, Repository, Scope } from './generation-repository.js';
-import type { ProviderResult } from './founder-provider.js';
+import { ProviderBudgetDenied, type ProviderResult } from './founder-provider.js';
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 type Authority = (scope: string, query: { nonce: string; requestedAt: number }) => Promise<{
@@ -126,6 +126,7 @@ export function generationWorker(repository: Repository, authority: Authority, a
     let timeout: ReturnType<typeof setTimeout> | undefined;
     let result: { id: string; text: string; assistantContent?: OfflineAssistantContent } | null = null;
     let observation: ProviderResult | undefined;
+    let providerBudgetDenied = false;
     try {
       if (timeoutMs > 0 && !stopping) {
         const interrupted = new Promise<never>((_, reject) => {
@@ -146,7 +147,8 @@ export function generationWorker(repository: Repository, authority: Authority, a
                 trusted?.structuredOffline && context && { assistantContent: offlineAssistantContent(context) }) };
         }
       }
-    } catch {
+    } catch (error) {
+      providerBudgetDenied = error instanceof ProviderBudgetDenied;
       // A provider rejection or interruption leaves no candidate. The
       // durable marker and receipt determine the safe recovery outcome.
     }
@@ -165,7 +167,8 @@ export function generationWorker(repository: Repository, authority: Authority, a
     // write independently verifies scope, cancellation, context and epoch.
     const finalizationExpiry = stopping ? undefined : await clearance(scope);
     if (finalizationExpiry && !stopping) await repository.finish(scope, lease.epoch, result, finalizationExpiry,
-      { kind: accountingFailed ? 'context-change-only' : 'standard', ...(observation && { observation }) });
+      providerBudgetDenied ? { kind: 'provider-budget-denied' } :
+        { kind: accountingFailed ? 'context-change-only' : 'standard', ...(observation && { observation }) });
   }
 
   return {
