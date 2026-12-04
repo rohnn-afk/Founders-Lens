@@ -451,9 +451,13 @@ async function postgres(id, run, credentials) {
           GRANT SELECT ("occurredAt") ON public."UsageLedger" TO ${roles.api};
           GRANT SELECT ON public."GenerationProviderReceipt" TO ${roles.fixture};
           GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO ${roles.api}`);
-        await admin.query(`GRANT SELECT ("dispatchAuthorizedAt"), UPDATE ("leaseClaimant","deadlineAt")
+        await admin.query(`GRANT SELECT ("dispatchAuthorizedAt","errorCode","contextEpoch"), UPDATE ("leaseClaimant","deadlineAt")
           ON public."GenerationAttempt" TO ${roles.fixture}`);
         await admin.query(`GRANT INSERT (provenance) ON public."MemoryRevision" TO ${roles.fixture};
+          GRANT SELECT ("contextEpoch") ON public."Idea" TO ${roles.fixture};
+          GRANT UPDATE ("contextEpoch") ON public."Idea" TO ${roles.fixture};
+          GRANT SELECT (id,"ideaId",status,"currentVersion"), UPDATE (status,"currentVersion","currentContent","updatedAt")
+            ON public."ConfirmedMemory" TO ${roles.fixture};
           GRANT INSERT (id,"ideaId","sourceMessageId","resultMemoryId",kind,candidate,status,"reviewedById","reviewedAt")
             ON public."MemoryProposal" TO ${roles.fixture};
           GRANT INSERT (id,"ideaId",origin,trust,finding,"sourceTitle","sourceLocator","retrievedAt",limitations)
@@ -526,7 +530,7 @@ async function verify(pool, name, run) {
 }
 
 /** Exercise the new function through separate authenticated PostgreSQL logins. */
-async function verifyContextProjection(credentials, attempt, lease, epoch, selectedOutput, approvedMemory) {
+async function verifyContextProjection(credentials, attempt, lease, epoch, selectedOutput, approvedMemory, lineageChanged = false) {
   const connect = (user, password) => new Pool({ host: '127.0.0.1', port: 55439, database, user, password, max: 1 });
   const reader = connect('fl_p9_context', credentials.context);
   const wrong = connect('fl_p9_other_context', credentials.context);
@@ -537,7 +541,9 @@ async function verifyContextProjection(credentials, attempt, lease, epoch, selec
   try {
     assert.equal(await read(reader), null);
     await setup.query('UPDATE "GenerationAttempt" SET "leaseClaimant"=$2 WHERE id=$1', [attempt, 'fl_p9_context']);
-    await issuer.query(`INSERT INTO p9_context.context_grant VALUES ($1,$2,$3,clock_timestamp()+interval '2 seconds')`,
+    await issuer.query(`INSERT INTO p9_context.context_grant VALUES ($1,$2,$3,clock_timestamp()+interval '2 seconds')
+      ON CONFLICT (attempt_id) DO UPDATE SET lease_epoch=EXCLUDED.lease_epoch,
+        context_epoch=EXCLUDED.context_epoch, valid_until=EXCLUDED.valid_until`,
       [attempt, lease, epoch]);
     assert.equal(await read(wrong), null);
     assert.equal(await read(reader, randomUUID()), null);
@@ -545,7 +551,11 @@ async function verifyContextProjection(credentials, attempt, lease, epoch, selec
     assert.equal(await read(reader, attempt, lease, epoch + 1), null);
     const projection = await leasedContextReader(reader, async (id, claim, context) => {
       assert.deepEqual([id, claim, context], [attempt, lease, epoch]);
-    }, Boolean(approvedMemory))({ id: attempt, contextEpoch: epoch }, { epoch: lease });
+    }, approvedMemory !== undefined)({ id: attempt, contextEpoch: epoch }, { epoch: lease });
+    if (lineageChanged) {
+      assert.equal(projection, null);
+      return projection;
+    }
     assert.ok(projection?.current.text);
     assert.deepEqual(projection.memory.map(item => item.id), approvedMemory ? [approvedMemory] : []);
     if (approvedMemory) {
@@ -557,6 +567,7 @@ async function verifyContextProjection(credentials, attempt, lease, epoch, selec
     }
     assert.ok(projection.previous.length <= 3);
     if (selectedOutput) assert.deepEqual(projection.previous.map(turn => turn.assistant?.id), [selectedOutput]);
+    if (approvedMemory === null) assert.deepEqual(projection.previous, []);
     assert.equal(await read(reader), null);
     await issuer.query(`INSERT INTO p9_context.context_grant VALUES ($1,$2,$3,clock_timestamp()-interval '1 second')`,
       [attempt, lease, epoch]);
@@ -567,6 +578,7 @@ async function verifyContextProjection(credentials, attempt, lease, epoch, selec
     await assert.rejects(reader.query('DELETE FROM p9_context.context_grant'), { code: '42501' });
     await assert.rejects(reader.query('CREATE TABLE p9_context.denied (id integer)'), { code: '42501' });
     await assert.rejects(issuer.query('SELECT content FROM "Message"'), { code: '42501' });
+    return projection;
   } finally {
     await Promise.all([reader.end(), wrong.end(), issuer.end(), setup.end()]);
   }
@@ -693,10 +705,26 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
     return rows[0];
   };
 
-  let fake, lastContext, expire = false, dispatchDenied = false, executions = 0;
+  let fake, lastContext, beforePublication, approvedContextAttempt, beforeInvocation, expire = false, dispatchDenied = false, executions = 0;
   const allowed = new Set(), work = generationRepository(pools.worker, { singleInvocation: true });
   const founderProvider = deterministicFounderProvider();
-  const worker = generationWorker(work, async (scope, query) => {
+  const worker = generationWorker({
+    ...work,
+    readContext(scope, epoch, expiry) {
+      return scope.id === approvedContextAttempt?.id
+        ? verifyContextProjection(credentials, scope.id, epoch, scope.contextEpoch, undefined, approvedContextAttempt.memory,
+          approvedContextAttempt.originalEpoch !== undefined && approvedContextAttempt.originalEpoch !== scope.contextEpoch)
+        : work.readContext(scope, epoch, expiry);
+    },
+    async markInvocation(...args) {
+      await beforeInvocation?.(...args);
+      return work.markInvocation(...args);
+    },
+    async finish(...args) {
+      await beforePublication?.(...args);
+      return work.finish(...args);
+    }
+  }, async (scope, query) => {
     const proof = evidence(scope, query);
     return expire && proof ? { ...proof, validUntil: proof.observedAt } : proof;
   }, id => allowed.has(id), undefined, Date.now, async (context, signal) => {
@@ -1056,6 +1084,25 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
       VALUES ($1,$2,1,$3,$4,$5)`, [randomUUID(), memory, content, actor, proposal ? { proposalId: proposal } : {}]);
     return memory;
   }
+  async function removeMemory(memory) {
+    const removal = await fixture.connect();
+    try {
+      await removal.query('BEGIN');
+      const { rows: [{ contextEpoch }] } = await removal.query(`UPDATE "Idea"
+        SET "contextEpoch"="contextEpoch"+1 WHERE id=$1 RETURNING "contextEpoch"`, [idea]);
+      const tombstone = { removed: true };
+      const { rows: [removed] } = await removal.query(`UPDATE "ConfirmedMemory"
+        SET status='REMOVED',"currentVersion"="currentVersion"+1,"currentContent"=$2,"updatedAt"=now()
+        WHERE id=$1 AND "ideaId"=$3 AND status='ACTIVE' RETURNING "currentVersion"`, [memory, tombstone, idea]);
+      await removal.query(`INSERT INTO "MemoryRevision" (id,"memoryId",version,content,"actorId")
+        VALUES ($1,$2,$3,$4,$5)`, [randomUUID(), memory, removed.currentVersion, tombstone, account]);
+      await removal.query('COMMIT');
+      return contextEpoch;
+    } finally {
+      await removal.query('ROLLBACK');
+      removal.release();
+    }
+  }
   const otherIdea = randomUUID();
   await fixture.query('INSERT INTO "Idea" (id,"ownerId",title,"updatedAt") VALUES ($1,$2,$3,now())',
     [otherIdea, account, 'Other synthetic idea']);
@@ -1067,6 +1114,7 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
   await fixture.query('INSERT INTO "Idea" (id,"ownerId",title,"updatedAt") VALUES ($1,$2,$3,now())',
     [foreignIdea, foreign, 'Foreign synthetic idea']);
   await seedMemory(foreignIdea, 'Foreign account confidential marker', 'ACTIVE', foreign);
+  await seedMemory(idea, 'Wrong approval actor confidential marker', 'ACTIVE', foreign, admitted.messageId);
   await fixture.query(`INSERT INTO "MemoryProposal" (id,"ideaId",kind,candidate)
     VALUES ($1,$2,'FACT',$3)`, [randomUUID(), idea, { text: 'Pending confidential marker' }]);
   let contextReady, finishFollowUp;
@@ -1132,6 +1180,11 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
     assert.equal(await read(during, leaseEpoch + 1, active.contextEpoch), null);
     assert.equal(await read(during, leaseEpoch, active.contextEpoch, Date.now() - 1), null);
     assert.equal(await work.readContext({ ...active, accountId: foreign }, leaseEpoch, Date.now() + 1000), undefined);
+    assert.equal(await work.readContext({ ...active, subjectKeyVersion: active.subjectKeyVersion + 1 },
+      leaseEpoch, Date.now() + 1000), undefined);
+    const reorderedScope = Object.fromEntries(Object.entries(active).reverse());
+    assert.equal((await work.readContext(reorderedScope, leaseEpoch, Date.now() + 1000)).current.id,
+      active.triggerMessageId);
     const removed = await seedMemory(idea, 'Removed confidential marker', 'REMOVED');
     assert.notEqual(removed, reviewed);
     const visible = await read(during, leaseEpoch, active.contextEpoch);
@@ -1145,36 +1198,114 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
     try { assert.equal(await read(during, leaseEpoch, active.contextEpoch), null); }
     finally { await fixture.query('DELETE FROM "DataOperation" WHERE id=$1', [deletion]); }
     assert.equal((await cancel(during)).status, 'CANCEL_REQUESTED');
+    if (!browserMode) {
+      const revokedAfterCancel = await seedMemory(idea, 'Synthetic cancellation race memory', 'ACTIVE', account, admitted.messageId);
+      beforePublication = async scope => {
+        if (scope.id === during) assert.equal(await removeMemory(revokedAfterCancel), scope.contextEpoch + 1);
+      };
+    }
   }
   finally { resume('Discarded by cancellation'); }
   await terminal(during, 'CANCELLED');
+  beforePublication = undefined;
   assert.equal((await ledger(during)).reservationState, 'SETTLED');
   assert.equal((await fixture.query('SELECT id FROM "Message" WHERE "generationAttemptId"=$1', [during])).rowCount, 0);
 
-  fake = async () => { expire = true; return 'Discarded after clearance expiry'; };
+  fake = async () => {
+    if (browserMode) expire = true;
+    return 'Synthetic candidate before publication';
+  };
   const known = (await submit(second)).generationId;
+  const callsBeforeKnown = executions;
+  if (!browserMode) approvedContextAttempt = { id: known, memory: reviewed };
   dispatchDenied = true;
   const deniedEvent = await poll(known);
   assert.equal(await queue.getJob(known), undefined);
   assert.equal((await outbox(known)).lastErrorCode, 'SUPPRESSION_UNAVAILABLE');
   await fixture.query('UPDATE "OutboxEvent" SET "nextAttemptAt"=now() WHERE id=$1', [deniedEvent]);
   dispatchDenied = false;
-  const knownJob = await delivered(known);
+  const publication = Promise.withResolvers();
+  const resumePublication = Promise.withResolvers();
+  if (!browserMode) beforePublication = async (scope, epoch, candidate) => {
+    if (scope.id === known && candidate) {
+      publication.resolve({ scope, epoch });
+      await resumePublication.promise;
+    }
+  };
+  let knownJob;
+  try {
+    knownJob = await delivered(known);
+    if (!browserMode) {
+      const { scope: stale, epoch } = await Promise.race([publication.promise,
+        sleep(4000).then(() => { throw new Error('Candidate did not reach publication'); })]);
+      assert.deepEqual(lastContext.memory.map(item => item.id), [reviewed]);
+      assert.equal(await removeMemory(reviewed), stale.contextEpoch + 1);
+      assert.equal(await work.heartbeat(stale, epoch), undefined);
+      assert.equal(await work.finish(stale, epoch - 1, null, Date.now() + 1000), false);
+    }
+  } finally {
+    beforePublication = undefined;
+    resumePublication.resolve();
+  }
   await until(async () => (await knownJob.getState()) === 'completed');
   expire = false;
-  assert.equal((await status(known)).status, 'RUNNING');
+  assert.equal((await status(known)).status, browserMode ? 'RUNNING' : 'FAILED');
+  if (!browserMode) {
+    assert.deepEqual((await status(known)).error, { code: 'CONTEXT_CHANGED', retryable: false });
+    assert.equal((await fixture.query('SELECT "errorCode" FROM "GenerationAttempt" WHERE id=$1', [known])).rows[0].errorCode,
+      'CONTEXT_CHANGED');
+  }
+  assert.equal((await status(known)).selected, false);
   const scope = await work.scope(known);
   const { rows: [attempt] } = await fixture.query('SELECT "leaseEpoch" FROM "GenerationAttempt" WHERE id=$1', [known]);
-  assert.equal((await ledger(known)).reservationState, 'RESERVED');
+  assert.equal((await ledger(known)).reservationState, browserMode ? 'RESERVED' : 'SETTLED');
   const expireLease = id => fixture.query('UPDATE "GenerationAttempt" SET "leaseUntil"=now()-interval \'1 second\' WHERE id=$1', [id]);
-  await expireLease(known);
+  if (browserMode) await expireLease(known);
   assert.equal(await work.readContext(scope, attempt.leaseEpoch, Date.now() + 1000), undefined);
   assert.equal(await work.heartbeat(scope, attempt.leaseEpoch), false);
   await worker.recover([known]);
   await worker.recover([known]);
   assert.equal((await status(known)).status, 'FAILED');
+  assert.equal(executions, callsBeforeKnown + 1);
   assert.deepEqual(await ledger(known), { reservationState: 'SETTLED', measuredUnits: '1.00000' });
   assert.equal((await fixture.query('SELECT id FROM "Message" WHERE "generationAttemptId"=$1', [known])).rowCount, 0);
+  assert.equal((await status(followUp.generationId)).selected, true);
+
+  if (!browserMode) {
+    const revocable = await seedMemory(idea, 'Second approved synthetic memory', 'ACTIVE', account, admitted.messageId);
+    const preDispatch = (await submit(second)).generationId;
+    const before = await work.scope(preDispatch);
+    approvedContextAttempt = { id: preDispatch, memory: revocable, originalEpoch: before.contextEpoch };
+    const projected = Promise.withResolvers();
+    const resumeAdmission = Promise.withResolvers();
+    const callsBefore = executions;
+    beforeInvocation = async (scope, lease) => {
+      if (scope.id === preDispatch) {
+        projected.resolve(lease);
+        await resumeAdmission.promise;
+      }
+    };
+    let job, lease;
+    try {
+      job = await delivered(preDispatch);
+      lease = await Promise.race([projected.promise,
+        sleep(4000).then(() => { throw new Error('Projection did not reach dispatch admission'); })]);
+      assert.deepEqual(await ledger(preDispatch), { reservationState: 'RESERVED', measuredUnits: '0.00000' });
+      assert.equal(await removeMemory(revocable), before.contextEpoch + 1);
+    } finally {
+      beforeInvocation = undefined;
+      resumeAdmission.resolve();
+    }
+    await until(async () => (await job.getState()) === 'completed');
+    assert.equal(executions, callsBefore);
+    assert.deepEqual((await status(preDispatch)).error, { code: 'CONTEXT_CHANGED', retryable: false });
+    const { rows: [attempt] } = await fixture.query(`SELECT status,"errorCode","contextEpoch","dispatchAuthorizedAt",
+      "executionAttempts","leaseEpoch" FROM "GenerationAttempt" WHERE id=$1`, [preDispatch]);
+    assert.deepEqual(attempt, { status: 'FAILED', errorCode: 'CONTEXT_CHANGED', contextEpoch: before.contextEpoch + 1,
+      dispatchAuthorizedAt: null, executionAttempts: 1, leaseEpoch: lease });
+    assert.deepEqual(await ledger(preDispatch), { reservationState: 'RELEASED', measuredUnits: '0.00000' });
+    assert.equal((await fixture.query('SELECT id FROM "Message" WHERE "generationAttemptId"=$1', [preDispatch])).rowCount, 0);
+  }
 
   const unknown = (await submit(second)).generationId;
   const event = await outbox(unknown);
@@ -1212,13 +1343,22 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
   }
   await due();
   let uncertainInvocations = 0;
+  const freshProjection = Promise.withResolvers();
   fake = async () => {
     uncertainInvocations++;
+    freshProjection.resolve(lastContext);
     expire = true;
     throw new Error('Synthetic uncertain invocation');
   };
   const unknownJob = await delivered(unknown);
   await until(async () => (await unknownJob.getState()) === 'completed');
+  if (!browserMode) {
+    assert.equal(uncertainInvocations, 1);
+    assert.deepEqual((await freshProjection.promise).memory, []);
+    const fresh = await work.scope(unknown);
+    const { rows: [{ leaseEpoch }] } = await fixture.query('SELECT "leaseEpoch" FROM "GenerationAttempt" WHERE id=$1', [unknown]);
+    await verifyContextProjection(credentials, unknown, leaseEpoch, fresh.contextEpoch, undefined, null);
+  }
   expire = false;
   await expireLease(unknown);
   await worker.recover([unknown]);
@@ -1261,6 +1401,22 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
       assert.equal(await repo.finish(scope, lease.epoch, { id: randomUUID(), text: 'Synthetic result' }, deadline), true);
       assert.deepEqual(await ledger(generationId), { reservationState: 'SETTLED', measuredUnits: '150.00000' });
       await assert.rejects(accept, { code: 'QUOTA_EXCEEDED' });
+
+      const cancellationService = createSubmissionService(createSubmissionRepository(submissionPrisma), trusted.ledger.authority, {
+        clock: () => new Date(), policy: { ...evaluationPolicy, maximumAdmissions: 2, requestsPerMinute: undefined,
+          quotaUnits: evaluationPolicy.quotaUnits + 150 },
+        executionAdmission: trusted.decision('submit')
+      });
+      const cancelled = await cancellationService.submit(principal, evaluation, randomUUID(),
+        { clientSubmissionId: randomUUID(), content: 'Synthetic cancellation before expiry' });
+      assert.equal((await cancel(cancelled.generationId)).status, 'CANCEL_REQUESTED');
+      await fixture.query(`UPDATE "GenerationAttempt" SET "deadlineAt"=clock_timestamp()-interval '1 second' WHERE id=$1`,
+        [cancelled.generationId]);
+      await repo.expireMetered(cancelled.generationId, { accountId: account, conversationId: evaluation });
+      const cancelledStatus = await status(cancelled.generationId);
+      assert.equal(cancelledStatus.status, 'CANCELLED');
+      assert.equal(cancelledStatus.error, undefined);
+      assert.deepEqual(await ledger(cancelled.generationId), { reservationState: 'RELEASED', measuredUnits: '0.00000' });
     } finally { await pool.end(); }
   }
 }

@@ -56,7 +56,8 @@ function project(row: Attempt): Generation {
     ...(row.startedAt && { startedAt: row.startedAt.toISOString() }),
     ...(row.completedAt && { finishedAt: row.completedAt.toISOString() }),
     ...(status === 'FAILED' && { error: {
-      code: row.errorCode === 'PROVIDER_OUTCOME_UNKNOWN' ? 'PROVIDER_OUTCOME_UNKNOWN' : 'GENERATION_FAILED',
+      code: row.errorCode === 'PROVIDER_OUTCOME_UNKNOWN' || row.errorCode === 'CONTEXT_CHANGED'
+        ? row.errorCode : 'GENERATION_FAILED',
       retryable: false
     } }) });
 }
