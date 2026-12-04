@@ -567,7 +567,7 @@ test('designated Clerk browser reconnects to a committed Groq reply', {
     const second = await fetch(events, { headers, signal: AbortSignal.timeout(8000) });
     const frame = (await second.text()).split('\\n\\n').find(item => item.startsWith('event: generation.completed\\n'));
     const payload = frame ? JSON.parse(frame.split('\\ndata: ')[1]) : null;
-    const saved = await fetch(api + '/conversations/${conversation}/messages?assistantResponseVersion=2', {
+    const saved = await fetch(api + '/conversations/${conversation}/messages', {
       headers: auth, signal: AbortSignal.timeout(8000)
     });
     const items = saved.ok ? (await saved.json()).items : [];

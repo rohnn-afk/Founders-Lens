@@ -2,7 +2,8 @@
 // or issue network requests on import. Callers must authorize each invocation.
 import { ApiError, FinishReason, GoogleGenAI, ThinkingLevel } from '@google/genai';
 import { createHash } from 'node:crypto';
-import type { GenerationContext, OfflineAssistantContent } from './generation-context.js';
+import type { AssistantContent } from '@founders-lens/transcript-contract';
+import type { GenerationContext } from './generation-context.js';
 
 export const founderPromptVersion = 'founder-challenger-v1';
 export const founderInstructions = `You are Founder's Lens, a critical thinking partner for early-stage founders.
@@ -22,7 +23,7 @@ const geminiOrigin = 'https://generativelanguage.googleapis.com';
 export type FounderPrompt = { version: typeof founderPromptVersion; data: string };
 export type ProviderUsage = { inputTokens: number; outputTokens: number; totalTokens: number };
 export type ProviderResult = { text: string | null; usage: ProviderUsage | null; responseId: string | null;
-  assistantContent?: OfflineAssistantContent };
+  assistantContent?: AssistantContent };
 /** An adapter may signal this only before it attempts provider transport. */
 export class ProviderBudgetDenied extends Error {
   constructor() { super('Provider budget unavailable before invocation'); }

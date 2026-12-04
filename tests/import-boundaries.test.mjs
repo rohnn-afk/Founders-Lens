@@ -10,7 +10,8 @@ import ts from 'typescript';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const apps = ['web', 'api', 'worker', 'dispatcher'];
-const browserPackages = new Set(['next', 'react', 'react-dom']);
+const transcriptContract = '@founders-lens/transcript-contract';
+const browserPackages = new Set(['next', 'react', 'react-dom', transcriptContract]);
 const clerkUi = '@clerk/nextjs', clerkServer = '@clerk/nextjs/server';
 const authEntrypoints = new Map([
   ['proxy.ts', [clerkServer]],
@@ -134,7 +135,7 @@ test('application imports remain inside their own workspace and browser-safe dep
       assert.deepEqual(Object.keys(manifest.dependencies).sort(), [...browserPackages, clerkUi].sort());
     } else if (app === 'dispatcher' || app === 'worker') {
       assert.deepEqual(Object.keys(manifest.dependencies ?? {}).sort(),
-        app === 'worker' ? ['@google/genai', 'bullmq', 'ioredis', 'pg'] : ['bullmq', 'ioredis', 'pg']);
+        app === 'worker' ? [transcriptContract, '@google/genai', 'bullmq', 'ioredis', 'pg'] : ['bullmq', 'ioredis', 'pg']);
     }
   }
 });

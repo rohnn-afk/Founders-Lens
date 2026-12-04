@@ -8,7 +8,8 @@ import { SecurityError } from '../security/errors.js';
 import type { Principal } from '../security/principal.js';
 import { requireClearance, type SuppressionAuthority } from '../security/suppression-authority.js';
 import { lockIdea } from '../workspace/repository.js';
-import { digest, fingerprintVersion, messageDto, requestFingerprint, storedMessageText, SubmissionError, type MessageCreate } from './contracts.js';
+import { userMessageDto } from '@founders-lens/transcript-contract';
+import { digest, fingerprintVersion, requestFingerprint, storedMessageText, SubmissionError, type MessageCreate } from './contracts.js';
 import type { SubmissionRepository } from './service.js';
 
 const operation = 'saveConversationUserMessage';
@@ -52,7 +53,7 @@ export async function saveUserMessage(client: PrismaClient, scopes: Pick<Submiss
         existing.role !== 'USER' || existing.contentSchemaVersion !== 1 || existing.submissionSha256 !== contentHash ||
         !text.success || text.data.text !== body.content || receipt.algorithmVersion !== fingerprintVersion ||
         receipt.responseStatus !== 201 || receipt.status !== 'SUCCEEDED') throw new SecurityError('DEPENDENCY_UNAVAILABLE');
-      return messageDto.parse({ id: existing.id, conversationId, sequence: existing.sequence, role: 'USER',
+      return userMessageDto.parse({ id: existing.id, conversationId, sequence: existing.sequence, role: 'USER',
         content: text.data.text, createdAt: existing.createdAt.toISOString() });
     }
     // A USER turn from another command or a pruned receipt must never be duplicated.
@@ -70,6 +71,6 @@ export async function saveUserMessage(client: PrismaClient, scopes: Pick<Submiss
       status: 'SUCCEEDED', responseStatus: 201, responseRef: { messageId: id }, createdAt: now,
       expiresAt: new Date(now.getTime() + receiptLifetime) }, select: { id: true } });
     requireFresh();
-    return messageDto.parse({ id, conversationId, sequence, role: 'USER', content: body.content, createdAt: now.toISOString() });
+    return userMessageDto.parse({ id, conversationId, sequence, role: 'USER', content: body.content, createdAt: now.toISOString() });
   });
 }

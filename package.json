@@ -12,7 +12,8 @@
     "apps/web",
     "apps/api",
     "apps/worker",
-    "apps/dispatcher"
+    "apps/dispatcher",
+    "packages/transcript-contract"
   ],
   "scripts": {
     "check-toolchain": "node scripts/testing/check-toolchain.mjs",

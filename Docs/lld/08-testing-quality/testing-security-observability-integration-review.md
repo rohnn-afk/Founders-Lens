@@ -301,7 +301,7 @@ All rows are planned, Not Executed. Every founder operation requires Clerk authe
 | POST /api/v1/ideas/{ideaId}/conversations |  | ConversationCreate / Conversation | Q6D01-02/14; exact OpenAPI status/schema and DB/no-side-effect assertions |
 | GET /api/v1/conversations/{conversationId} |  | none / Conversation | Q6D01-02/14; exact OpenAPI status/schema and DB/no-side-effect assertions |
 | PATCH /api/v1/conversations/{conversationId} | If-Match | ConversationPatch / Conversation | Q6D01-02/14; exact OpenAPI status/schema and DB/no-side-effect assertions |
-| GET /api/v1/conversations/{conversationId}/messages |  | none / MessageList (default/1) or StructuredMessageList (opt-in/2) | Q6D03-09; exact OpenAPI status/schema and DB/no-side-effect assertions |
+| GET /api/v1/conversations/{conversationId}/messages |  | none / canonical MessageList | Q6D03-09; exact OpenAPI status/schema and DB/no-side-effect assertions |
 | POST /api/v1/conversations/{conversationId}/messages | Idempotency-Key | MessageCreate / MessageSubmission | Q6D03-09; exact OpenAPI status/schema and DB/no-side-effect assertions |
 | GET /api/v1/generations/{generationId} |  | none / Generation | Q6D03-09; exact OpenAPI status/schema and DB/no-side-effect assertions |
 | GET /api/v1/generations/{generationId}/events |  | none / EventStream | Q6D03-09; exact OpenAPI status/schema and DB/no-side-effect assertions |

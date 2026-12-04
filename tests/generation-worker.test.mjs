@@ -91,6 +91,33 @@ test('a metered Groq truncation passes usage to settlement once and never publis
   assert.deepEqual(finalizations, [null]);
 });
 
+test('a valid meter receipt survives rejection of malformed structured output', async () => {
+  const current = { ...scope, triggerMessageId: randomUUID() };
+  const receipts = [], finalizations = [];
+  const usage = { inputTokens: 10, outputTokens: 5, totalTokens: 15 };
+  const repository = {
+    scope: async () => current,
+    claim: async () => ({ epoch: 7, remainingMs: 5000 }),
+    markInvocation: async () => true,
+    heartbeat: async () => true,
+    async recordUsage(_scope, _epoch, result) { receipts.push(result.usage); return true; },
+    async finish(_scope, _epoch, response) { finalizations.push(response); }
+  };
+  const worker = generationWorker(repository, () => assert.fail('Fixture proof must not be used'), value => value === id,
+    undefined, () => 10, async () => ({
+      text: 'Synthetic candidate', responseId: null, usage,
+      assistantContent: { schemaVersion: 1, primaryStrategy: 'REFLECT', citationRefs: [], proposalIds: [],
+        actions: [{ type: 'REQUEST_RESEARCH' }], hiddenReasoning: 'Private' }
+    }), {
+      verifyExecution: async () => 100,
+      readContext: async () => ({ current: { id: current.triggerMessageId, text: 'Synthetic', truncated: false },
+        previous: [], memory: [] })
+    });
+  await worker.process(job);
+  assert.deepEqual(receipts, [usage]);
+  assert.deepEqual(finalizations, [null]);
+});
+
 test('expiry of either scope during markInvocation prevents fake execution', async () => {
   for (const firstToExpire of ['ACCOUNT', 'IDEA']) {
     let current = 10;

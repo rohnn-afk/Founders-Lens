@@ -5,10 +5,12 @@ COPY apps/api/package.json apps/api/package.json
 COPY apps/dispatcher/package.json apps/dispatcher/package.json
 COPY apps/worker/package.json apps/worker/package.json
 COPY apps/web/package.json apps/web/package.json
+COPY packages/transcript-contract/package.json packages/transcript-contract/package.json
 RUN npm ci --workspace=@founders-lens/web --include-workspace-root --ignore-scripts
 COPY tsconfig.base.json ./
 COPY scripts/runtime/next-cli.mjs scripts/runtime/next-cli.mjs
 COPY apps/web apps/web
+COPY packages/transcript-contract/index.ts packages/transcript-contract/index.ts
 ARG NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY
 ENV NEXT_PUBLIC_FL_WEB_ORIGIN=https://founders-lens-workspace-staging.onrender.com \
     NEXT_PUBLIC_FL_API_ORIGIN=https://founders-lens-staging-api.onrender.com

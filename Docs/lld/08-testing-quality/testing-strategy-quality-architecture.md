@@ -165,7 +165,7 @@ Each row specifies a test *design*, not successful behavior. Reuse/cross-link ca
 | QA6A-08 | P0 | Cancel/complete/regenerate races resolve to one durable selected state | DB + worker race |
 | QA6A-09 | P0 | Stale/absent/malformed `If-Match` produces appropriate non-overwriting outcome | API + DB |
 | QA6A-10 | P0 | Memory requires founder action; removed memory blocked from future current context, guarded by epochs | API + DB + AI worker |
-| QA6A-11 | P0 | AI output follows structured strategy/card/action constraints; default legacy transcript unchanged | Contract + worker |
+| QA6A-11 | P0 | AI output follows structured strategy/card/action constraints; canonical transcript exposes only validated committed enrichment | Contract + worker |
 | QA6A-12 | P0 | Research disabled blocks **new automatic** admissions after settings commit, not accepted/manual jobs | DB + worker race |
 | QA6A-13 | P0 | Evidence/source is attribution, not unverified truth; malicious text cannot alter authority | AI evaluation + security |
 | QA6A-14 | P0 | Approved snapshot immutable; creating next version never mutates old hash | API + DB |

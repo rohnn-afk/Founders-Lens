@@ -1,3 +1,6 @@
+import type { Message } from '@founders-lens/transcript-contract';
+export type { Message } from '@founders-lens/transcript-contract';
+
 // Browser-side workspace contracts. Views and controllers share these wire
 // shapes while the application supplies an API implementation at composition.
 // Entity versions support optimistic concurrency for idea edits.
@@ -20,12 +23,6 @@ export type ConversationCreate = { title?: string; proactiveResearch?: boolean }
 // in view state or in the session snapshot used to scope this client.
 type ReplyFailure = { status: 400 | 401 | 403 | 404 | 409 | 412 | 413 | 415 | 428 | 429 | 500 | 503; requestId?: string };
 export type Reply<T> = { status: 200 | 201; data: T } | ReplyFailure;
-export type Message = {
-  id: string; conversationId: string; sequence: number; role: 'USER' | 'ASSISTANT'; content: string; createdAt: string;
-  assistantContent?: { schemaVersion: 1; primaryStrategy: string; nextQuestion?: string;
-    citationRefs: { claimText: string; evidenceId: string; qualification?: string }[]; proposalIds: []; actions: [];
-    card?: { type: 'experiment'; hypothesis: string; plan: string; successSignals: string[]; timebox: string } };
-};
 export type Acceptance = { messageId: string; generationId: string; statusUrl: string; eventsUrl: string };
 export type MessageBody = Readonly<{ content: string; clientSubmissionId: string }>;
 /** Save-only transport has no generation ID, status or event channel. */

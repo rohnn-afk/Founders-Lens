@@ -2,6 +2,7 @@
 // inputs here and the repository reconstructs the same response on replay.
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
+import { assistantContent } from '@founders-lens/transcript-contract';
 
 export const uuid = z.uuid();
 export const keySchema = z.string().min(8).max(128);
@@ -40,30 +41,12 @@ export function digest(value: string) {
 
 export const transcriptQuery = z.strictObject({
   limit: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(1).max(100)).optional(),
-  cursor: z.string().min(1).max(256).optional(),
-  assistantResponseVersion: z.enum(['1', '2']).optional()
+  cursor: z.string().min(1).max(256).optional()
 });
 export type TranscriptQuery = z.infer<typeof transcriptQuery>;
 const turnAnchor = z.tuple([z.number().int().min(1).max(2147483647), z.union([z.literal(0), z.literal(1)])]);
 export type TurnAnchor = z.infer<typeof turnAnchor>;
-export const messageDto = z.strictObject({
-  id: uuid, conversationId: uuid, sequence: z.number().int().positive(),
-  role: z.enum(['USER', 'ASSISTANT']), content: z.string(), createdAt: z.iso.datetime()
-});
 export const storedMessageText = z.object({ text: z.string() });
-export const assistantCitation = z.strictObject({
-  claimText: z.string().min(1).max(1000), evidenceId: uuid, qualification: z.string().min(1).max(1000).optional()
-});
-export const assistantContent = z.strictObject({
-  schemaVersion: z.literal(1), primaryStrategy: z.enum(['EXPLORE', 'CHALLENGE', 'INFORM', 'COMPARE', 'ACT', 'REFLECT']),
-  citationRefs: z.array(assistantCitation).max(20), proposalIds: z.tuple([]), actions: z.tuple([]),
-  card: z.strictObject({ type: z.literal('experiment'), hypothesis: z.string().min(1).max(2000),
-    plan: z.string().min(1).max(3000), successSignals: z.array(z.string().min(1).max(1000)).min(1).max(6),
-    timebox: z.string().min(1).max(200) }).optional(),
-  nextQuestion: z.string().min(1).max(2000).optional()
-});
-export const structuredMessageDto = z.union([messageDto,
-  messageDto.extend({ role: z.literal('ASSISTANT'), assistantContent })]);
 export const storedStructuredMessage = storedMessageText.strict().extend({ assistantContent });
 
 // The signature binds the logical turn position to this owner, parent and
@@ -72,7 +55,7 @@ export function transcriptCursor(secret: Buffer) {
   if (secret.length < 32) throw new Error('Transcript cursor key is unavailable.');
   const key = Buffer.from(secret);
   const sign = (scope: string, value: string) =>
-    createHmac('sha256', key).update(JSON.stringify(['transcript-v1', scope, value])).digest();
+    createHmac('sha256', key).update(JSON.stringify(['transcript-v2', scope, value])).digest();
   return {
     encode(scope: string, anchor: TurnAnchor) {
       const value = Buffer.from(JSON.stringify(anchor)).toString('base64url');

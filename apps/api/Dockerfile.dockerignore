@@ -12,3 +12,6 @@
 !apps/api/src/
 !apps/api/src/**
 apps/api/src/generated/
+!packages/
+!packages/transcript-contract/
+!packages/transcript-contract/**

@@ -132,11 +132,11 @@ All proposed test statuses are `NOT_RUN`. No duration estimates or numeric perfo
 
 **Founder-visible outcome:** An authorized, context-aware fake AI reply streams and is then confirmed in the saved transcript.
 
-**Deliverables:** Approved transcript/context assembly, active approved memory selection, provenance/lineage and context-epoch fencing; versioned primary strategy and optional singleton card, at most two prominent actions; strict default legacy transcript versus opt-in structured response. Untrusted retrieved text is data only; no tool authority. SSE emits live-only progress, while authorized GET reconciles terminal results. Add bounded provider adapter and cost-deny gate **without enabling paid calls**.
+**Deliverables:** Approved transcript/context assembly, active approved memory selection, provenance/lineage and context-epoch fencing; versioned primary strategy and optional singleton card, at most two prominent actions; one canonical transcript with optional validated assistant enrichment. Untrusted retrieved text is data only; no tool authority. SSE emits live-only progress, while authorized GET reconciles terminal results. Add bounded provider adapter and cost-deny gate **without enabling paid calls**.
 
 **Gate:** Temporary fragments never appear as committed final answer; disconnect never automatically cancels or triggers resubmission; removed memory cannot re-enter active context through known lineage; unknown strategy/schema rejected safely; no private chain-of-thought exposed.
 
-**Planned proof:** IMP7B-18 context/epoch/removal race; IMP7B-19 SSE disconnect and GET reconciliation; IMP7B-20 default/structured response contract fixtures; IMP7B-21 zero-call budget-denied test.
+**Planned proof:** IMP7B-18 context/epoch/removal race; IMP7B-19 SSE disconnect and GET reconciliation; IMP7B-20 canonical mixed-format transcript, persisted enrichment, invalid content and retired selector/cursor fixtures; IMP7B-21 zero-call budget-denied test. The owner-approved [API §18 amendment](../02-api-security/api-contracts.md#imp7b-20-controlled-amendment--canonical-transcript) supersedes the original default/opt-in transcript requirement.
 
 ### M07 — Explicit memory review and controlled research
 

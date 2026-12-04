@@ -473,7 +473,7 @@ All scenarios below are **planned**. They are not usability research results, sc
 | Mobile/keyboard/contrast | §5/11; FE4A-03/24/25 | NFR-014/019; accessibility acceptance |
 | Cache/analytics | §7/12; FE4A-28 | Principal/idea isolation and no private telemetry |
 
-**Known contract dependencies:** `assistantResponseVersion=2`, actual optional `assistantContent` DTO, card variants, research-job enums, version headers, deletion status rules and exact route surfaces must be reconciled against current canonical files by Codex during 4C/4D. Illustrative wireframes do not add endpoints or fields. Avoid claiming source-level full compliance without access to the repository.
+**Known contract dependencies:** the canonical transcript and optional `assistantContent` DTO, card variants, research-job enums, version headers, deletion status rules and exact route surfaces must be reconciled against current canonical files by Codex during 4C/4D. Illustrative wireframes do not add endpoints or fields. Avoid claiming source-level full compliance without access to the repository.
 
 ## 13. New Phase 4B decisions requiring review
 

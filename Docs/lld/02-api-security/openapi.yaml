@@ -9,8 +9,8 @@ x-p5-am01-deletion-admission:
   compatibility: Existing DTOs/routes and lifecycle enums retained; stronger availability/freshness dependency; runtime proof pending
 info:
   title: "Founder's Lens API"
-  version: 0.5.0
-  description: P4-B01/B02 mapping design and Phase4 package explicitly approved under FE4D-A08,FL-P4-0.5-approved;0.5.0. Documentation only;runtime/provider/security/accessibility/model gates pending. Legacy fresh experiment creates reject missing hypothesis;historical accepted replay preserved. Explicit projection3 anddurable LearningEvidence capture are design artifacts,not executed migrations.
+  version: 0.6.0
+  description: IMP7B-20 adopts a canonical transcript GET per API section 18. P4-B01/B02 mapping design and Phase4 package explicitly approved under FE4D-A08,FL-P4-0.5-approved;0.5.0. Documentation only;runtime/provider/security/accessibility/model gates pending. Legacy fresh experiment creates reject missing hypothesis;historical accepted replay preserved. Explicit projection3 anddurable LearningEvidence capture are design artifacts,not executed migrations.
 x-pdf-export-limits:
   description: Engineering defaults under approved P2D-P05; runtime validation pending.
   canonicalContentMaxBytes: 1048576
@@ -702,13 +702,11 @@ paths:
       operationId: getConversationsConversationIdMessages
       responses:
         "200":
-          description: "Version1/default: legacy MessageList exactly; explicit assistantResponseVersion=2: StructuredMessageList, including legacy rows without enrichment. anyOf permits shared empty/legacy projections, not a cardinality loophole for cards."
+          description: Canonical logical-turn transcript with optional validated assistant content.
           content:
             application/json:
               schema:
-                anyOf:
-                  - $ref: "#/components/schemas/MessageList"
-                  - $ref: "#/components/schemas/StructuredMessageList"
+                $ref: "#/components/schemas/MessageList"
         "400":
           $ref: "#/components/responses/400"
         "401":
@@ -731,7 +729,7 @@ paths:
           $ref: "#/components/responses/500"
         "503":
           $ref: "#/components/responses/503"
-      description: Requires valid Clerk session and resource-level authorization. Other-owner resource IDs yield privacy-preserving 404. Provider and database failures must not produce partial authorization bypasses. Structured enrichment is opt-in using assistantResponseVersion=2; default JSON remains compatible with strict legacy Message validators. Authorize each read as before; no-store. Final enrichment only after committed validation.
+      description: Requires valid Clerk session and resource-level authorization. Other-owner resource IDs yield privacy-preserving 404. Provider and database failures must not produce partial authorization bypasses. Only eligible committed assistant rows include validated enrichment. Retired selectors and cursors return 400 VALIDATION_ERROR. Invalid stored content or unverified citations return 503 PROJECTION_UNAVAILABLE. Authorize every read; no-store.
       parameters:
         - in: path
           name: conversationId
@@ -753,16 +751,6 @@ paths:
           required: false
           schema:
             type: string
-        - in: query
-          name: assistantResponseVersion
-          required: false
-          schema:
-            type: integer
-            enum:
-              - 1
-              - 2
-            default: 1
-          description: 1/default returns exact legacy MessageList;2 opts into StructuredMessageList. Unknown value400. Cursor binds representation version; no request or SSE contract change.
     post:
       tags:
         - Conversation
@@ -1166,7 +1154,7 @@ paths:
               - 1
               - 2
             default: 1
-          description: "1/default retains exact legacy request/response schemas;2 selects this operation's versioned projection. Unknown400. Scope cursor and keyed fingerprint to normalized selection; no effect on assistantResponseVersion."
+          description: "1/default retains exact legacy request/response schemas;2 selects this operation's versioned projection. Unknown400. Scope cursor and keyed fingerprint to normalized selection; does not apply to the transcript."
   "/api/v1/memory-proposals/{proposalId}":
     patch:
       tags:
@@ -3090,6 +3078,8 @@ components:
         createdAt:
           type: string
           format: date-time
+        assistantContent:
+          $ref: "#/components/schemas/AssistantResponse"
       required:
         - id
         - conversationId
@@ -3097,6 +3087,18 @@ components:
         - role
         - content
         - createdAt
+      allOf:
+        - if:
+            properties:
+              role:
+                const: USER
+            required:
+              - role
+          then:
+            not:
+              required:
+                - assistantContent
+      description: Canonical message. assistantContent is present only for eligible ASSISTANT format-2 rows.
     Generation:
       type: object
       additionalProperties: false
@@ -4327,152 +4329,6 @@ components:
       required:
         - claimText
         - evidenceId
-    AssumptionResponseCard:
-      type: object
-      additionalProperties: false
-      properties:
-        type:
-          type: string
-          const: assumption
-        statement:
-          type: string
-          minLength: 1
-          maxLength: 2000
-        whyItMatters:
-          type: string
-          minLength: 1
-          maxLength: 1000
-        suggestedTest:
-          type: string
-          minLength: 1
-          maxLength: 1000
-        assumptionId:
-          type: string
-          format: uuid
-      required:
-        - type
-        - statement
-        - whyItMatters
-    EvidenceResponseCard:
-      type: object
-      additionalProperties: false
-      properties:
-        type:
-          type: string
-          const: evidence
-        finding:
-          type: string
-          minLength: 1
-          maxLength: 2000
-        evidenceIds:
-          type: array
-          minItems: 1
-          maxItems: 6
-          items:
-            type: string
-            format: uuid
-          uniqueItems: true
-        scope:
-          type: string
-          minLength: 1
-          maxLength: 500
-        limitations:
-          type: array
-          minItems: 0
-          maxItems: 6
-          items:
-            type: string
-            minLength: 1
-            maxLength: 1000
-      required:
-        - type
-        - finding
-        - evidenceIds
-        - scope
-        - limitations
-    ComparisonResponseCard:
-      type: object
-      additionalProperties: false
-      properties:
-        type:
-          type: string
-          const: comparison
-        options:
-          type: array
-          minItems: 2
-          maxItems: 4
-          items:
-            type: object
-            additionalProperties: false
-            properties:
-              id:
-                type: string
-                minLength: 1
-                maxLength: 64
-              label:
-                type: string
-                minLength: 1
-                maxLength: 200
-              summary:
-                type: string
-                minLength: 1
-                maxLength: 1000
-            required:
-              - id
-              - label
-              - summary
-        criteria:
-          type: array
-          minItems: 1
-          maxItems: 6
-          items:
-            type: object
-            additionalProperties: false
-            properties:
-              id:
-                type: string
-                minLength: 1
-                maxLength: 64
-              label:
-                type: string
-                minLength: 1
-                maxLength: 200
-              values:
-                type: array
-                minItems: 2
-                maxItems: 4
-                items:
-                  type: object
-                  additionalProperties: false
-                  properties:
-                    optionId:
-                      type: string
-                      minLength: 1
-                      maxLength: 64
-                    text:
-                      type: string
-                      minLength: 1
-                      maxLength: 1000
-                  required:
-                    - optionId
-                    - text
-            required:
-              - id
-              - label
-              - values
-        unknowns:
-          type: array
-          minItems: 0
-          maxItems: 10
-          items:
-            type: string
-            minLength: 1
-            maxLength: 1000
-      required:
-        - type
-        - options
-        - criteria
-        - unknowns
     ExperimentResponseCard:
       type: object
       additionalProperties: false
@@ -4500,58 +4356,12 @@ components:
           type: string
           minLength: 1
           maxLength: 200
-        constraints:
-          type: array
-          minItems: 0
-          maxItems: 6
-          items:
-            type: string
-            minLength: 1
-            maxLength: 500
-        assumptionId:
-          type: string
-          format: uuid
       required:
         - type
         - hypothesis
         - plan
         - successSignals
         - timebox
-    ResponseCard:
-      oneOf:
-        - $ref: "#/components/schemas/AssumptionResponseCard"
-        - $ref: "#/components/schemas/EvidenceResponseCard"
-        - $ref: "#/components/schemas/ComparisonResponseCard"
-        - $ref: "#/components/schemas/ExperimentResponseCard"
-      discriminator:
-        propertyName: type
-        mapping:
-          assumption: "#/components/schemas/AssumptionResponseCard"
-          evidence: "#/components/schemas/EvidenceResponseCard"
-          comparison: "#/components/schemas/ComparisonResponseCard"
-          experiment: "#/components/schemas/ExperimentResponseCard"
-    AssistantAction:
-      type: object
-      additionalProperties: false
-      properties:
-        type:
-          type: string
-          enum:
-            - VIEW_EVIDENCE
-            - OPEN_MEMORY_REVIEW
-            - OPEN_EXPERIMENT_DRAFT
-            - REQUEST_RESEARCH
-        label:
-          type: string
-          minLength: 1
-          maxLength: 120
-        resourceId:
-          type: string
-          format: uuid
-      required:
-        - type
-        - label
-      description: Presentation intent only. Server validates allowed resource/type/idea. Rendering/clicking is not domain approval; explicit existing authorized command is required.
     AssistantResponse:
       type: object
       additionalProperties: false
@@ -4569,7 +4379,7 @@ components:
             - ACT
             - REFLECT
         card:
-          $ref: "#/components/schemas/ResponseCard"
+          $ref: "#/components/schemas/ExperimentResponseCard"
         citationRefs:
           type: array
           minItems: 0
@@ -4578,86 +4388,21 @@ components:
             $ref: "#/components/schemas/AssistantCitation"
         proposalIds:
           type: array
-          minItems: 0
-          maxItems: 3
-          items:
-            type: string
-            format: uuid
-          uniqueItems: true
+          maxItems: 0
         nextQuestion:
           type: string
           minLength: 1
           maxLength: 2000
         actions:
           type: array
-          minItems: 0
-          maxItems: 2
-          items:
-            $ref: "#/components/schemas/AssistantAction"
+          maxItems: 0
       required:
         - schemaVersion
         - primaryStrategy
         - citationRefs
         - proposalIds
         - actions
-      description: Approved versioned response principle P3-P01; exact field/count bounds are provisional engineering settings. Zero or one optional card; text is Message.content. No prompt/metadata/hidden reasoning. Server validates all evidence/proposals/resources in same idea and text-source support.
-    StructuredMessage:
-      type: object
-      additionalProperties: false
-      properties:
-        id:
-          type: string
-          format: uuid
-        conversationId:
-          type: string
-          format: uuid
-        sequence:
-          type: integer
-          minimum: 1
-        role:
-          type: string
-          enum:
-            - USER
-            - ASSISTANT
-        content:
-          type: string
-        createdAt:
-          type: string
-          format: date-time
-        assistantContent:
-          $ref: "#/components/schemas/AssistantResponse"
-      required:
-        - id
-        - conversationId
-        - sequence
-        - role
-        - content
-        - createdAt
-      allOf:
-        - if:
-            properties:
-              role:
-                const: USER
-            required:
-              - role
-          then:
-            not:
-              required:
-                - assistantContent
-      description: Opt-in representation 2 only; same legacy fields/content:string. assistantContent only for validated ASSISTANT format-v2 rows; absent on USER/legacy rows. No invented historical strategy/card data.
-    StructuredMessageList:
-      type: object
-      additionalProperties: false
-      properties:
-        items:
-          type: array
-          items:
-            $ref: "#/components/schemas/StructuredMessage"
-        page:
-          $ref: "#/components/schemas/Pagination"
-      required:
-        - items
-        - page
+      description: Mounted enrichment uses one optional experiment card, verified citations and an optional next question. Proposal and action arrays remain empty.
     SubmissionCorrelation:
       type: object
       additionalProperties: false

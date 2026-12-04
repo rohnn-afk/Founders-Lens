@@ -11,7 +11,7 @@ Phase 4A translates the existing product and backend contracts into an implement
 
 **Current source evidence:** canonical PRD/SRS/HLD, ADR-013, Phase 2 API/OpenAPI/inventory/security/database/reliability, Phase 2D approval/product policies and all Phase 3 documents/FL-P3-0.3-approved manifest were inspected. [4D §1](frontend-integration-review.md#1-executive-assessment) records inventory/approval evidence and [4C §8](frontend-state-api-integration.md#8-endpoint--ui-operation-matrix-design-mapping) maps all 48 founder operations. Earlier unavailable-source caveats are superseded; navigation and visual choices remain proposals, not owner approvals.
 
-**Non-negotiable inherited requirements:** authentication before AI; one primary thinking strategy per AI turn; at most one assistant card and two prominent contextual actions; typed English/Hinglish; no compulsory stage gates; reviewed memory; idea-scoped authorization; approved immutable snapshots; existing six-state generation lifecycle; SSE (server-sent events) provides live fragments without durable fragment replay; browser disconnect does not cancel generation; legacy message projection remains default with explicit `assistantResponseVersion=2` for compatible structured transcript; no new server endpoints assumed.
+**Non-negotiable inherited requirements:** authentication before AI; one primary thinking strategy per AI turn; at most one assistant card and two prominent contextual actions; typed English/Hinglish; no compulsory stage gates; reviewed memory; idea-scoped authorization; approved immutable snapshots; existing six-state generation lifecycle; SSE (server-sent events) provides live fragments without durable fragment replay; browser disconnect does not cancel generation; the canonical transcript includes optional validated assistant enrichment; no new server endpoints assumed.
 
 ### 1.1 Out of scope
 
@@ -178,7 +178,7 @@ flowchart TD
 2. Generate a fresh client submission identifier and idempotency key for the **new user intent**; keep both stable for retries of that intent.
 3. Call the existing message-submission endpoint; only after the server returns its accepted `messageId`, `generationId` and URLs display **Saved / accepted for generation**. Before that use **Sending…** and **Uncertain—checking…**, not *saved*.
 4. Observe the server generation by its status GET and SSE endpoint. A live delta is temporary text, **not** durable persisted output.
-5. On terminal completion, fetch the authoritative transcript; request `assistantResponseVersion=2` to render structured output, with a legacy-compatible fallback only when the documented contract permits it.
+5. On terminal completion, fetch the canonical authenticated transcript and render validated enrichment when present.
 6. On network loss within a tab, replay only the exact retained command with the same identifiers/key. After full reload, use 4C §19: default no private persistence, no automatic resend, authorized transcript inspection and explicit uncertainty. Opaque IDs alone cannot reconstruct the command or locate an unknown generation.
 7. Browser close, tab switch, stream error or slow client must **not** silently cancel the job. Explicit Stop calls cancellation endpoint with its own idempotency key and shows `CANCEL_REQUESTED` until terminal status.
 
@@ -202,7 +202,7 @@ Never infer final status from a missing SSE event; the DB-backed GET is authorit
 ## 9. Structured responses and grounded research
 
 - **Text-first default:** Readable assistant answer with optional singleton card (assumption, evidence, comparison, experiment).
-- **Representation contract:** Existing default `content:string` stays unchanged. Explicit GET messages `assistantResponseVersion=2` returns structured `assistantContent` for eligible assistant rows; user/legacy rows have no invented metadata. Representation-specific cursor remains scoped to the chosen selector. Check the current OpenAPI before implementation.
+- **Representation contract:** GET messages returns one transcript with readable content and optional assistantContent on eligible assistant rows. User and historical text-only rows omit enrichment.
 - **Actions:** At most two prominent actions, bound to already-authorized user commands. A card suggesting an experiment **does not save the experiment**. Clicking Save requests an explicit user-initiated API mutation.
 - **Citations:** Render source name/locator, retrieval time and relevant geography/time caveats when available. IDs alone are not proof of factual support. Never render model-provided raw HTML or unsafe links.
 - **Research indicator:** Show when automatic external research is in progress; place the conversation-specific `proactiveResearch` preference control near relevant status. Turning it off prevents **new automatic** research, not necessarily a previously admitted job. Never invent a job-status value or second API.

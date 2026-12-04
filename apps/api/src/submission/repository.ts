@@ -234,7 +234,7 @@ export function createSubmissionRepository(client: PrismaClient, verifyLocalCita
         return result.data;
       });
     },
-    history(principal, scope, limit, after, localReadGuard, structured) {
+    history(principal, scope, limit, after, localReadGuard) {
       return read(principal, scope, Boolean(localReadGuard), async tx => {
         const [turn, slot] = after ?? [0, 0];
         // Regenerated answers may be appended much later. Place the selected
@@ -252,7 +252,7 @@ export function createSubmissionRepository(client: PrismaClient, verifyLocalCita
           WHERE u."conversationId" = ${scope.id}::uuid AND u."ideaId" = ${scope.ideaId}::uuid AND u.role = 'USER'
             AND (u.sequence, slots.slot) > (${turn}::int, ${slot}::int)
           ORDER BY u.sequence, slots.slot LIMIT ${limit}`;
-        if (!structured || !verifyLocalCitations) return rows;
+        if (!verifyLocalCitations) return rows;
         const cited = rows.slice(0, limit - 1).flatMap(row => {
           if (row.role !== 'ASSISTANT' || row.contentSchemaVersion !== 2) return [];
           const payload = storedStructuredMessage.safeParse(row.content);

@@ -148,7 +148,7 @@ Account/idea write admission is ACTIVE-only; DELETION_REQUESTED/PURGING gates an
 
 ## Phase 3 structured final-fetch amendment (approved principle, unimplemented)
 
-P3-P01 explicitly adds opt-in assistantResponseVersion=2 to the existing authenticated GET transcript route; default1 keeps legacy string-content JSON. Only a committed ASSISTANT format2 row can include versioned assistantContent/optional single card/citation refs; no structured enrichment on USER or invented history. See API §18 and OpenAPI0.3.0. This is a declared post-A07 amendment; original A07 manifest remains historical and unchanged. No new SSE event, replay storage, id/retry field or generation state is introduced. response.delta remains assistant-safe text only, metadata/tool plans/hidden reasoning never stream. generation.completed follows guarded commit; reconnect fetches selected canonical result with opt-in representation if supported. Existing cancellation/context/lease/privacy/finalization and no-store rules unchanged.
+API section 18 records the IMP7B-20 canonical transcript amendment to P3-P01. Only committed, validated format-2 assistant rows include enrichment. SSE continues to deliver safe text and terminal observation, and completed or reconnected clients fetch the canonical authenticated transcript. Existing cancellation, lease, epoch and privacy fences apply.
 
 
 ## Phase 4 controlled contract closure (P4-AM01/02)

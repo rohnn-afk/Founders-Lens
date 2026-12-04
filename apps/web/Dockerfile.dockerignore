@@ -12,3 +12,6 @@
 apps/web/.next/
 apps/web/node_modules/
 apps/web/.env*
+!packages/
+!packages/transcript-contract/
+!packages/transcript-contract/**

@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
@@ -10,7 +10,8 @@ import { mountDocumentedRouter } from '../apps/api/dist/documentation/routes.js'
 import { generation } from '../apps/api/dist/generation/contracts.js';
 import { generationRoutes } from '../apps/api/dist/generation/routes.js';
 import { SecurityError } from '../apps/api/dist/security/errors.js';
-import { messageCreate, messageDto } from '../apps/api/dist/submission/contracts.js';
+import { userMessageDto } from '@founders-lens/transcript-contract';
+import { messageCreate } from '../apps/api/dist/submission/contracts.js';
 import { submissionRoutes } from '../apps/api/dist/submission/routes.js';
 import { ideaCreate, ideaDetailsPatch, ideaDto, conversationCreate, conversationDto } from '../apps/api/dist/workspace/contracts.js';
 import { localConversationRoutes, workspaceIdeaListRoutes } from '../apps/api/dist/workspace/routes.js';
@@ -169,7 +170,7 @@ test('locally admitted operations include accurate request and response contract
     [paths['/api/v1/ideas'].post, ideaCreate, ideaDto, 201],
     [paths['/api/v1/ideas/{ideaId}'].patch, ideaDetailsPatch, ideaDto, 200],
     [paths['/api/v1/ideas/{ideaId}/conversations'].post, conversationCreate, conversationDto, 201],
-    [paths['/api/v1/conversations/{conversationId}/messages/save'].post, messageCreate, messageDto, 201],
+    [paths['/api/v1/conversations/{conversationId}/messages/save'].post, messageCreate, userMessageDto, 201],
     [paths['/api/v1/conversations/{conversationId}/messages'].post, messageCreate, null, 202],
     [paths['/api/v1/generations/{generationId}'].get, null, generation, 200]
   ];
@@ -199,7 +200,7 @@ test('locally admitted operations include accurate request and response contract
   assert.ok(stream.responses[200].content['text/event-stream']);
   assert.ok(stream.responses[406] && stream.responses[429]);
   assert.equal(messages.post.requestBody.content['application/json'].schema.properties.content.maxLength, 10000);
-  assert.deepEqual(messages.get.parameters.find(param => param.name === 'assistantResponseVersion').schema.enum, ['1', '2']);
+  assert.deepEqual(messages.get.parameters.filter(param => param.in === 'query').map(param => param.name), ['limit', 'cursor']);
   assert.equal(messages.get.responses[200].content['application/json'].example.page.nextCursor, null);
   assert.ok(!JSON.stringify(spec).includes(scopedId));
 });

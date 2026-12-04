@@ -1,0 +1,223 @@
+{
+  "formatVersion": 1,
+  "registerId": "FL-M06-IMP7B-20-CONTROLLED-AMENDMENT-0.6",
+  "isApprovedPackageManifest": false,
+  "approvedDecisionIds": [
+    "IMP7B-20"
+  ],
+  "approvalEvidence": "The owner explicitly authorized a coordinated breaking change to the transcript HTTP contract in the IMP7B-20 task.",
+  "scope": "Canonical transcript GET, cursor cutover, and corresponding design and acceptance updates. Historical approval manifests are preserved.",
+  "hashAlgorithm": "SHA-256 over UTF-8 bytes with LF line endings.",
+  "changedFileCount": 19,
+  "changes": [
+    {
+      "path": "Docs/lld/01-database/physical-design.md",
+      "old": {
+        "sha256": "0211cbeaa5668e76decc652d0a7c046874f7f5ef64a98583c339eb1102a1778b",
+        "bytes": 69227
+      },
+      "new": {
+        "sha256": "5bc22e0f8d7294c3c3e4a95f2b69c37d4a38be8818fa01a17e4d8080540c445c",
+        "bytes": 68796
+      }
+    },
+    {
+      "path": "Docs/lld/02-api-security/api-contracts.md",
+      "old": {
+        "sha256": "0ba3fe21b01286fe2d3ada6af803c0992428f0a79c54b4b95e51671538b48631",
+        "bytes": 78404
+      },
+      "new": {
+        "sha256": "6f1b53b48d641e4ebdfa51d78b3ecd03cafb4b5739d8ac60918a54e45a716b78",
+        "bytes": 80198
+      }
+    },
+    {
+      "path": "Docs/lld/02-api-security/openapi.yaml",
+      "old": {
+        "sha256": "32bb7e853a10620fa874281170a42c9b36e4b530c15ee11e65cf92659f8c1d24",
+        "bytes": 155533
+      },
+      "new": {
+        "sha256": "dc47199e0ed8f41ccb83f96ad56e539547018de77814d5126f5dfbacbd8fe3a3",
+        "bytes": 148531
+      }
+    },
+    {
+      "path": "Docs/lld/02-api-security/route-inventory.json",
+      "old": {
+        "sha256": "69e0f11518496d907b8a2915e63f8c0c838833b19553fcde12df7cfe7130891f",
+        "bytes": 12696
+      },
+      "new": {
+        "sha256": "317c029ad4101a834b5ca8c06e54dd66a447e89a69e8b212e973819f5b12c414",
+        "bytes": 12580
+      }
+    },
+    {
+      "path": "Docs/lld/03-streaming-reliability/streaming-contract.md",
+      "old": {
+        "sha256": "94d306098c86836f6bb54b5bf479daf113adb92e1bc6f34e4e73b9a41b978589",
+        "bytes": 14906
+      },
+      "new": {
+        "sha256": "5b283ff0ed1048b396ca01aa750f3baaaacf3504fd780daef14a95b12f098f33",
+        "bytes": 14413
+      }
+    },
+    {
+      "path": "Docs/lld/05-ai-orchestration/ai-integration-evaluation-review.md",
+      "old": {
+        "sha256": "682506add62ddd3c3bc3d228a94a0d93bf5bb1eb40a465add03f9839fac8b0d6",
+        "bytes": 67600
+      },
+      "new": {
+        "sha256": "54ddbcb12855373baf7af7ce5da8e66db98c8f2aa228871c31a270c2a96f1654",
+        "bytes": 67642
+      }
+    },
+    {
+      "path": "Docs/lld/05-ai-orchestration/ai-orchestration-architecture.md",
+      "old": {
+        "sha256": "b593d079d5154d955fac217f6fda0bb01f7a5583eb98fb1b5fedd9a4caddbf0e",
+        "bytes": 33212
+      },
+      "new": {
+        "sha256": "6bbf23f26e053c3886f8790622d572e30176943b76b4486fb0a13d8173aa46c5",
+        "bytes": 32890
+      }
+    },
+    {
+      "path": "Docs/lld/05-ai-orchestration/context-and-prompt-architecture.md",
+      "old": {
+        "sha256": "b6bfab30f5656e5650c278a3f647ee9cd6c7ff6d8e72c52637184c20bc55974d",
+        "bytes": 52854
+      },
+      "new": {
+        "sha256": "a42719c637bff7eb17d35bf8b5d19b65d9a186f2a0cc6faf946c48692b0cf141",
+        "bytes": 52517
+      }
+    },
+    {
+      "path": "Docs/lld/05-ai-orchestration/strategy-research-structured-response.md",
+      "old": {
+        "sha256": "65f8bd1dcd2701394c36b9448a7898656ab8d2e8972b533402781abb7e41cc14",
+        "bytes": 42459
+      },
+      "new": {
+        "sha256": "ddad4647133ed69800052311ef16402e435278dcca0eeb8e223b6967af0747fd",
+        "bytes": 42167
+      }
+    },
+    {
+      "path": "Docs/lld/06-frontend/frontend-fundamentals-journeys-architecture.md",
+      "old": {
+        "sha256": "c7ca0dce2de2ca60ce8fc0d2ee3b5064d6cb2a984f36fdba4796ea7e17cff233",
+        "bytes": 34979
+      },
+      "new": {
+        "sha256": "4653b9b20848233763577d193f9a6756b86ec8ca83118d49bee930250aae037a",
+        "bytes": 34676
+      }
+    },
+    {
+      "path": "Docs/lld/06-frontend/frontend-integration-review.md",
+      "old": {
+        "sha256": "0cd97e3d4a446aefff395769e75b09cebc55e4f07786c57df567cadadadfd866",
+        "bytes": 94963
+      },
+      "new": {
+        "sha256": "b508b3172d3a1b9c82f6f8747abf11806158d1057424a8cc2bed039b37649858",
+        "bytes": 94989
+      }
+    },
+    {
+      "path": "Docs/lld/06-frontend/frontend-state-api-integration.md",
+      "old": {
+        "sha256": "61d6a07b8bb16ea57e8102408fcabff7d48ac0f127a38519025e0f2482973371",
+        "bytes": 73314
+      },
+      "new": {
+        "sha256": "e0a3059ad9ec710fc603aff8a55c2c7df66e74c4fe978dd40e72b84d32e3c128",
+        "bytes": 72983
+      }
+    },
+    {
+      "path": "Docs/lld/06-frontend/wireframes-and-design-system.md",
+      "old": {
+        "sha256": "25ca8dbd5efad5bc5257465770e37bc041782d49db7be247bfb5d6cc3ca09963",
+        "bytes": 45579
+      },
+      "new": {
+        "sha256": "c6b2e896f92c995c247e2100cdf02c392540923fef1099ccfc6525c2bd59da66",
+        "bytes": 45571
+      }
+    },
+    {
+      "path": "Docs/lld/08-testing-quality/testing-security-observability-integration-review.md",
+      "old": {
+        "sha256": "e0693ebf4fe5b0ef49ed5d93787c4bcc09f9678d5f4a2981c3578afe4d564b7c",
+        "bytes": 63562
+      },
+      "new": {
+        "sha256": "5310ac967884b93fcaf21bb4bd5d4f3e132721e9edd0ab52eea31cbd01196880",
+        "bytes": 63524
+      }
+    },
+    {
+      "path": "Docs/lld/08-testing-quality/testing-strategy-quality-architecture.md",
+      "old": {
+        "sha256": "142b000480bd6813cf5971ce932be80d250bb245bdb1b020a1954927304919b7",
+        "bytes": 31372
+      },
+      "new": {
+        "sha256": "54b129ec468dd56e07897765e4017bd9e8dee9218041d03684e6ec535547efd0",
+        "bytes": 31401
+      }
+    },
+    {
+      "path": "Docs/lld/09-implementation-strategy/codex-task-specifications-quality-gates.md",
+      "old": {
+        "sha256": "6e4490bb828405ca7db748aade0f23e82ecd27ae95ea8a5e91fb68796eceb471",
+        "bytes": 29639
+      },
+      "new": {
+        "sha256": "67b298b6c6f9973d6132631ef6cb23495fc15f4f7727104f70c5524fe99f638a",
+        "bytes": 29656
+      }
+    },
+    {
+      "path": "Docs/lld/09-implementation-strategy/implementation-milestones-vertical-slices.md",
+      "old": {
+        "sha256": "fcf13be424c96c84ea4199fc506ca198fe8fccbc609137e0f07d9e54359bba1b",
+        "bytes": 30323
+      },
+      "new": {
+        "sha256": "c213f0f5c59dcca5a2775947b2aafa927e3d7cbd2422f934c7eec586699de59b",
+        "bytes": 30582
+      }
+    },
+    {
+      "path": "Docs/lld/09-implementation-strategy/implementation-readiness-integration-review.md",
+      "old": {
+        "sha256": "08df3ad85c7b8974876ee41c486cd615cf49c40a9b5d58c9b65ecf1287aa5a52",
+        "bytes": 67591
+      },
+      "new": {
+        "sha256": "3924abe0821d79ded88aab167ef63d2399d0f07d5164e5a9d9614755fd738019",
+        "bytes": 67559
+      }
+    },
+    {
+      "path": "Docs/planning/m00-code-to-contract-matrix.md",
+      "old": {
+        "sha256": "6cc58372d65f2a6a46e25dc17af85058cbc5ca0aa3f37fa36e45ff23de665bb6",
+        "bytes": 120616
+      },
+      "new": {
+        "sha256": "f997617b295cebc75c4bf9cadc4d4535e5e93b54ad5b9bd55d8e8101abd0c684",
+        "bytes": 120594
+      }
+    }
+  ]
+}
