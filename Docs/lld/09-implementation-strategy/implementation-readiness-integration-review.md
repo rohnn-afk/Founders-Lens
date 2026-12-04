@@ -286,7 +286,7 @@ Original section5 severity/source evidence remains. Current resolution and verif
 | IMP7D-04 | Approved state-machines P5-AM01: independent intent before primary commit, unresolved scope blocked | M02 access prerequisite/M10 real independent restore proof; release blocker |
 | IMP7D-05 | Reliability/API original acceptance replay, same-key mismatch409, lookup404 inconclusive | Resolved design; M04 DB/network proof pending |
 | IMP7D-06 | Streaming six states, terminal CAS/selected transcript, duplicate worker fences | Resolved design; M05 actual queue/race proof pending |
-| IMP7D-07 | API opt-in assistantResponseVersion2, one optional card/two actions, Phase3 context epochs | Resolved documentation; M06 schema/browser tests pending |
+| IMP7D-07 | Historical opt-in (superseded by IMP7B-20), one optional card/two actions, Phase3 context epochs | Resolved documentation; M06 schema/browser tests pending |
 | IMP7D-08 | API21/physical18: plan.title separate required hypothesis, legacy409, LearningEvidence capture | Resolved documentation; M08 roundtrip/migration proof pending |
 | IMP7D-09 | Security Bearer session/direct Express/fetch SSE; no BFF | Pending implementation/provider version verification |
 | IMP7D-10 | Phase4 cache isolation plus P5-AM01 unresolved-intent access blocking, incarnation and privacy logs | Early M02/M03 gates; later M10 purge does not excuse early bypass |
@@ -378,7 +378,7 @@ Every row also requires auth/owner/lifecycle tests. Required Idempotency-Key(I),
 | POST /api/v1/ideas/{ideaId}/conversations / postIdeasIdeaIdConversations | IMP7C-M03-T01/T02 | -/- | ConversationCreate / Conversation / 201 | DB02/FE; negative owner/version/replay and saved read-back |
 | GET /api/v1/conversations/{conversationId} / getConversationsConversationId | IMP7C-M03-T01/T02 | -/- | none / Conversation / 200 | DB02/FE; negative owner/version/replay and saved read-back |
 | PATCH /api/v1/conversations/{conversationId} / patchConversationsConversationId | IMP7C-M07-T01/T02 | -/V | ConversationPatch / Conversation / 200 | MEM07; negative owner/version/replay and saved read-back |
-| GET /api/v1/conversations/{conversationId}/messages / getConversationsConversationIdMessages | IMP7C-M04-T01/T02 | -/- | none / MessageList (default/1) or StructuredMessageList (opt-in/2) / 200 | JOB05/FE; negative owner/version/replay and saved read-back |
+| GET /api/v1/conversations/{conversationId}/messages / getConversationsConversationIdMessages | IMP7C-M04-T01/T02 | -/- | none / canonical MessageList / 200 | JOB05/FE; negative owner/version/replay and saved read-back |
 | POST /api/v1/conversations/{conversationId}/messages / postConversationsConversationIdMessages | IMP7C-M04-T01/T02 | I/- | MessageCreate / MessageSubmission / 202 | JOB05/FE; negative owner/version/replay and saved read-back |
 | GET /api/v1/generations/{generationId} / getGenerationsGenerationId | IMP7C-M05-T02 | -/- | none / Generation / 200 | JOB05; negative owner/version/replay and saved read-back |
 | GET /api/v1/generations/{generationId}/events / getGenerationsGenerationIdEvents | IMP7C-M06-T02 | -/- | none / EventStream / 200 | AI06/FE; negative owner/version/replay and saved read-back |

@@ -5,6 +5,7 @@ COPY apps/api/package.json apps/api/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY apps/worker/package.json apps/worker/package.json
 COPY apps/dispatcher/package.json apps/dispatcher/package.json
+COPY packages/transcript-contract/package.json packages/transcript-contract/package.json
 
 FROM workspace AS build
 RUN npm ci --workspace=@founders-lens/api --include-workspace-root --include=dev --ignore-scripts
@@ -12,6 +13,7 @@ COPY tsconfig.base.json prisma.config.mjs ./
 COPY apps/api/tsconfig.json apps/api/tsconfig.json
 COPY apps/api/prisma/schema.prisma apps/api/prisma/schema.prisma
 COPY apps/api/src apps/api/src
+COPY packages/transcript-contract/index.ts packages/transcript-contract/index.ts
 RUN npm run db:generate && npm run build --workspace=@founders-lens/api
 
 FROM workspace AS dependencies
@@ -28,6 +30,7 @@ LABEL org.opencontainers.image.source="https://github.com/rohnn-afk/Founders-Len
 COPY --from=dependencies /app/node_modules ./node_modules
 COPY --from=dependencies /app/apps/api/package.json ./apps/api/package.json
 COPY --from=build /app/apps/api/dist ./apps/api/dist
+COPY --from=build /app/packages/transcript-contract ./packages/transcript-contract
 USER 1000:1000
 ENTRYPOINT ["node"]
 CMD ["apps/api/dist/main.js"]

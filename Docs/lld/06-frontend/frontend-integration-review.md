@@ -131,7 +131,7 @@ No approved API/database/AI/HLD file is edited. Required changes remain explicit
 | `FE4D-01` | FE4D-A01 approves Think-first idea-scoped route tree;4A§5 | Resolved design;navigation/browser usability untested |
 | `FE4D-02`, `FE4D-14` | Existing Bearer-only Express transport;security§6/17,4C§20 | Architecture resolved;Clerk/freshness/CORS/SSR Pending Implementation/Provider Validation |
 | `FE4D-03` | FE4D-A03 and P4-AM01: bounded opaque session record plus original-attempt read lookup;API§19.1/4C§19 | Former recovery decision gap closed;404 inconclusive,no text storage/no automatic resend;race/browser tests pending |
-| `FE4D-04`, `FE4D-06` | Unchanged assistantResponseVersion2/single card/six generation states/SSE recovery;API§18/19.2 | Resolved design;full DTO/parser/terminal/worker runtime tests pending |
+| `FE4D-04`, `FE4D-06` | Historical assistantResponseVersion2 (superseded by IMP7B-20)/single card/six generation states/SSE recovery;API§18/19.2 | Resolved design;full DTO/parser/terminal/worker runtime tests pending |
 | `FE4D-05`, `FE4D-11` | Existing snapshot POST/version/hash/export/grant rules unchanged;API§14/17 | Resolved design;PDF/storage/browser/privacy validation pending |
 | `FE4D-07`, `FE4D-09` | Identity/scope epochs andcache cleanup;SRS NFR-014/019,4B§15,4C§20 | Design specified;browser accessibility/security races not executed |
 | `FE4D-08` | FE4D-A02 approves light-neutral professional direction | Direction closed;exact tokens/contrast remain provisional/unmeasured |

@@ -125,10 +125,9 @@
     "path": "/api/v1/conversations/{conversationId}/messages",
     "tag": "Conversation",
     "body": null,
-    "response": "MessageList (default/1) or StructuredMessageList (opt-in/2)",
+    "response": "MessageList",
     "idempotency": false,
-    "versionPrecondition": false,
-    "assistantResponseVersion": "optional query enum1|2; default1"
+    "versionPrecondition": false
   },
   {
     "method": "POST",

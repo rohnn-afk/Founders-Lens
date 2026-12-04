@@ -1,7 +1,8 @@
 // Isolated worker coordinator. It validates scoped synthetic evidence, bounds
 // fake execution, and hands durable transitions to the PostgreSQL adapter.
 import { randomUUID } from 'node:crypto';
-import { assembleGenerationContext, offlineAssistantContent, type GenerationContext, type OfflineAssistantContent } from './generation-context.js';
+import { assistantContent as assistantContentSchema, type AssistantContent } from '@founders-lens/transcript-contract';
+import { assembleGenerationContext, offlineAssistantContent, type GenerationContext } from './generation-context.js';
 import type { Lease, Repository, Scope } from './generation-repository.js';
 import { ProviderBudgetDenied, type ProviderResult } from './founder-provider.js';
 
@@ -124,7 +125,7 @@ export function generationWorker(repository: Repository, authority: Authority, a
     }, 1000);
     const timeoutMs = Math.min(trusted ? 9000 : 3000, lease.remainingMs - (performance.now() - started));
     let timeout: ReturnType<typeof setTimeout> | undefined;
-    let result: { id: string; text: string; assistantContent?: OfflineAssistantContent } | null = null;
+    let result: { id: string; text: string; assistantContent?: AssistantContent } | null = null;
     let observation: ProviderResult | undefined;
     let providerBudgetDenied = false;
     try {
@@ -141,8 +142,11 @@ export function generationWorker(repository: Repository, authority: Authority, a
           if (typeof response !== 'string') observation = response;
           const text = typeof response === 'string' ? response : response.text;
           const assistantContent = typeof response === 'string' ? undefined : response.assistantContent;
+          // Providers cannot establish citation provenance at this boundary.
+          const validEnrichment = assistantContent === undefined ||
+            (assistantContentSchema.safeParse(assistantContent).success && assistantContent.citationRefs.length === 0);
           if (typeof text === 'string' && text.length > 0 && Array.from(text).length <= 10_000 &&
-            text.isWellFormed() && !text.includes('\0')) result = { id: randomUUID(), text,
+            text.isWellFormed() && !text.includes('\0') && validEnrichment) result = { id: randomUUID(), text,
               ...(assistantContent ? { assistantContent } :
                 trusted?.structuredOffline && context && { assistantContent: offlineAssistantContent(context) }) };
         }

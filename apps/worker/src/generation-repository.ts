@@ -3,7 +3,7 @@
 import type { Pool, PoolClient } from 'pg';
 import type { ProviderResult } from './founder-provider.js';
 import { observedUsage, recordObservation } from './provider-accounting.js';
-import type { OfflineAssistantContent } from './generation-context.js';
+import type { AssistantContent } from '@founders-lens/transcript-contract';
 
 const claims = 2;
 export type Scope = {
@@ -262,7 +262,7 @@ export function generationRepository(pool: Pool, { singleInvocation = false, bin
       });
     },
     finish(scope: Scope, epoch: number,
-      completion: { id: string; text: string; assistantContent?: OfflineAssistantContent } | null, clearanceExpiry: number,
+      completion: { id: string; text: string; assistantContent?: AssistantContent } | null, clearanceExpiry: number,
       outcome: Finalization = { kind: 'standard' }) {
       return locked(scope, async (tx, state, current) => {
         if (state.leaseEpoch !== epoch || !state.live || state.contextEpoch !== scope.contextEpoch) return false;

@@ -112,7 +112,10 @@ function fixture() {
         createdAt: '2026-01-01T00:00:00.000Z'
       }, {
         id: answerId, conversationId: id, sequence: 2, role: 'ASSISTANT', content: answerText,
-        createdAt: '2026-01-01T00:00:01.000Z'
+        createdAt: '2026-01-01T00:00:01.000Z',
+        assistantContent: { schemaVersion: 1, primaryStrategy: 'ACT', citationRefs: [], proposalIds: [], actions: [],
+          card: { type: 'experiment', hypothesis: 'A shorter trial will improve participation.',
+            plan: 'Compare two trial lengths.', successSignals: ['More participants finish.'], timebox: 'One week' } }
       }] : [] } };
     }
   };
@@ -526,6 +529,7 @@ export default function Page() {
   assert.equal(await evaluate('sessionStorage.getItem("synthetic-posts")'), '1');
   assert.equal(await evaluate('sessionStorage.getItem(' + JSON.stringify(key) + ')'), null);
   await text('Synthetic response');
+  await text('Compare two trial lengths.');
   const transcript = 'document.querySelector("[role=region][aria-busy]")';
   await waitFor(() => evaluate(transcript + '.scrollTop > 100'), 'initial position near latest message');
   assert.deepEqual(await evaluate('(() => { const reply = document.querySelector("[data-speaker=assistant]"); return [reply.querySelector("h3")?.textContent, reply.querySelector("strong")?.textContent, reply.querySelector("em")?.textContent, reply.querySelector("pre code")?.textContent.length, reply.querySelector("ul li")?.textContent, reply.querySelector("ol[start] > li")?.textContent, reply.querySelectorAll("a").length, reply.querySelector("a")?.href, reply.querySelector("img"), reply.textContent.includes("<img src=x onerror=alert(1)>")]; })()'), [
@@ -538,6 +542,7 @@ export default function Page() {
   await text('Jump to latest message');
   await reload();
   await text('Synthetic response');
+  await text('Compare two trial lengths.');
   assert.equal(await evaluate(transcript + '.scrollTop'), 120);
   await click('Jump to latest message');
   assert.equal(await evaluate(transcript + '.scrollTop > 120'), true);

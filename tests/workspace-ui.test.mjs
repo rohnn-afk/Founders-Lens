@@ -1,7 +1,7 @@
 // Deterministic workspace controller tests. Synthetic DTOs exercise navigation,
 // identity races, pagination and create recovery without a backend or browser.
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import ts from 'typescript';
@@ -11,6 +11,8 @@ async function controller(name) {
   const { outputText } = ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2024, module: ts.ModuleKind.ESNext } });
   let moduleText = outputText;
   if (name === 'local-conversation-api') {
+    moduleText = moduleText.replace("'@founders-lens/transcript-contract'",
+      JSON.stringify(import.meta.resolve('@founders-lens/transcript-contract')));
     for (const dependency of ['endpoints', 'generation-events']) {
       const input = await readFile(new URL('../apps/web/features/workspace/' + dependency + '.ts', import.meta.url), 'utf8');
       const compiled = ts.transpileModule(input, { compilerOptions: { target: ts.ScriptTarget.ES2024, module: ts.ModuleKind.ESNext } });
@@ -211,30 +213,53 @@ test('P8 save retains the exact intent after a lost response and discards it on 
   Object.defineProperty(globalThis, 'window', { configurable: true, value: { location: { origin: 'http://127.0.0.1:3000' } } });
   t.after(() => { if (previous) Object.defineProperty(globalThis, 'window', previous); else delete globalThis.window; });
   const calls = [];
+  const conversation = randomUUID();
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     calls.push({ url, body: init.body, key: init.headers['Idempotency-Key'] });
     assert.equal(init.credentials, 'omit');
     assert.equal(init.redirect, 'error');
     if (calls.length === 1) throw new Error('Lost reply');
     if (calls.length === 2) return new Response(null, { status: 404 });
-    return Response.json({ id: 'saved', conversationId: 'conversation', sequence: 1,
+    return Response.json({ id: randomUUID(), conversationId: conversation, sequence: 1,
       role: 'USER', content: 'Original', createdAt: '2026-01-01T00:00:00.000Z' }, { status: 201 });
   });
   let sequence = 0;
   const { savedMessages } = createLocalConversationApi(async () => 'fixture-token', () => `fixture-${++sequence}`);
   const signal = new AbortController().signal;
-  assert.equal((await savedMessages.save('conversation', 'Original', signal)).status, 503);
-  assert.equal(savedMessages.pending('conversation'), 'Original');
-  assert.equal((await savedMessages.save('conversation', 'Edited', signal)).status, 503);
+  assert.equal((await savedMessages.save(conversation, 'Original', signal)).status, 503);
+  assert.equal(savedMessages.pending(conversation), 'Original');
+  assert.equal((await savedMessages.save(conversation, 'Edited', signal)).status, 503);
   assert.equal(calls.length, 1);
-  assert.equal((await savedMessages.save('conversation', undefined, signal)).status, 503);
-  assert.equal(savedMessages.pending('conversation'), 'Original');
-  assert.equal((await savedMessages.save('conversation', undefined, signal)).status, 201);
+  assert.equal((await savedMessages.save(conversation, undefined, signal)).status, 503);
+  assert.equal(savedMessages.pending(conversation), 'Original');
+  assert.equal((await savedMessages.save(conversation, undefined, signal)).status, 201);
   assert.deepEqual(calls[1], calls[0]);
   assert.deepEqual(calls[2], calls[0]);
   assert.match(calls[0].url, /\/messages\/save$/);
   savedMessages.clear();
-  assert.equal((await savedMessages.save('conversation', undefined, signal)).status, 400);
+  assert.equal((await savedMessages.save(conversation, undefined, signal)).status, 400);
+});
+
+test('workspace requests canonical history and rejects malformed assistant enrichment', async t => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { location: { origin: 'http://127.0.0.1:3000' } } });
+  t.after(() => { if (previous) Object.defineProperty(globalThis, 'window', previous); else delete globalThis.window; });
+  const conversation = randomUUID();
+  const plain = { id: randomUUID(), conversationId: conversation, sequence: 1, role: 'USER',
+    content: 'Synthetic user turn', createdAt: '2026-01-01T00:00:00.000Z' };
+  const enrichment = { schemaVersion: 1, primaryStrategy: 'ACT', citationRefs: [], proposalIds: [], actions: [] };
+  const reply = { ...plain, id: randomUUID(), sequence: 2, role: 'ASSISTANT', assistantContent: enrichment };
+  const responses = [[plain, reply], [{ ...plain, assistantContent: enrichment }],
+    [{ ...reply, assistantContent: { ...enrichment, hiddenReasoning: 'Private' } }]];
+  t.mock.method(globalThis, 'fetch', async url => {
+    assert.equal(url, 'http://127.0.0.1:3001/api/v1/conversations/' + conversation + '/messages?cursor=a%2Bb');
+    return Response.json(page(responses.shift()));
+  });
+  const { messageApi } = createLocalConversationApi(async () => 'fixture-token');
+  const read = () => messageApi.history(conversation, 'a+b', new AbortController().signal);
+  assert.deepEqual((await read()).data.items, [plain, reply]);
+  await assert.rejects(read(), /Invalid workspace page/);
+  await assert.rejects(read(), /Invalid workspace page/);
 });
 
 test('chooser caches only its current account and route cursor pages', async () => {

@@ -8,6 +8,7 @@ import type { NextConfig } from 'next';
 const config: NextConfig = {
   poweredByHeader: false,
   reactStrictMode: true,
+  transpilePackages: ['@founders-lens/transcript-contract'],
   ...(process.env.FL_WEB_STANDALONE === '1' && {
     output: 'standalone',
     outputFileTracingRoot: '/app'

@@ -1,17 +1,14 @@
 // Synthetic generation context boundary. Decodes the bounded repository
 // projection and produces a deterministic reply without any external I/O.
+import type { AssistantContent } from '@founders-lens/transcript-contract';
+
 type Source = { id: string; text: string; truncated: boolean };
 type Turn = { user: Source; assistant?: Source };
 type Memory = Source & { version: number };
 export type GenerationContext = { current: Source; previous: Turn[]; memory: Memory[] };
-export type OfflineAssistantContent = {
-  schemaVersion: 1; primaryStrategy: 'CHALLENGE' | 'REFLECT'; nextQuestion: string;
-  citationRefs: []; proposalIds: []; actions: [];
-  card?: { type: 'experiment'; hypothesis: string; plan: string; successSignals: string[]; timebox: string };
-};
 
 /** Only server-controlled metadata is derived from authorized context. */
-export function offlineAssistantContent(context: GenerationContext): OfflineAssistantContent {
+export function offlineAssistantContent(context: GenerationContext): AssistantContent {
   const priorTurn = context.previous.length > 0;
   return { schemaVersion: 1, primaryStrategy: priorTurn ? 'REFLECT' : 'CHALLENGE',
     nextQuestion: priorTurn ? 'What changed since your previous test?' : 'What result would disprove this assumption?',

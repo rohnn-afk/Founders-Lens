@@ -16,7 +16,7 @@
 - SSE is an **ephemeral** text channel: no durable token replay or SSE event IDs; browser disconnect never implicitly cancels a generation. DB-backed status and selected transcript are durable sources of truth.
 - `POST` acceptance creates durable IDs atomically; accepted commands with `Idempotency-Key` replay their **original accepted HTTP result**, not a new current-state response.
 - Version-sensitive mutations use the resource's correct `If-Match`/ETag, with missing 428, stale 412; `409` applies to invalid lifecycle/active conflict or scoped idempotency conflict.
-- Existing legacy message representation is the default; explicit `assistantResponseVersion=2` can reveal one optional validated assistant card, strategy, citations and up to two prominent actions for eligible assistant rows. Older/user rows must not be invented as format 2.
+- The canonical transcript exposes readable content and optional validated enrichment for eligible assistant messages. User and historical text-only rows omit enrichment.
 - Memory and durable experiment/assumption changes are founder actions; AI suggestions do not persist business approval. `proactiveResearch=false` blocks **new automatic research admission**, not already accepted work.
 - Approved snapshots are immutable; revised content creates a new draft/version. Privacy deletion blocks new work immediately; actual active-system purging has the approved 30-day target, backup handling separate.
 
@@ -104,7 +104,7 @@ These are **logical modules, not separate services**. Never introduce a new Next
 
 ## 6. Query key, caching and invalidation contract
 
-Proposed query keys are conceptual tuples, not library-specific code. Use `principalLocalId`, `ideaId`, `conversationId`, endpoint identity, filters/cursor and `assistantResponseVersion` where relevant. Session/account boundary must survive same-email re-signup: **never key only by email**. Do not use the key as proof of server ownership; Express still checks each request.
+Proposed query keys are conceptual tuples, not library-specific code. Use `principalLocalId`, `ideaId`, `conversationId`, endpoint identity and filters/cursor. Session/account boundary must survive same-email re-signup: **never key only by email**. Do not use the key as proof of server ownership; Express still checks each request.
 
 | Read / cache family | Scope keys | Invalidate after |
 |---|---|---|
@@ -168,7 +168,7 @@ Source-exact projection of all50 founder operations from [route inventory](../02
 | Think | POST /api/v1/ideas/{ideaId}/conversations | ConversationCreate | — | — | 201: Conversation | postIdeasIdeaIdConversations |
 | Think | GET /api/v1/conversations/{conversationId} | — | — | — | 200: Conversation | getConversationsConversationId |
 | Think | PATCH /api/v1/conversations/{conversationId} | ConversationPatch | — | yes | 200: Conversation | patchConversationsConversationId |
-| Think | GET /api/v1/conversations/{conversationId}/messages | — | — | — | 200: MessageList or StructuredMessageList | getConversationsConversationIdMessages |
+| Think | GET /api/v1/conversations/{conversationId}/messages | — | — | — | 200: canonical MessageList | getConversationsConversationIdMessages |
 | Think | POST /api/v1/conversations/{conversationId}/messages | MessageCreate | yes | — | 202: MessageSubmission | postConversationsConversationIdMessages |
 | Think/recovery | GET /api/v1/conversations/{conversationId}/submissions/{clientSubmissionId} | — | — | — | 200: SubmissionCorrelation | getConversationsConversationIdSubmissionsClientSubmissionId |
 | Think | GET /api/v1/generations/{generationId} | — | — | — | 200: Generation | getGenerationsGenerationId |
@@ -206,7 +206,7 @@ Source-exact projection of all50 founder operations from [route inventory](../02
 | Snapshots | GET /api/v1/exports/{exportId} | — | — | — | 200: ExportJob | getExportsExportId |
 | Snapshots | POST /api/v1/exports/{exportId}/download-grant | — | — | — | 200: DownloadGrant | postExportsExportIdDownloadGrant |
 
-DELETE /api/v1/ideas/{ideaId} additionally requires X-Privacy-Policy-Version; missing400. SSE GET uses Accept:text/event-stream and rejects Last-Event-ID400, unacceptable media406. Lists use only the declared limit/cursor query parameters (limit1–100/default 25); do not invent server search/status/idea filters. Transcript alone opts into assistantResponseVersion=2; bind cursor to principal/resource/filter/representation. No probe/webhook belongs to founder navigation; /health/live,/health/ready and /webhooks/clerk account for the other three operations.
+DELETE /api/v1/ideas/{ideaId} additionally requires X-Privacy-Policy-Version; missing400. SSE GET uses Accept:text/event-stream and rejects Last-Event-ID400, unacceptable media406. Lists use only the declared limit/cursor query parameters (limit1–100/default 25); do not invent server search/status/idea filters. Transcript cursors bind the principal, idea, conversation and page size. No probe/webhook belongs to founder navigation; /health/live,/health/ready and /webhooks/clerk account for the other three operations.
 
 The table now covers all50 founder operations; three health/webhook operations remain outside screens. The new submission and relationship GETs are approved design contracts, not deployed endpoints. No standalone conversation delete, evidence detail/erase, research cancel, proposal detail GET, snapshot fork/review transition or generation-list action is introduced. Evidence/source drawers resolve authorized list records. Validate statusUrl/eventsUrl against the API origin/path; grants never receive API Bearer credentials.
 
@@ -290,7 +290,7 @@ sequenceDiagram
 
 ## 12. Structured responses, citations and rendering safety
 
-- Ask for `assistantResponseVersion=2` only where card rendering is needed. Default v1 is strict and has `content:string`. v2 adds `assistantContent` only to eligible ASSISTANT messages; do not add guessed card/strategy to user or legacy rows.
+- Read the canonical transcript for every turn. Render assistantContent when present on an eligible assistant row.
 - Validate discriminated variants `assumption`, `evidence`, `comparison`, `experiment` against *actual* canonical casing/DTO schema. At most one optional card; at most two prominent actions; never render a `cards[]` alias or raw model HTML.
 - Display the authoritative `content` string even when no enrichment exists; an invalid enrichment requires safe text fallback **only** if permitted and independently validated by the backend contract. A fundamentally invalid assistant message must not be silently treated as saved validated truth.
 - Citation IDs, source labels, dates/geography and qualification must come from authorized backend projections, not raw model-provided link URLs. “Source checked” is not “claim proven.” Avoid implicit fetch/previews of arbitrary website URLs.

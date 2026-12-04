@@ -1017,13 +1017,11 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
   assert.equal(initialTranscript[0].content, body.content);
   assert.match(initialTranscript[1].content, /Identify the assumption.*pass threshold/);
   if (trusted) {
-    const structured = await request(convo(first) + '/messages?assistantResponseVersion=2', 200);
-    assert.deepEqual(structured.items[0], initialTranscript[0]);
-    assert.equal(initialTranscript[1].assistantContent, undefined);
-    assert.deepEqual(structured.items[1], { ...initialTranscript[1], assistantContent: {
+    assert.equal(initialTranscript[0].assistantContent, undefined);
+    assert.deepEqual(initialTranscript[1].assistantContent, {
       schemaVersion: 1, primaryStrategy: 'CHALLENGE', nextQuestion: 'What result would disprove this assumption?',
       citationRefs: [], proposalIds: [], actions: []
-    } });
+    });
     const claimText = 'The fixture recorded three trials.', qualification = 'Synthetic sample only.';
     const unrelatedIdea = randomUUID();
     await fixture.query('INSERT INTO "Idea" (id,"ownerId",title,"updatedAt") VALUES ($1,$2,$3,now())',
@@ -1039,7 +1037,7 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
     const evidenceId = await seedEvidence(idea, 'SOURCE_CHECKED');
     const unrelatedEvidence = await seedEvidence(unrelatedIdea, 'SOURCE_CHECKED');
     const staleEvidence = await seedEvidence(idea, 'STALE');
-    const reply = structured.items[1];
+    const reply = initialTranscript[1];
     const original = { text: reply.content, assistantContent: reply.assistantContent };
     const setCitation = citationRefs => fixture.query('UPDATE "Message" SET content=$2 WHERE id=$1',
       [reply.id, { ...original, assistantContent: { ...reply.assistantContent, citationRefs } }]);
@@ -1048,13 +1046,13 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
     const citation = { evidenceId, claimText, qualification };
     try {
       await setCitation([citation]);
-      const accepted = await citedHistory.history(principal, first, { assistantResponseVersion: '2' });
+      const accepted = await citedHistory.history(principal, first, {});
       assert.deepEqual(accepted.items.at(-1).assistantContent.citationRefs, [citation]);
       for (const unsupported of [{ ...citation, claimText: 'The fixture proved market demand.' },
         { ...citation, evidenceId: unrelatedEvidence }, { ...citation, evidenceId: staleEvidence },
         { ...citation, qualification: undefined }]) {
         await setCitation([unsupported]);
-        await assert.rejects(citedHistory.history(principal, first, { assistantResponseVersion: '2' }),
+        await assert.rejects(citedHistory.history(principal, first, {}),
           error => error.failure('fixture').body.error.code === 'PROJECTION_UNAVAILABLE');
       }
     } finally {

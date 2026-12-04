@@ -163,7 +163,7 @@ Each milestone has two proposed bounded tasks. The list is a **starting decompos
 
 ### M06 — Approved context, structured response and live SSE
 
-**IMP7C-M06-T01 — Context builder and guarded assistant finalization.** Load only authorized, active, approved memory and idea-specific context; enforce lineage/epoch and untrusted-research boundaries; validate one primary strategy, 0–1 card, ≤2 prominent actions and legacy/opt-in transcript compatibility. **Gate:** G3–G6/G8/G9/G10. **Maps:** IMP7B-18/20/21.
+**IMP7C-M06-T01 — Context builder and guarded assistant finalization.** Load only authorized, active, approved memory and idea-specific context; enforce lineage/epoch and untrusted-research boundaries; validate one primary strategy, 0–1 card, ≤2 prominent actions and canonical transcript with readable stored format-1 rows. **Gate:** G3–G6/G8/G9/G10. **Maps:** IMP7B-18/20/21.
 
 **IMP7C-M06-T02 — Authenticated live-only SSE observer.** Implement bearer-authenticated streaming, provisional fragments, terminal status notifications and authoritative GET reconciliation; test disconnects, absent terminal event, expiry and reconnect without fragment replay. **Gate:** G3/G4/G6/G7/G8/G10. **Maps:** IMP7B-19.
 
