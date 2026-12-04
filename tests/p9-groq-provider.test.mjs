@@ -37,15 +37,23 @@ test('Groq Free clamps limits and requires the isolated confirmed organization',
   assert.throws(() => freeGroqPolicy({ ...freeEnv, FL_GROQ_FREE_MODEL: 'unapproved' }));
 });
 
-test('Groq Free quota denial rejects before any provider transport', async () => {
+test('Groq Free distinguishes quota denial from Redis failure before provider transport', async () => {
   let posts = 0;
+  const diagnostics = [];
+  let redisUnavailable = false;
   const provider = groqFounderProvider(key, async () => {
     posts++;
     throw new Error('Synthetic transport must not run');
-  }, undefined, { policy: freeGroqPolicy(freeEnv), quota: {
-    async reserve() { throw new Error('Synthetic denied budget'); }
+  }, event => diagnostics.push(event), { policy: freeGroqPolicy(freeEnv), quota: {
+    async reserve() {
+      if (redisUnavailable) throw new Error('Private Redis diagnostic');
+      return undefined;
+    }
   } });
   await assert.rejects(provider.generate(prompt, new AbortController().signal), ProviderBudgetDenied);
+  redisUnavailable = true;
+  await assert.rejects(provider.generate(prompt, new AbortController().signal), ProviderBudgetDenied);
+  assert.deepEqual(diagnostics, ['GROQ_QUOTA_DENIED', 'GROQ_QUOTA_UNAVAILABLE']);
   assert.equal(posts, 0);
 });
 

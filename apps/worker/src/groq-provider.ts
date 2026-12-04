@@ -22,6 +22,7 @@ const httpRejection = {
   404: 'GROQ_NOT_FOUND', 429: 'GROQ_RATE_LIMITED'
 } as const;
 type GroqDiagnostic = typeof httpRejection[keyof typeof httpRejection] | 'GROQ_PROVIDER_UNAVAILABLE' |
+  'GROQ_QUOTA_DENIED' | 'GROQ_QUOTA_UNAVAILABLE' |
   'GROQ_HTTP_REJECTED' | 'GROQ_TIMEOUT' | 'GROQ_ABORTED' | 'GROQ_TRANSPORT_FAILURE' |
   'GROQ_MALFORMED_RESPONSE' | 'GROQ_COMPLETION_TRUNCATED' | 'GROQ_COMPLETION_NOT_STOPPED' |
   'GROQ_EMPTY_FINAL_CONTENT' | 'GROQ_REASONING_ONLY' | 'GROQ_UNSAFE_FINAL_CONTENT' |
@@ -75,7 +76,7 @@ function completionFailure(choice: Record<string, unknown> | undefined, apiKey: 
 /** Construct a single-POST text provider. A reported rejection is never proof of zero spend. */
 export function groqFounderProvider(apiKey: string | undefined, transport: typeof fetch = fetch,
   report: (event: GroqDiagnostic) => void = () => {},
-  free?: { policy: FreeGroqPolicy; quota: { reserve(): Promise<(used?: number, retryAfterMs?: number) => Promise<void>> } }): FounderProvider {
+  free?: { policy: FreeGroqPolicy; quota: { reserve(): Promise<((used?: number, retryAfterMs?: number) => Promise<void>) | undefined> } }): FounderProvider {
   if (typeof apiKey !== 'string' || !apiKey.startsWith('gsk_') || apiKey.length < 24 || apiKey.length > 256 ||
     /[^A-Za-z0-9_-]/.test(apiKey) || /(?:placeholder|replace|your[_-]?key)/i.test(apiKey)) {
     throw new Error('Approved worker Groq configuration is unavailable');
@@ -109,7 +110,14 @@ export function groqFounderProvider(apiKey: string | undefined, transport: typeo
         throw new Error('Groq Free input exceeds the configured context budget');
       }
     }
-    const settle = await free?.quota.reserve().catch(() => { throw new ProviderBudgetDenied(); });
+    const settle = await free?.quota.reserve().catch(() => {
+      report('GROQ_QUOTA_UNAVAILABLE');
+      throw new ProviderBudgetDenied();
+    });
+    if (free && !settle) {
+      report('GROQ_QUOTA_DENIED');
+      throw new ProviderBudgetDenied();
+    }
     let used: number | undefined;
     let retryAfterMs = 0;
     try {

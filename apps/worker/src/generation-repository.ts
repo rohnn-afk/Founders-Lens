@@ -74,6 +74,8 @@ async function settle(operationType: string, tx: PoolClient, scope: Scope, usage
     throw new Error('Generation reservation unavailable');
   }
   if (usage === 'UNKNOWN') return;
+  // Admission requires the configured amount. Release only clears an owned,
+  // unused hold after a proven no-call outcome, even if its amount was wrong.
   const result = await tx.query(`UPDATE "UsageLedger" SET "reservationState"=$3,"measuredUnits"=$4
     WHERE "accountId"=$1 AND "reservationId"=$2 AND "reservationState"='RESERVED'`,
   [scope.accountId, scope.id, usage, usage === 'SETTLED' ? measured : 0]);

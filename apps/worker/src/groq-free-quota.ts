@@ -48,9 +48,9 @@ export function groqFreeQuota(redis: Pick<Redis, 'eval'>, organization: string, 
     async reserve() {
       const id = randomUUID();
       const { rpd, rpm, tpd, tpm } = policy.limits;
-      if (await redis.eval(reserve, keys.length, ...keys, amount, rpd, rpm, tpd, tpm, id) !== 1) {
-        throw new Error('Groq Free quota is currently unavailable');
-      }
+      const admission = await redis.eval(reserve, keys.length, ...keys, amount, rpd, rpm, tpd, tpm, id);
+      if (admission === 0) return undefined;
+      if (admission !== 1) throw new Error('Invalid Groq Free quota response');
       return async (used?: number, retryAfterMs = 0) => {
         const actual = used !== undefined && Number.isSafeInteger(used) && used >= 0 ? used : '';
         const cooldown = Number.isSafeInteger(retryAfterMs) ? Math.max(0, Math.min(86400000, retryAfterMs)) : 0;

@@ -1480,6 +1480,7 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
         FL_GROQ_ORG_RPM: '30', FL_GROQ_ORG_RPD: '1000', FL_GROQ_ORG_TPM: '8000', FL_GROQ_ORG_TPD: '200000' });
       const quota = groqFreeQuota(quotaRedis, createHash('sha256').update(run + ':budget-test').digest('hex'), freePolicy);
       const releaseQuota = await quota.reserve();
+      assert.ok(releaseQuota);
       let posts = 0;
       const provider = groqFounderProvider('gsk_offline_synthetic_fixture', async () => {
         posts++;
@@ -1580,15 +1581,15 @@ test('isolated HTTP submission through outbox, BullMQ and the fake generation wo
       const organization = randomBytes(32).toString('hex');
       const policy = { inputTokens: 1800, completionTokens: 1200,
         limits: { rpm: 10, rpd: 40, tpm: 3000, tpd: 3000 } };
-      const attempts = await Promise.allSettled([redis, quotaClient].map(client => groqFreeQuota(client, organization, policy).reserve()));
-      const accepted = attempts.filter(attempt => attempt.status === 'fulfilled');
+      const attempts = await Promise.all([redis, quotaClient].map(client => groqFreeQuota(client, organization, policy).reserve()));
+      const accepted = attempts.filter(Boolean);
       assert.equal(accepted.length, 1);
-      await accepted[0].value(); // Unknown usage keeps the full reservation.
+      await accepted[0](); // Unknown usage keeps the full reservation.
       quotaClient.disconnect();
       quotaClient = connectQuotaClient();
       // Simulate lease expiry without advancing the usage window.
       await redis.del(`founders-lens:groq-free:{${organization}}:active`);
-      await assert.rejects(groqFreeQuota(quotaClient, organization, policy).reserve(), /quota is currently unavailable/);
+      assert.equal(await groqFreeQuota(quotaClient, organization, policy).reserve(), undefined);
     } finally { quotaClient.disconnect(); }
     const liveBroker = (await redis.info('server')).match(/^run_id:(\w+)/m)?.[1];
     assert.ok(liveBroker);
