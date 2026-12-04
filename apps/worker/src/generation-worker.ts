@@ -2,7 +2,7 @@
 // fake execution, and hands durable transitions to the PostgreSQL adapter.
 import { randomUUID } from 'node:crypto';
 import { assembleGenerationContext, offlineAssistantContent, type GenerationContext, type OfflineAssistantContent } from './generation-context.js';
-import type { Repository, Scope } from './generation-repository.js';
+import type { Lease, Repository, Scope } from './generation-repository.js';
 import type { ProviderResult } from './founder-provider.js';
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
@@ -55,39 +55,67 @@ export function generationWorker(repository: Repository, authority: Authority, a
   async function execute(id: string, recover = false) {
     if (!uuid.test(id) || !allowed(id)) throw new Error('Generation outside isolated scope');
     if (stopping) return;
-    const scope = await repository.scope(id);
+    let scope = await repository.scope(id);
     const claimExpiry = scope && !stopping ? await clearance(scope) : undefined;
     if (!scope || !claimExpiry || stopping) return;
     const started = performance.now();
     const lease = await repository.claim(scope, recover, claimExpiry);
     if (!lease || stopping) return;
-    const readExpiry = await clearance(scope);
-    const context = contextResponse && readExpiry && !stopping
-      ? await assembleGenerationContext(() => trusted ? trusted.readContext(scope, lease)
-        : repository.readContext(scope, lease.epoch, readExpiry), scope.triggerMessageId)
-      : undefined;
-    // Acquire fresh evidence after the bounded projection. The existing
-    // invocation fence rechecks the captured context epoch before execution.
-    const invocationExpiry = context && !stopping ? await clearance(scope) : readExpiry;
-    if (!invocationExpiry || stopping || (contextResponse && !context) ||
-      (trusted && !trusted.approvedOfflineMemory && context?.memory.length) ||
-      !await repository.markInvocation(scope, lease.epoch, invocationExpiry)) {
+    async function admit(attempt: Scope, claim: Lease) {
+      const readExpiry = await clearance(attempt);
+      const mayReadContext = contextResponse && readExpiry && !stopping;
+      const context = mayReadContext
+        ? await assembleGenerationContext(() => trusted ? trusted.readContext(attempt, claim)
+          : repository.readContext(attempt, claim.epoch, readExpiry), attempt.triggerMessageId)
+        : undefined;
+      const projectionUnavailable = Boolean(mayReadContext && now() < readExpiry && !context);
+      const expiry = context && !stopping ? await clearance(attempt) : readExpiry;
+      const admitted = Boolean(expiry && !stopping && (!contextResponse || context) &&
+        (!trusted || trusted.approvedOfflineMemory || !context?.memory.length) &&
+        await repository.markInvocation(attempt, claim.epoch, expiry));
+      return { context, expiry, admitted, projectionUnavailable };
+    }
+    let admission = await admit(scope, lease);
+    let rebuilt = false;
+    if (!admission.admitted && !stopping && admission.expiry && contextResponse) {
+      const expiry = await clearance(scope);
+      const refreshed = expiry && !stopping ? await repository.refreshContext(scope, lease.epoch, expiry) : undefined;
+      if (refreshed) {
+        scope = refreshed;
+        rebuilt = true;
+        admission = await admit(scope, lease);
+      }
+    }
+    const { context, expiry: invocationExpiry } = admission;
+    if (!admission.admitted || !invocationExpiry || stopping) {
       const expiry = stopping ? undefined : await clearance(scope);
-      if (expiry && !stopping) await repository.finish(scope, lease.epoch, null, expiry);
+      if (expiry && !stopping) await repository.finish(scope, lease.epoch, null, expiry,
+        { unavailableRebuild: rebuilt && admission.projectionUnavailable });
       return;
     }
 
     // Recheck after the durable marker, which can wait for primary locks.
-    // Failure here leaves the marker conservative and prevents provider I/O.
+    // The marker commits before network I/O. This extra trusted-path check
+    // narrows the window for revocation, but cannot recall an in-flight call.
     const callExpiry = trusted ? await clearance(scope) : invocationExpiry;
-    if (!callExpiry || stopping || (trusted && !await repository.heartbeat(scope, lease.epoch))) return;
+    if (!callExpiry || stopping) return;
+    if (trusted && !await repository.heartbeat(scope, lease.epoch)) {
+      const expiry = stopping ? undefined : await clearance(scope);
+      if (expiry && !stopping) await repository.finish(scope, lease.epoch, null, expiry, { onlyInvalidated: true });
+      return;
+    }
 
+    const executionScope = scope;
     const abort = new AbortController();
     running.add(abort);
     let inFlight: Promise<void> | undefined;
+    let heartbeatFailed = false;
     const heartbeat = setInterval(() => {
-      if (!inFlight) inFlight = repository.heartbeat(scope, lease.epoch)
-        .then(alive => { if (!alive) abort.abort(); }, () => abort.abort())
+      if (!inFlight) inFlight = repository.heartbeat(executionScope, lease.epoch)
+        .then(alive => { if (!alive) abort.abort(); }, () => {
+          heartbeatFailed = true;
+          abort.abort();
+        })
         .finally(() => { inFlight = undefined; });
     }, 1000);
     const timeoutMs = Math.min(trusted ? 9000 : 3000, lease.remainingMs - (performance.now() - started));
@@ -97,7 +125,7 @@ export function generationWorker(repository: Repository, authority: Authority, a
     try {
       if (timeoutMs > 0 && !stopping) {
         const interrupted = new Promise<never>((_, reject) => {
-          abort.signal.addEventListener('abort', () => reject(new Error('Fake execution interrupted')), { once: true });
+          abort.signal.addEventListener('abort', () => reject(new Error('Generation interrupted')), { once: true });
         });
         timeout = setTimeout(() => abort.abort(), timeoutMs);
         // Recording invocation can wait for a row lock. Recheck the original
@@ -114,7 +142,10 @@ export function generationWorker(repository: Repository, authority: Authority, a
                 trusted?.structuredOffline && context && { assistantContent: offlineAssistantContent(context) }) };
         }
       }
-    } catch { /* The repository decides whether the failed fake can be recovered. */ }
+    } catch {
+      // A provider rejection or interruption leaves no candidate. The
+      // durable marker and receipt determine the safe recovery outcome.
+    }
     finally {
       clearInterval(heartbeat);
       clearTimeout(timeout);
@@ -123,11 +154,14 @@ export function generationWorker(repository: Repository, authority: Authority, a
     }
     // A known result can outlive permission to publish its content. Persist
     // only the accounting evidence while this worker still owns the lease.
-    if ((result || observation?.usage) && !await repository.recordUsage(scope, lease.epoch, observation)) return;
+    const accountingFailed = Boolean((result || observation?.usage) &&
+      !await repository.recordUsage(scope, lease.epoch, observation));
+    if (heartbeatFailed) throw new Error('Generation heartbeat unavailable');
     // Evidence is checked again outside the transaction. The final locked
     // write independently verifies scope, cancellation, context and epoch.
     const finalizationExpiry = stopping ? undefined : await clearance(scope);
-    if (finalizationExpiry && !stopping) await repository.finish(scope, lease.epoch, result, finalizationExpiry);
+    if (finalizationExpiry && !stopping) await repository.finish(scope, lease.epoch, result, finalizationExpiry,
+      { onlyInvalidated: accountingFailed, ...(observation && { observation }) });
   }
 
   return {

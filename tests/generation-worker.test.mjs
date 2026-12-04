@@ -28,7 +28,11 @@ function harness(authority = proof, options = {}) {
       options.duringMark?.();
       return !options.cancelled;
     },
-    async heartbeat(_scope, epoch) { calls.push(['heartbeat', epoch]); return false; },
+    async heartbeat(_scope, epoch) {
+      calls.push(['heartbeat', epoch]);
+      if (options.heartbeatError) throw new Error('Synthetic database diagnostic');
+      return false;
+    },
     async recordUsage(_scope, epoch) { calls.push(['receipt', epoch]); return true; },
     async finish(_scope, epoch, response) { calls.push(['finish', epoch, response?.text]); }
   };
@@ -139,6 +143,21 @@ test('failed heartbeat aborts the current fake and prevents output', async () =>
   const { worker, calls } = harness(proof, { fake: () => new Promise(() => {}) });
   await worker.process(job);
   assert.deepEqual(calls, [['start', 7], ['heartbeat', 7], ['finish', 7, undefined]]);
+});
+
+test('a heartbeat infrastructure failure aborts execution and reports only the sanitized processing error', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const started = Promise.withResolvers();
+  const { worker, calls } = harness(proof, { heartbeatError: true, fake: async signal => {
+    started.resolve(signal);
+    return new Promise(() => {});
+  } });
+  const jobResult = worker.process(job);
+  const signal = await started.promise;
+  t.mock.timers.tick(1000);
+  await assert.rejects(jobResult, { message: 'Generation processing unavailable' });
+  assert.equal(signal.aborted, true);
+  assert.deepEqual(calls, [['start', 7], ['heartbeat', 7]]);
 });
 
 test('trusted worker denies invocation after a failed post-marker authority check', async () => {

@@ -264,6 +264,7 @@ test('restricted T02 PostgreSQL and Redis generation lifecycle', { skip: !proces
       const current = await workerRepo.claim(scope, true, currentEvidenceExpiry());
       assert.equal(current.epoch, stale.epoch + 1);
       assert.equal(await workerRepo.heartbeat(scope, stale.epoch), false);
+      assert.equal(await workerRepo.markInvocation(scope, stale.epoch, currentEvidenceExpiry()), false);
       assert.equal(await workerRepo.finish(scope, stale.epoch, { id: randomUUID(), text: 'stale' }, currentEvidenceExpiry()), false);
       assert.equal(await workerRepo.markInvocation(scope, current.epoch, currentEvidenceExpiry()), true);
       assert.equal(await workerRepo.recordUsage(scope, current.epoch), true);
@@ -280,13 +281,35 @@ test('restricted T02 PostgreSQL and Redis generation lifecycle', { skip: !proces
 
     await t.test('context changes fence output and inactive ideas stop access', async () => {
       const f = await seed(dbs.fixture, fixtures);
-      const scope = await workerRepo.scope(f.generation);
-      const lease = await workerRepo.claim(scope, false, currentEvidenceExpiry());
-      await dbs.fixture.query('UPDATE "Idea" SET "contextEpoch"="contextEpoch"+1 WHERE id=$1', [f.idea]);
+      const projected = Promise.withResolvers();
+      const resume = Promise.withResolvers();
+      let invocations = 0;
+      const racingWorker = generationWorker(workerRepo, () => null, id => id === f.generation,
+        undefined, Date.now, async () => { invocations++; return 'Synthetic candidate'; }, {
+          verifyExecution: async () => currentEvidenceExpiry(),
+          async readContext(scope, lease) {
+            if (scope.contextEpoch !== initialScope.contextEpoch) return;
+            const context = { current: { id: f.message, text: 'Synthetic trigger', truncated: false }, previous: [], memory: [] };
+            projected.resolve({ scope, lease });
+            await resume.promise;
+            return context;
+          }
+        });
+      const initialScope = await workerRepo.scope(f.generation);
+      const processing = racingWorker.process({ name: 'generation.requested', id: f.generation, data: { generationId: f.generation } });
+      let captured;
+      try {
+        captured = await Promise.race([projected.promise, processing.then(() => { throw new Error('Projection was not reached'); })]);
+        await dbs.fixture.query('UPDATE "Idea" SET "contextEpoch"="contextEpoch"+1 WHERE id=$1', [f.idea]);
+      } finally {
+        resume.resolve();
+        await processing;
+      }
+      assert.equal(invocations, 0);
+      const { scope, lease } = captured;
+      assert.equal(await workerRepo.markInvocation(scope, lease.epoch, currentEvidenceExpiry()), undefined);
       assert.ok(!await workerRepo.finish(scope, lease.epoch, { id: randomUUID(), text: 'old context' }, currentEvidenceExpiry()));
-      await dbs.fixture.query('UPDATE "GenerationAttempt" SET "leaseUntil"=now()-interval \'1 second\' WHERE id=$1', [f.generation]);
-      allowed.add(f.generation);
-      await worker.recover([f.generation]);
+      assert.equal((await dbs.fixture.query('SELECT id FROM "Message" WHERE "generationAttemptId"=$1', [f.generation])).rowCount, 0);
       assert.equal((await status(f)).status, 'FAILED');
       await dbs.fixture.query('UPDATE "Idea" SET status=\'ARCHIVED\' WHERE id=$1', [f.idea]);
       assert.equal(await workerRepo.scope(f.generation), undefined);

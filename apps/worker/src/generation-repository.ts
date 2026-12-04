@@ -76,7 +76,8 @@ export function generationRepository(pool: Pool, { singleInvocation = false, bin
   const usageFor = (tx: PoolClient, scope: Scope) => metered ? observedUsage(tx, scope.id) : knownUsage(tx, scope);
   const measuredUnits = (receipt: Awaited<ReturnType<typeof usageFor>>) =>
     receipt && 'totalTokens' in receipt ? receipt.totalTokens : 1;
-  async function locked<T>(scope: Scope, action: (tx: PoolClient, state: State) => Promise<T>, claiming = false) {
+  async function locked<T>(scope: Scope, action: (tx: PoolClient, state: State, current: Scope) => Promise<T>,
+    mode: 'current' | 'claim' | 'compare-context' = 'current') {
     const tx = await pool.connect();
     try {
       await tx.query('BEGIN');
@@ -89,10 +90,13 @@ export function generationRepository(pool: Pool, { singleInvocation = false, bin
         "deadlineAt"<=clock_timestamp() AS expired,
         greatest(0, least(2147483647, floor(extract(epoch FROM "deadlineAt"-clock_timestamp())*1000)))::int AS "remainingMs"
         FROM "GenerationAttempt" WHERE id=$1
-        ${bindClaimant && !claiming ? 'AND "leaseClaimant"=session_user::text' : ''} FOR UPDATE`, [scope.id]);
+        ${bindClaimant && mode !== 'claim' ? 'AND "leaseClaimant"=session_user::text' : ''} FOR UPDATE`, [scope.id]);
       const { rows: [current] } = await tx.query<Scope>(scopeSql, [scope.id]);
-      const result = state && current && JSON.stringify(current) === JSON.stringify(scope)
-        ? await action(tx, state) : undefined;
+      // Only rebuild and terminalization compare across epochs. Scope identity
+      // and the worker claimant must still match under the same locks.
+      const expected = mode === 'compare-context' && current ? { ...scope, contextEpoch: current.contextEpoch } : scope;
+      const result = state && current && JSON.stringify(current) === JSON.stringify(expected)
+        ? await action(tx, state, current) : undefined;
       await tx.query('COMMIT');
       return result;
     } catch {
@@ -114,10 +118,12 @@ export function generationRepository(pool: Pool, { singleInvocation = false, bin
         const receipt = await usageFor(tx, scope);
         if (receipt && !state.started) throw new Error('Inconsistent invocation receipt');
         await settle(operationType, tx, scope, receipt ? 'SETTLED' : state.started ? 'UNKNOWN' : 'RELEASED', measuredUnits(receipt), true);
-        await tx.query(`UPDATE public."GenerationAttempt" SET status='FAILED',"completedAt"=clock_timestamp(),
+        const cancelled = state.status === 'CANCEL_REQUESTED';
+        const errorCode = cancelled ? null : state.started && !receipt ? 'PROVIDER_OUTCOME_UNKNOWN' : 'GENERATION_EXHAUSTED';
+        await tx.query(`UPDATE public."GenerationAttempt" SET status=$3::"GenerationStatus","completedAt"=clock_timestamp(),
           "leaseEpoch"="leaseEpoch"+1,"leaseUntil"=NULL,"errorCode"=$2 WHERE id=$1`,
-        [id, state.started && !receipt ? 'PROVIDER_OUTCOME_UNKNOWN' : 'GENERATION_EXHAUSTED']);
-      }, true);
+        [id, errorCode, cancelled ? 'CANCELLED' : 'FAILED']);
+      }, 'claim');
     },
     readContext(scope: Scope, epoch: number, clearanceExpiry: number) {
       return locked(scope, async (tx, state) => {
@@ -143,16 +149,16 @@ export function generationRepository(pool: Pool, { singleInvocation = false, bin
         if (state.live || (state.status !== 'PENDING' && !recover)) return;
         if (!await clearanceCurrent(tx, clearanceExpiry)) return;
         const cancelled = state.status === 'CANCEL_REQUESTED';
+        const changed = state.status === 'RUNNING' && state.contextEpoch !== scope.contextEpoch;
         const receipt = state.started ? await usageFor(tx, scope) : undefined;
         // A durable result proves usage even if its response was lost. A
         // recovery does not invoke again merely to reconstruct that response.
-        if (receipt || (singleInvocation && state.started) || cancelled || !state.remainingMs || state.executionAttempts >= claims ||
-          (state.status === 'RUNNING' && state.contextEpoch !== scope.contextEpoch)) {
+        if (receipt || (singleInvocation && state.started) || cancelled || !state.remainingMs || state.executionAttempts >= claims || changed) {
           await settle(operationType, tx, scope, receipt ? 'SETTLED' : state.started ? 'UNKNOWN' : 'RELEASED', measuredUnits(receipt), metered);
           const result = await tx.query(`UPDATE "GenerationAttempt" SET status=$2::"GenerationStatus","completedAt"=clock_timestamp(),
             "leaseEpoch"="leaseEpoch"+1,"leaseUntil"=NULL,"errorCode"=$3 WHERE id=$1
             AND clock_timestamp()<to_timestamp($4::double precision/1000)`,
-          [scope.id, cancelled ? 'CANCELLED' : 'FAILED', cancelled ? null :
+          [scope.id, cancelled ? 'CANCELLED' : 'FAILED', cancelled ? null : changed ? 'CONTEXT_CHANGED' :
             singleInvocation && state.started && !receipt ? 'PROVIDER_OUTCOME_UNKNOWN' : 'GENERATION_EXHAUSTED', clearanceExpiry]);
           if (result.rowCount !== 1) throw new Error('Generation clearance expired');
           return;
@@ -168,7 +174,18 @@ export function generationRepository(pool: Pool, { singleInvocation = false, bin
             AND clock_timestamp()<to_timestamp($4::double precision/1000)
           RETURNING "leaseEpoch" AS epoch,$3::int AS "remainingMs"`,
         [scope.id,scope.contextEpoch,state.remainingMs,clearanceExpiry])).rows[0];
-      }, true);
+      }, 'claim');
+    },
+    refreshContext(scope: Scope, epoch: number, clearanceExpiry: number) {
+      // A rebuild keeps the existing lease, deadline and reservation.
+      return locked(scope, async (tx, state, current) => {
+        if (current.contextEpoch === scope.contextEpoch || state.contextEpoch !== scope.contextEpoch ||
+          state.leaseEpoch !== epoch || state.status !== 'RUNNING' || state.started || !state.live || !state.remainingMs) return;
+        const updated = await tx.query(`UPDATE "GenerationAttempt" SET "contextEpoch"=$2 WHERE id=$1
+          AND "leaseUntil">clock_timestamp() AND "deadlineAt">clock_timestamp()
+          AND clock_timestamp()<to_timestamp($3::double precision/1000)`, [scope.id, current.contextEpoch, clearanceExpiry]);
+        return updated.rowCount === 1 ? current : undefined;
+      }, 'compare-context');
     },
     recordUsage(scope: Scope, epoch: number, observation?: ProviderResult) {
       return locked(scope, async (tx, state) => {
@@ -224,18 +241,27 @@ export function generationRepository(pool: Pool, { singleInvocation = false, bin
       });
     },
     finish(scope: Scope, epoch: number,
-      completion: { id: string; text: string; assistantContent?: OfflineAssistantContent } | null, clearanceExpiry: number) {
-      return locked(scope, async (tx, state) => {
+      completion: { id: string; text: string; assistantContent?: OfflineAssistantContent } | null, clearanceExpiry: number,
+      options?: { unavailableRebuild?: boolean; onlyInvalidated?: boolean; observation?: ProviderResult }) {
+      return locked(scope, async (tx, state, current) => {
         if (state.leaseEpoch !== epoch || !state.live || state.contextEpoch !== scope.contextEpoch) return false;
         const cancelled = state.status === 'CANCEL_REQUESTED';
+        const changed = current.contextEpoch !== scope.contextEpoch;
+        const invalidated = changed || (!state.started && options?.unavailableRebuild);
+        if (options?.onlyInvalidated && !changed) return false;
         if (!cancelled && (state.status !== 'RUNNING' || !state.remainingMs)) return false;
-        if (!cancelled && !completion && !singleInvocation && state.executionAttempts < claims) {
+        if (!cancelled && !invalidated && !completion && !singleInvocation && state.executionAttempts < claims) {
           // Leave the lease recoverable after a fake-only failure.
           return false;
         }
         if (!await clearanceCurrent(tx, clearanceExpiry)) return false;
+        // Account for validated metered usage even when the candidate cannot
+        // be published. Without a receipt, a marked dispatch stays reserved.
+        if (changed && metered && state.started && options?.observation?.usage) {
+          await recordObservation(tx, scope.id, epoch, options.observation);
+        }
         const receipt = state.started ? await usageFor(tx, scope) : undefined;
-        if (!cancelled && completion) {
+        if (!cancelled && !invalidated && completion) {
           if (receipt?.leaseEpoch !== epoch) return false;
           const { rows: [row] } = await tx.query<{ sequence: number }>(`UPDATE "Conversation"
             SET "nextSequence"="nextSequence"+1 WHERE id=$1 RETURNING "nextSequence"-1 AS sequence`, [scope.conversationId]);
@@ -255,17 +281,21 @@ export function generationRepository(pool: Pool, { singleInvocation = false, bin
             WHERE "triggerMessageId"=$1 AND "conversationId"=$2 AND "selectedAt" IS NOT NULL`, [scope.triggerMessageId,scope.conversationId]);
         }
         await settle(operationType, tx, scope, receipt ? 'SETTLED' : state.started ? 'UNKNOWN' : 'RELEASED', measuredUnits(receipt), metered);
-        const status = cancelled ? 'CANCELLED' : completion ? 'COMPLETED' : 'FAILED';
+        const status = cancelled ? 'CANCELLED' : invalidated || !completion ? 'FAILED' : 'COMPLETED';
+        let errorCode = null;
+        if (status === 'FAILED') {
+          errorCode = invalidated ? 'CONTEXT_CHANGED' :
+            singleInvocation && state.started && !receipt ? 'PROVIDER_OUTCOME_UNKNOWN' : 'FAKE_EXECUTION_FAILED';
+        }
         const result = await tx.query(`UPDATE "GenerationAttempt" SET status=$2::"GenerationStatus","completedAt"=clock_timestamp(),
           "selectedAt"=CASE WHEN $2::"GenerationStatus"='COMPLETED' THEN clock_timestamp() END,
           "leaseUntil"=NULL,"errorCode"=$3 WHERE id=$1 AND "leaseUntil">clock_timestamp()
             AND ($2::"GenerationStatus"='CANCELLED' OR "deadlineAt">clock_timestamp())
             AND clock_timestamp()<to_timestamp($4::double precision/1000)`,
-        [scope.id,status,status==='FAILED' ? singleInvocation && state.started && !receipt
-          ? 'PROVIDER_OUTCOME_UNKNOWN' : 'FAKE_EXECUTION_FAILED' : null,clearanceExpiry]);
+        [scope.id, status, errorCode, clearanceExpiry]);
         if (result.rowCount !== 1) throw new Error('Generation fence expired');
         return true;
-      });
+      }, 'compare-context');
     }
   };
 }

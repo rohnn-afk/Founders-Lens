@@ -77,36 +77,48 @@ test('equivalent approved inputs produce the same response and a correction take
   assert.match(corrected, /^Synthetic assistant\. Current founder statement: .*mobile clinics only/);
 });
 
-function coordinator({ denyIdeaDuringRead = false, blockedFence = false, expireDuringRead = false } = {}) {
+function coordinator({ denyIdeaDuringRead = false, blockedFence = false, expireDuringRead = false,
+  admitted = true, postMarkerLease = true, rebuild = false, denyRebuildRead = false } = {}) {
   const value = projection();
   const scope = { id: randomUUID(), triggerMessageId: value.current.id, accountId: randomUUID(),
     ideaId: randomUUID(), contextEpoch: 2, instanceId: 'synthetic', subjectKeyVersion: 1, subjectKey: 'test' };
+  const refreshed = { ...scope, contextEpoch: 3 };
   let clock = 1000, checks = 0, reads = 0, marks = 0, invocations = 0, recorded = 0;
+  const finishes = [];
   const repository = {
     scope: async () => scope,
     claim: async () => ({ epoch: 7, remainingMs: 10_000 }),
     readContext: async (attempt, epoch, expiry) => {
-      assert.equal(attempt, scope);
+      assert.equal(attempt, rebuild && reads > 0 ? refreshed : scope);
       assert.equal(epoch, 7);
       reads++;
       if (expireDuringRead) clock = expiry;
-      if (!blockedFence && clock < expiry) return value;
+      if (!blockedFence && clock < expiry) return attempt === refreshed ? { ...value, memory: [] } : value;
     },
-    markInvocation: async () => { marks++; return true; },
+    markInvocation: async () => { marks++; return admitted && (!rebuild || marks === 2); },
+    refreshContext: async (attempt, lease) => {
+      assert.equal(attempt, scope);
+      assert.equal(lease, 7);
+      return rebuild ? refreshed : undefined;
+    },
+    heartbeat: async () => postMarkerLease,
     recordUsage: async () => { recorded++; return true; },
-    finish: async () => {}
+    finish: async (_scope, _lease, _result, _expiry, options) => { finishes.push(options); }
   };
   const worker = generationWorker(repository, async (key, query) => {
     checks++;
-    if (denyIdeaDuringRead && checks === 4) return null;
+    if ((denyIdeaDuringRead && checks === 4) || (denyRebuildRead && checks === 9)) return null;
     return { scope: key, nonce: query.nonce, verdict: 'CLEAR', observedAt: clock, validUntil: clock + 10 };
   }, id => id === scope.id, undefined, () => clock, async context => {
     invocations++;
+    if (rebuild) assert.deepEqual(context.memory, []);
     return syntheticContextResponse(context);
-  });
+  }, postMarkerLease ? undefined : { approvedOfflineMemory: true, verifyExecution: async () => clock + 10,
+    readContext: (scope, lease) => repository.readContext(scope, lease.epoch, clock + 10) });
   return {
     execute: () => worker.process({ name: 'generation.requested', id: scope.id, data: { generationId: scope.id } }),
-    counts: () => ({ reads, marks, invocations, recorded })
+    counts: () => ({ reads, marks, invocations, recorded }),
+    finishes
   };
 }
 
@@ -125,4 +137,25 @@ test('a rejected SQL fence or clearance expiry during the read prevents invocati
     await worker.execute();
     assert.deepEqual(worker.counts(), { reads: 1, marks: 0, invocations: 0, recorded: 0 });
   }
+});
+
+test('a projected context cannot trigger execution after admission or the trusted post-marker fence rejects it', async () => {
+  for (const scenario of [{ admitted: false }, { postMarkerLease: false }]) {
+    const worker = coordinator(scenario);
+    await worker.execute();
+    assert.deepEqual(worker.counts(), { reads: 1, marks: 1, invocations: 0, recorded: 0 });
+  }
+});
+
+test('a permitted rebuild uses the existing attempt and lease and invokes only with fresh context', async () => {
+  const worker = coordinator({ rebuild: true });
+  await worker.execute();
+  assert.deepEqual(worker.counts(), { reads: 2, marks: 2, invocations: 1, recorded: 1 });
+});
+
+test('denied rebuild clearance is distinct from an unavailable authorized projection', async () => {
+  const worker = coordinator({ rebuild: true, denyRebuildRead: true });
+  await worker.execute();
+  assert.deepEqual(worker.counts(), { reads: 1, marks: 1, invocations: 0, recorded: 0 });
+  assert.deepEqual(worker.finishes, [{ unavailableRebuild: false }]);
 });
