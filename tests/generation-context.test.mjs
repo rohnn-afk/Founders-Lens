@@ -157,5 +157,5 @@ test('denied rebuild clearance is distinct from an unavailable authorized projec
   const worker = coordinator({ rebuild: true, denyRebuildRead: true });
   await worker.execute();
   assert.deepEqual(worker.counts(), { reads: 1, marks: 1, invocations: 0, recorded: 0 });
-  assert.deepEqual(worker.finishes, [{ unavailableRebuild: false }]);
+  assert.deepEqual(worker.finishes, [{ kind: 'standard' }]);
 });

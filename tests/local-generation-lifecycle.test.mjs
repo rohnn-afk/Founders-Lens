@@ -1180,6 +1180,11 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
     assert.equal(await read(during, leaseEpoch + 1, active.contextEpoch), null);
     assert.equal(await read(during, leaseEpoch, active.contextEpoch, Date.now() - 1), null);
     assert.equal(await work.readContext({ ...active, accountId: foreign }, leaseEpoch, Date.now() + 1000), undefined);
+    assert.equal(await work.readContext({ ...active, subjectKeyVersion: active.subjectKeyVersion + 1 },
+      leaseEpoch, Date.now() + 1000), undefined);
+    const reorderedScope = Object.fromEntries(Object.entries(active).reverse());
+    assert.equal((await work.readContext(reorderedScope, leaseEpoch, Date.now() + 1000)).current.id,
+      active.triggerMessageId);
     const removed = await seedMemory(idea, 'Removed confidential marker', 'REMOVED');
     assert.notEqual(removed, reviewed);
     const visible = await read(during, leaseEpoch, active.contextEpoch);

@@ -9,6 +9,9 @@ const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-
 type Authority = (scope: string, query: { nonce: string; requestedAt: number }) => Promise<{
   scope: string; nonce: string; verdict: string; observedAt: number; validUntil: number;
 } | null>;
+type Admission =
+  | { kind: 'admitted'; expiry: number; context: GenerationContext | undefined }
+  | { kind: 'unavailable' | 'projection-unavailable' | 'fenced' };
 
 export function generationId(job: { id?: string; name: string; data: unknown }) {
   const data = job.data;
@@ -61,23 +64,24 @@ export function generationWorker(repository: Repository, authority: Authority, a
     const started = performance.now();
     const lease = await repository.claim(scope, recover, claimExpiry);
     if (!lease || stopping) return;
-    async function admit(attempt: Scope, claim: Lease) {
+    async function admit(attempt: Scope, claim: Lease): Promise<Admission> {
       const readExpiry = await clearance(attempt);
-      const mayReadContext = contextResponse && readExpiry && !stopping;
-      const context = mayReadContext
+      if (!readExpiry || stopping) return { kind: 'unavailable' };
+      const context = contextResponse
         ? await assembleGenerationContext(() => trusted ? trusted.readContext(attempt, claim)
           : repository.readContext(attempt, claim.epoch, readExpiry), attempt.triggerMessageId)
         : undefined;
-      const projectionUnavailable = Boolean(mayReadContext && now() < readExpiry && !context);
-      const expiry = context && !stopping ? await clearance(attempt) : readExpiry;
-      const admitted = Boolean(expiry && !stopping && (!contextResponse || context) &&
-        (!trusted || trusted.approvedOfflineMemory || !context?.memory.length) &&
-        await repository.markInvocation(attempt, claim.epoch, expiry));
-      return { context, expiry, admitted, projectionUnavailable };
+      if (stopping) return { kind: 'unavailable' };
+      if (contextResponse && !context) return { kind: now() < readExpiry ? 'projection-unavailable' : 'fenced' };
+      const expiry = context ? await clearance(attempt) : readExpiry;
+      if (!expiry || stopping) return { kind: 'unavailable' };
+      if ((trusted && !trusted.approvedOfflineMemory && context?.memory.length) ||
+        !await repository.markInvocation(attempt, claim.epoch, expiry)) return { kind: 'fenced' };
+      return { kind: 'admitted', expiry, context };
     }
     let admission = await admit(scope, lease);
     let rebuilt = false;
-    if (!admission.admitted && !stopping && admission.expiry && contextResponse) {
+    if ((admission.kind === 'projection-unavailable' || admission.kind === 'fenced') && !stopping && contextResponse) {
       const expiry = await clearance(scope);
       const refreshed = expiry && !stopping ? await repository.refreshContext(scope, lease.epoch, expiry) : undefined;
       if (refreshed) {
@@ -86,13 +90,13 @@ export function generationWorker(repository: Repository, authority: Authority, a
         admission = await admit(scope, lease);
       }
     }
-    const { context, expiry: invocationExpiry } = admission;
-    if (!admission.admitted || !invocationExpiry || stopping) {
+    if (admission.kind !== 'admitted' || stopping) {
       const expiry = stopping ? undefined : await clearance(scope);
       if (expiry && !stopping) await repository.finish(scope, lease.epoch, null, expiry,
-        { unavailableRebuild: rebuilt && admission.projectionUnavailable });
+        { kind: rebuilt && admission.kind === 'projection-unavailable' ? 'rebuild-unavailable' : 'standard' });
       return;
     }
+    const { context, expiry: invocationExpiry } = admission;
 
     // Recheck after the durable marker, which can wait for primary locks.
     // The marker commits before network I/O. This extra trusted-path check
@@ -101,7 +105,7 @@ export function generationWorker(repository: Repository, authority: Authority, a
     if (!callExpiry || stopping) return;
     if (trusted && !await repository.heartbeat(scope, lease.epoch)) {
       const expiry = stopping ? undefined : await clearance(scope);
-      if (expiry && !stopping) await repository.finish(scope, lease.epoch, null, expiry, { onlyInvalidated: true });
+      if (expiry && !stopping) await repository.finish(scope, lease.epoch, null, expiry, { kind: 'context-change-only' });
       return;
     }
 
@@ -161,7 +165,7 @@ export function generationWorker(repository: Repository, authority: Authority, a
     // write independently verifies scope, cancellation, context and epoch.
     const finalizationExpiry = stopping ? undefined : await clearance(scope);
     if (finalizationExpiry && !stopping) await repository.finish(scope, lease.epoch, result, finalizationExpiry,
-      { onlyInvalidated: accountingFailed, ...(observation && { observation }) });
+      { kind: accountingFailed ? 'context-change-only' : 'standard', ...(observation && { observation }) });
   }
 
   return {

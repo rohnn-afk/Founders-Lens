@@ -11,6 +11,16 @@ export type Scope = {
   instanceId: string; subjectKey: string; subjectKeyVersion: number; contextEpoch: number;
 };
 export type Lease = { epoch: number; remainingMs: number };
+type Finalization =
+  | { kind: 'rebuild-unavailable' }
+  | { kind: 'standard' | 'context-change-only'; observation?: ProviderResult };
+
+function sameScopeIdentity(expected: Scope, current: Scope) {
+  return expected.id === current.id && expected.accountId === current.accountId &&
+    expected.ideaId === current.ideaId && expected.conversationId === current.conversationId &&
+    expected.triggerMessageId === current.triggerMessageId && expected.instanceId === current.instanceId &&
+    expected.subjectKey === current.subjectKey && expected.subjectKeyVersion === current.subjectKeyVersion;
+}
 type State = {
   status: string; leaseEpoch: number; live: boolean; remainingMs: number;
   executionAttempts: number; contextEpoch: number | null; started: boolean; expired: boolean;
@@ -94,8 +104,8 @@ export function generationRepository(pool: Pool, { singleInvocation = false, bin
       const { rows: [current] } = await tx.query<Scope>(scopeSql, [scope.id]);
       // Only rebuild and terminalization compare across epochs. Scope identity
       // and the worker claimant must still match under the same locks.
-      const expected = mode === 'compare-context' && current ? { ...scope, contextEpoch: current.contextEpoch } : scope;
-      const result = state && current && JSON.stringify(current) === JSON.stringify(expected)
+      const result = state && current && sameScopeIdentity(scope, current) &&
+        (mode === 'compare-context' || current.contextEpoch === scope.contextEpoch)
         ? await action(tx, state, current) : undefined;
       await tx.query('COMMIT');
       return result;
@@ -242,13 +252,14 @@ export function generationRepository(pool: Pool, { singleInvocation = false, bin
     },
     finish(scope: Scope, epoch: number,
       completion: { id: string; text: string; assistantContent?: OfflineAssistantContent } | null, clearanceExpiry: number,
-      options?: { unavailableRebuild?: boolean; onlyInvalidated?: boolean; observation?: ProviderResult }) {
+      outcome: Finalization = { kind: 'standard' }) {
       return locked(scope, async (tx, state, current) => {
         if (state.leaseEpoch !== epoch || !state.live || state.contextEpoch !== scope.contextEpoch) return false;
         const cancelled = state.status === 'CANCEL_REQUESTED';
         const changed = current.contextEpoch !== scope.contextEpoch;
-        const invalidated = changed || (!state.started && options?.unavailableRebuild);
-        if (options?.onlyInvalidated && !changed) return false;
+        if (!cancelled && !changed &&
+          (outcome.kind === 'context-change-only' || (outcome.kind === 'rebuild-unavailable' && state.started))) return false;
+        const invalidated = changed || outcome.kind === 'rebuild-unavailable';
         if (!cancelled && (state.status !== 'RUNNING' || !state.remainingMs)) return false;
         if (!cancelled && !invalidated && !completion && !singleInvocation && state.executionAttempts < claims) {
           // Leave the lease recoverable after a fake-only failure.
@@ -257,8 +268,8 @@ export function generationRepository(pool: Pool, { singleInvocation = false, bin
         if (!await clearanceCurrent(tx, clearanceExpiry)) return false;
         // Account for validated metered usage even when the candidate cannot
         // be published. Without a receipt, a marked dispatch stays reserved.
-        if (changed && metered && state.started && options?.observation?.usage) {
-          await recordObservation(tx, scope.id, epoch, options.observation);
+        if (changed && metered && state.started && outcome.kind !== 'rebuild-unavailable' && outcome.observation?.usage) {
+          await recordObservation(tx, scope.id, epoch, outcome.observation);
         }
         const receipt = state.started ? await usageFor(tx, scope) : undefined;
         if (!cancelled && !invalidated && completion) {
