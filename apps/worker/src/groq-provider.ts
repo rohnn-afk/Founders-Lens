@@ -1,5 +1,5 @@
 /** Worker-only Groq adapter. It reports observations through the existing provider contract. */
-import { founderInstructions, validatePrompt, type FounderProvider, type ProviderUsage } from './founder-provider.js';
+import { founderInstructions, ProviderBudgetDenied, validatePrompt, type FounderProvider, type ProviderUsage } from './founder-provider.js';
 import type { FreeGroqPolicy } from './groq-free-policy.js';
 
 const endpoint = 'https://api.groq.com/openai/v1/chat/completions';
@@ -109,7 +109,7 @@ export function groqFounderProvider(apiKey: string | undefined, transport: typeo
         throw new Error('Groq Free input exceeds the configured context budget');
       }
     }
-    const settle = await free?.quota.reserve();
+    const settle = await free?.quota.reserve().catch(() => { throw new ProviderBudgetDenied(); });
     let used: number | undefined;
     let retryAfterMs = 0;
     try {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import test from 'node:test';
-import { founderInstructions, founderPromptVersion } from '../apps/worker/dist/founder-provider.js';
+import { founderInstructions, founderPromptVersion, ProviderBudgetDenied } from '../apps/worker/dist/founder-provider.js';
 import { groqFounderProvider } from '../apps/worker/dist/groq-provider.js';
 import { freeGroqPolicy } from '../apps/worker/dist/groq-free-policy.js';
 import { evaluateSyntheticCase } from '../scripts/testing/evaluate-groq-free.mjs';
@@ -35,6 +35,18 @@ test('Groq Free clamps limits and requires the isolated confirmed organization',
   assert.throws(() => freeGroqPolicy({ ...freeEnv, FL_GROQ_ORG_PLAN: undefined }));
   assert.throws(() => freeGroqPolicy({ ...freeEnv, FL_DEPLOYMENT: 'staging' }));
   assert.throws(() => freeGroqPolicy({ ...freeEnv, FL_GROQ_FREE_MODEL: 'unapproved' }));
+});
+
+test('Groq Free quota denial rejects before any provider transport', async () => {
+  let posts = 0;
+  const provider = groqFounderProvider(key, async () => {
+    posts++;
+    throw new Error('Synthetic transport must not run');
+  }, undefined, { policy: freeGroqPolicy(freeEnv), quota: {
+    async reserve() { throw new Error('Synthetic denied budget'); }
+  } });
+  await assert.rejects(provider.generate(prompt, new AbortController().signal), ProviderBudgetDenied);
+  assert.equal(posts, 0);
 });
 
 test('Groq Free reserves before a strict request and settles usage even for rejected content', async () => {
