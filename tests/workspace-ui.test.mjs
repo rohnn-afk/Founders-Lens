@@ -262,6 +262,23 @@ test('workspace requests canonical history and rejects malformed assistant enric
   await assert.rejects(read(), /Invalid workspace page/);
 });
 
+test('generation transport retains Retry-After and requires an output ID on completed status', async t => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { location: { origin: 'http://127.0.0.1:3000' } } });
+  t.after(() => { if (previous) Object.defineProperty(globalThis, 'window', previous); else delete globalThis.window; });
+  const id = randomUUID();
+  const responses = [
+    new Response(null, { status: 429, headers: { 'Retry-After': '4' } }),
+    Response.json({ id, conversationId: randomUUID(), triggerMessageId: randomUUID(), status: 'COMPLETED',
+      selected: true, createdAt: '2026-01-01T00:00:00.000Z' })
+  ];
+  t.mock.method(globalThis, 'fetch', async () => responses.shift());
+  const { messageApi } = createLocalConversationApi(async () => 'fixture-token');
+  const signal = new AbortController().signal;
+  assert.deepEqual(await messageApi.generation.status(id, signal), { status: 429, retryAfterMs: 4000 });
+  await assert.rejects(messageApi.generation.status(id, signal), /Invalid workspace response/);
+});
+
 test('chooser caches only its current account and route cursor pages', async () => {
   const reads = createReadController();
   const calls = [];

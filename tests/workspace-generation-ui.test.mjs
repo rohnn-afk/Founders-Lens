@@ -132,6 +132,44 @@ test('scope abort rejects a late status and removes scheduled work', async () =>
   assert.equal(f.updates.length, 1);
 });
 
+test('a hung read cannot prevent explicit resume or replace the refreshed terminal outcome', async () => {
+  const old = Promise.withResolvers();
+  let calls = 0, staleSignal;
+  const f = fixture({ status(_id, signal) {
+    if (++calls > 1) return Promise.resolve(reply('CANCELLED'));
+    staleSignal = signal;
+    return old.promise;
+  } });
+  f.controller.observe('attempt');
+  await f.advance(60_000);
+  assert.equal(staleSignal.aborted, true);
+  assert.equal(f.updates.at(-1).observation, 'paused');
+  f.controller.observe();
+  await tick();
+  old.resolve(reply('COMPLETED'));
+  await tick();
+  assert.equal(f.updates.at(-1).value.status, 'CANCELLED');
+  assert.equal(f.refreshes(), 1);
+});
+
+test('a terminal hint does not bypass Retry-After and dependency recovery revalidates hidden history', async () => {
+  const hint = Promise.withResolvers();
+  let calls = 0;
+  const f = fixture({ watchTerminal: () => hint.promise, async status() {
+    return ++calls === 1 ? { status: 503, retryAfterMs: 4000 } : reply('FAILED');
+  } });
+  f.controller.observe('attempt');
+  await tick();
+  assert.deepEqual(f.updates.at(-1), { observation: 'blocked' });
+  hint.resolve(true);
+  await f.advance(3999);
+  assert.equal(calls, 1);
+  assert.equal(f.refreshes(), 0);
+  await f.advance(1);
+  assert.equal(f.updates.at(-1).value.status, 'FAILED');
+  assert.equal(f.refreshes(), 1);
+});
+
 test('cancel retries the same key and completion wins the race', async () => {
   const calls = [];
   const f = fixture({ async status() { return reply('COMPLETED'); }, async cancel(id, key) {

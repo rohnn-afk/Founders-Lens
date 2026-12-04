@@ -11,6 +11,14 @@ const ideaPath = (id: string) => '/ideas/' + encodeURIComponent(id);
 const conversationPath = (id: string) => '/conversations/' + encodeURIComponent(id);
 const withCursor = (path: string, cursor: string | null) => cursor ? path + '?cursor=' + encodeURIComponent(cursor) : path;
 
+function retryAfter(response: Response) {
+  if (response.status !== 429 && response.status !== 503) return {};
+  const value = response.headers.get('Retry-After');
+  if (!value) return {};
+  const milliseconds = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - Date.now();
+  return Number.isSafeInteger(milliseconds) ? { retryAfterMs: Math.max(0, milliseconds) } : {};
+}
+
 function page<T>(value: Page<T>, item: (value: T) => boolean): Page<T> {
   if (!Array.isArray(value?.items) || !value.items.every(item) || typeof value.page?.hasMore !== 'boolean' ||
     (value.page.hasMore ? typeof value.page.nextCursor !== 'string' || !value.page.nextCursor : value.page.nextCursor !== null)) {
@@ -88,8 +96,8 @@ export function createLocalConversationApi(getToken: (options?: { skipCache?: bo
     }
     switch (response.status) {
       case 400: case 401: case 403: case 404: case 409: case 412: case 413: case 415: case 428: case 429:
-        return { status: response.status, ...correlation };
-      default: return { status: 503, ...correlation };
+        return { status: response.status, ...correlation, ...retryAfter(response) };
+      default: return { status: 503, ...correlation, ...retryAfter(response) };
     }
   }
   function verify<T>(test: (value: T) => boolean) {
@@ -159,20 +167,22 @@ export function createLocalConversationApi(getToken: (options?: { skipCache?: bo
     generation: {
       async watchTerminal(id, signal) {
         if (origin.startsWith('https://') || window.location.origin !== origin) return false;
+        const observation = AbortSignal.any([signal, AbortSignal.timeout(65_000)]);
         const response = await authenticatedFetch('/generations/' + encodeURIComponent(id) + '/events', {
           headers: { Accept: 'text/event-stream' }
-        }, AbortSignal.any([signal, AbortSignal.timeout(65_000)]), true);
+        }, observation, true);
         if (!response) return false;
         if (response.status !== 200 || !response.headers.get('Content-Type')?.toLowerCase().startsWith('text/event-stream')) {
-          await response.body?.cancel();
+          void response.body?.cancel().catch(() => {});
           return false;
         }
-        return response.body ? waitForTerminalEvent(response.body, id) : false;
+        return response.body ? waitForTerminalEvent(response.body, id, observation) : false;
       },
       async status(id, signal) {
         const reply = await request<Generation>('/generations/' + encodeURIComponent(id), signal, verify(value =>
           value?.id === id && typeof value.conversationId === 'string' && typeof value.triggerMessageId === 'string' &&
           typeof value.selected === 'boolean' && typeof value.createdAt === 'string' &&
+          (value.status !== 'COMPLETED' || typeof value.outputMessageId === 'string') &&
           ['PENDING', 'RUNNING', 'CANCEL_REQUESTED', 'COMPLETED', 'FAILED', 'CANCELLED'].includes(value.status)));
         if ('data' in reply) return reply.status === 200 ? { status: 200, data: reply.data } : { status: 503 };
         return reply;
