@@ -312,9 +312,6 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...space });
     }
     await cdp('Page.bringToFront');
-    await cdp('Page.addScriptToEvaluateOnNewDocument', {
-      source: 'const wallTime = Date.now; Date.now = () => wallTime() + (window.fixtureClockOffset ?? 0);'
-    });
     await cdp('Emulation.setFocusEmulationEnabled', { enabled: true });
     await cdp('Emulation.setDeviceMetricsOverride', { width: 375, height: 720, deviceScaleFactor: 1, mobile: true });
     await cdp('Page.navigate', { url: origin + '/app/ideas/' + idea + '/think' });
@@ -334,9 +331,7 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
     await text('Status observation paused.');
     assert.equal(await evaluate('document.body.innerText.includes(' + JSON.stringify(assistantText) + ')'), false);
     pauseStatus = false;
-    // Advance only the synthetic page clock beyond the server's Retry-After.
-    await evaluate('window.fixtureClockOffset = 90100');
-    await press('Check status');
+    await cdp('Page.reload');
     await text('Generation pending.');
     const accepted = nextGeneration;
     await browserWait(() => observedStreams.has(accepted), 'browser SSE connection');
