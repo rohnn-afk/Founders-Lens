@@ -143,7 +143,12 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
     for (const entry of ['app', 'features', 'package.json', 'tsconfig.json', 'next.config.ts', 'next-env.d.ts', 'app-mode.ts']) {
       await cp(join('apps', 'web', entry), join(web, entry), { recursive: true });
     }
-    await symlink(join(process.cwd(), 'node_modules'), join(root, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    await symlink(join(process.cwd(), 'node_modules'), join(root, 'node_modules'), linkType);
+    const webDependencies = join(process.cwd(), 'apps', 'web', 'node_modules');
+    if (await access(webDependencies).then(() => true, () => false)) {
+      await symlink(webDependencies, join(web, 'node_modules'), linkType);
+    }
     const source = await readFile('tests/fixtures/m05-workspace-browser.tsx', 'utf8');
     await writeFile(join(web, 'app', 'app', 'layout.tsx'), source.replace('__M05_FIXTURE_ACCOUNT__', account));
     const next = require.resolve('next/dist/bin/next');
@@ -326,7 +331,7 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
     await text('Status observation paused.');
     assert.equal(await evaluate('document.body.innerText.includes(' + JSON.stringify(assistantText) + ')'), false);
     pauseStatus = false;
-    await press('Check status');
+    await cdp('Page.reload');
     await text('Generation pending.');
     const accepted = nextGeneration;
     await browserWait(() => observedStreams.has(accepted), 'browser SSE connection');
@@ -697,6 +702,10 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
   const submit = (id, expected = 202, key = randomUUID(), body = { clientSubmissionId: randomUUID(), content: 'Synthetic USER' }) =>
     request(convo(id) + '/messages', expected, { method: 'POST', key, body });
   const status = id => request('/generations/' + id, 200);
+  const observe = id => fetch(url + '/generations/' + id + '/events', {
+    headers: { Authorization: 'Bearer ' + fixtureToken, Accept: 'text/event-stream' },
+    signal: AbortSignal.timeout(8000)
+  });
   const cancel = (id, expected = 202) => request('/generations/' + id + '/cancel', expected, { method: 'POST', key: randomUUID() });
   const history = id => request(convo(id) + '/messages', 200);
   const ledger = async id => (await fixture.query('SELECT "reservationState","measuredUnits" FROM "UsageLedger" WHERE "reservationId"=$1',
@@ -1060,17 +1069,56 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
     }
   }
 
-  fake = async () => 'Regenerated synthetic assistant';
+  const regenerationEntered = Promise.withResolvers();
+  const resumeRegeneration = Promise.withResolvers();
+  const callsBeforeRegeneration = executions;
+  fake = async () => {
+    regenerationEntered.resolve();
+    await resumeRegeneration.promise;
+    return 'Regenerated synthetic assistant';
+  };
   const regenKey = randomUUID();
   const regenRequest = () => request(convo(first) + '/regenerations', 202, { method: 'POST', key: regenKey,
     body: { triggerMessageId: admitted.messageId } });
   const regenerated = await regenRequest();
   assert.equal((await status(id)).selected, true);
-  await delivered(regenerated.id);
+  try {
+    await delivered(regenerated.id);
+    await Promise.race([regenerationEntered.promise,
+      sleep(4000).then(() => { throw new Error('Regeneration did not start'); })]);
+    const observation = await observe(regenerated.id);
+    assert.equal(observation.status, 200);
+    const reader = observation.body.getReader();
+    try {
+      let firstFrame = '';
+      while (!firstFrame.includes('\n\n')) {
+        const chunk = await reader.read();
+        assert.equal(chunk.done, false);
+        firstFrame += Buffer.from(chunk.value).toString('utf8');
+      }
+      assert.match(firstFrame, /^event: generation\.status\ndata: .*"status":"RUNNING"/);
+    } finally {
+      await reader.cancel();
+      reader.releaseLock();
+    }
+    assert.equal((await status(regenerated.id)).status, 'RUNNING');
+    assert.equal((await status(id)).selected, true);
+  } finally { resumeRegeneration.resolve(); }
   const replacement = await terminal(regenerated.id, 'COMPLETED');
+  for (let index = 0; index < 2; index++) {
+    const reconnection = await observe(regenerated.id);
+    assert.equal(reconnection.status, 200);
+    const frames = await reconnection.text();
+    assert.equal([...frames.matchAll(/^event: generation\.completed$/gm)].length, 1);
+    assert.ok(frames.includes(replacement.outputMessageId));
+  }
+  assert.equal(executions, callsBeforeRegeneration + 1);
   assert.deepEqual(await regenRequest(), regenerated);
   assert.equal((await status(id)).selected, false);
-  assert.equal((await history(first)).items.at(-1).content, 'Regenerated synthetic assistant');
+  const reconciled = (await history(first)).items;
+  assert.equal(reconciled.filter(item => item.role === 'ASSISTANT').length, 1);
+  assert.equal(reconciled.at(-1).id, replacement.outputMessageId);
+  assert.equal(reconciled.at(-1).content, 'Regenerated synthetic assistant');
 
   async function seedMemory(ideaId, message, state = 'ACTIVE', actor = account, sourceMessage) {
     const memory = randomUUID(), content = { text: message };
@@ -1158,6 +1206,7 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
   assert.equal(await queue.getJob(early), undefined);
   await worker.recover([early]);
   assert.equal((await status(early)).status, 'CANCELLED');
+  assert.match(await (await observe(early)).text(), /^event: generation\.cancelled\n/);
   assert.equal((await ledger(early)).reservationState, 'RELEASED');
 
   let entered, resume;
@@ -1366,6 +1415,7 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
   const uncertain = await status(unknown);
   assert.equal(uncertain.status, 'FAILED');
   assert.deepEqual(uncertain.error, { code: 'PROVIDER_OUTCOME_UNKNOWN', retryable: false });
+  assert.match(await (await observe(unknown)).text(), /^event: generation\.failed\n/);
   assert.equal(uncertainInvocations, 1);
   assert.equal((await ledger(unknown)).reservationState, 'RESERVED');
   assert.equal((await submit(first, 429)).error.code, 'QUOTA_EXCEEDED');

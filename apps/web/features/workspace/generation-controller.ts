@@ -21,11 +21,10 @@ export function createGenerationController(api: GenerationApi, scope: Scope, con
   let view: GenerationView = { observation: 'idle' };
   let id: string | undefined, intent: Intent | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let deadline = 0, backoff: number = observationPolicy.initialMs;
+  let deadline = 0, retryNotBefore = 0, backoff: number = observationPolicy.initialMs;
   let read: AbortController | undefined, command: AbortController | undefined;
   let stream: AbortController | undefined;
   let readTimeout: ReturnType<typeof setTimeout> | undefined, commandTimeout: ReturnType<typeof setTimeout> | undefined;
-  let resume = false;
   let disposed = false;
   const live = () => !disposed && current(scope) && !scope.signal.aborted;
   function update(next: GenerationView) {
@@ -34,13 +33,18 @@ export function createGenerationController(api: GenerationApi, scope: Scope, con
     changed(next);
   }
   function clearTimer() { cancelTimer(timer); timer = undefined; }
+  function clearRead() {
+    cancelTimer(readTimeout);
+    readTimeout = undefined;
+    read?.abort();
+    read = undefined;
+  }
   function stop() {
     disposed = true;
     intent = undefined;
     clearTimer();
-    cancelTimer(readTimeout);
+    clearRead();
     cancelTimer(commandTimeout);
-    read?.abort();
     stream?.abort();
     command?.abort();
     scope.signal.removeEventListener('abort', stop);
@@ -68,7 +72,10 @@ export function createGenerationController(api: GenerationApi, scope: Scope, con
   }
 
   function later(retryAfterMs?: number) {
-    const requested = Number.isFinite(retryAfterMs) && retryAfterMs! >= 0 ? retryAfterMs! : 0;
+    if (retryAfterMs !== undefined && Number.isFinite(retryAfterMs) && retryAfterMs >= 0) {
+      retryNotBefore = Math.max(retryNotBefore, now() + retryAfterMs);
+    }
+    const requested = retryNotBefore - now();
     const delay = Math.max(backoff, requested);
     backoff = Math.min(backoff * 2, observationPolicy.maximumMs);
     if (delay >= deadline - now()) {
@@ -81,18 +88,25 @@ export function createGenerationController(api: GenerationApi, scope: Scope, con
   async function poll() {
     if (!live() || !id || read || command) return;
     if (now() >= deadline) { pause(); return; }
+    if (now() < retryNotBefore) { later(); return; }
     const target = id;
     const request = new AbortController();
     read = request;
     // Bound a hanging fetch too, rather than letting it hold the observer.
     readTimeout = schedule(() => {
-      request.abort();
-      if (read === request && live()) pause();
+      if (read === request && live()) {
+        clearRead();
+        pause();
+      }
     }, deadline - now());
     try {
       const reply = await api.status(target, request.signal);
       if (!live() || request.signal.aborted || id !== target || command) return;
-      if (blocked(reply)) return;
+      if (blocked(reply)) {
+        // Hide confirmed data until a fresh authorized read succeeds.
+        if (reply.status === 503) later(reply.retryAfterMs);
+        return;
+      }
       if (reply.status === 200 && reply.data.id === target && reply.data.conversationId === conversationId) {
         const terminal = isTerminal(reply.data.status);
         if (terminal) stream?.abort();
@@ -106,13 +120,10 @@ export function createGenerationController(api: GenerationApi, scope: Scope, con
     } catch {
       if (live() && !request.signal.aborted && !command && id === target) later();
     } finally {
-      cancelTimer(readTimeout);
-      readTimeout = undefined;
-      if (read === request) read = undefined;
-      // A new target may have replaced this one while its transport was aborting.
-      if (live() && !command && (resume || id !== target) && view.observation === 'observing') {
-        resume = false;
-        void poll();
+      if (read === request) {
+        cancelTimer(readTimeout);
+        readTimeout = undefined;
+        read = undefined;
       }
     }
   }
@@ -122,9 +133,10 @@ export function createGenerationController(api: GenerationApi, scope: Scope, con
     if (target === id && (read || timer !== undefined)) return;
     clearTimer();
     if (target !== id) {
-      read?.abort();
+      clearRead();
       stream?.abort();
       id = target;
+      retryNotBefore = 0;
       update({ observation: 'observing' });
     } else if (view.observation !== 'blocked') update({ ...view, observation: 'observing' });
     deadline = now() + observationPolicy.windowMs;
@@ -133,7 +145,8 @@ export function createGenerationController(api: GenerationApi, scope: Scope, con
       const observer = new AbortController();
       stream = observer;
       void api.watchTerminal(target, observer.signal).then(terminal => {
-        if (!terminal || !live() || observer.signal.aborted || id !== target || read || command) return;
+        if (!terminal || !live() || observer.signal.aborted || id !== target || read || command ||
+          now() < retryNotBefore) return;
         clearTimer();
         void poll();
       }).catch(() => { /* Polling continues when the stream is unavailable. */ })
@@ -149,13 +162,17 @@ export function createGenerationController(api: GenerationApi, scope: Scope, con
     intent ??= { kind, target, key: key() };
     const frozen = intent;
     clearTimer();
-    read?.abort();
+    clearRead();
     stream?.abort();
     const request = new AbortController();
     command = request;
     commandTimeout = schedule(() => {
       request.abort();
-      if (live() && command === request) update({ ...view, command: 'unknown', intent: kind });
+      if (live() && command === request) {
+        command = undefined;
+        commandTimeout = undefined;
+        update({ ...view, command: 'unknown', intent: kind });
+      }
     }, observationPolicy.windowMs);
     update({ ...view, command: 'sending', intent: kind });
     let follow: string | undefined;
@@ -172,6 +189,7 @@ export function createGenerationController(api: GenerationApi, scope: Scope, con
         const value = preserve ? previous : reply.data;
         const refresh = view.observation === 'blocked' || (!preserve && isTerminal(value.status));
         intent = undefined;
+        if (id !== reply.data.id) retryNotBefore = 0;
         id = reply.data.id;
         update({ value, observation: 'idle' });
         if (refresh) refreshTranscript();
@@ -184,16 +202,11 @@ export function createGenerationController(api: GenerationApi, scope: Scope, con
     } catch {
       if (live() && !request.signal.aborted) update({ ...view, command: 'unknown', intent: kind });
     } finally {
-      cancelTimer(commandTimeout);
-      commandTimeout = undefined;
-      command = undefined;
-      if (follow && live()) {
-        // An aborted status may still be settling. Resume only once it exits.
-        if (read) {
-          deadline = now() + observationPolicy.windowMs;
-          update({ ...view, observation: 'observing' });
-          resume = true;
-        } else observe(follow);
+      if (command === request) {
+        cancelTimer(commandTimeout);
+        commandTimeout = undefined;
+        command = undefined;
+        if (follow && live()) observe(follow);
       }
     }
   }

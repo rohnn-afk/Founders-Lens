@@ -78,7 +78,8 @@ const messages: MessageApi = {
 };
 
 export default function FixtureLayout({ children }: { children: ReactNode }) {
-  return <WorkspaceProvider api={workspace} session={session} messageApi={messages} recoveryTtl={600_000}>
+  return <WorkspaceProvider api={workspace} session={session} messageApi={messages} recoveryTtl={600_000}
+    recoverySessionId="synthetic-generation-session">
     {children}
   </WorkspaceProvider>;
 }

@@ -21,7 +21,8 @@ export type ConversationCreate = { title?: string; proactiveResearch?: boolean }
 
 // An adapter supplies decoded DTOs and HTTP failures. No credentials belong
 // in view state or in the session snapshot used to scope this client.
-type ReplyFailure = { status: 400 | 401 | 403 | 404 | 409 | 412 | 413 | 415 | 428 | 429 | 500 | 503; requestId?: string };
+type ReplyFailure = { status: 400 | 401 | 403 | 404 | 409 | 412 | 413 | 415 | 428 | 429 | 500 | 503;
+  requestId?: string; retryAfterMs?: number };
 export type Reply<T> = { status: 200 | 201; data: T } | ReplyFailure;
 export type Acceptance = { messageId: string; generationId: string; statusUrl: string; eventsUrl: string };
 export type MessageBody = Readonly<{ content: string; clientSubmissionId: string }>;
@@ -45,8 +46,7 @@ export type Generation = {
   selected: boolean; createdAt: string; outputMessageId?: string; startedAt?: string; finishedAt?: string;
   error?: { code: string; retryable: boolean };
 };
-type GenerationFailure = ReplyFailure & {
-  retryAfterMs?: number; error?: { code: string; requestId: string; retryable: boolean } };
+type GenerationFailure = ReplyFailure & { error?: { code: string; requestId: string; retryable: boolean } };
 export type GenerationReply = { status: 200 | 202; data: Generation } | GenerationFailure;
 export type GenerationApi = {
   status(id: string, signal: AbortSignal): Promise<GenerationReply>;

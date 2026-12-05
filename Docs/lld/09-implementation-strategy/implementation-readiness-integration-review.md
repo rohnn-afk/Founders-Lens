@@ -134,6 +134,17 @@ account-scoped procedure in the deployment guide.
 
 ## 4. Milestone dependency and authority audit
 
+### M06 implementation evidence through IMP7B-19
+
+| Acceptance item | Implementation and evidence |
+|---|---|
+| IMP7B-18 | PR #25 at `223c9d4`. Focused and disposable lifecycle tests cover scoped context, memory-removal races, stale lease rejection, and persisted CONTEXT_CHANGED. Required CI passed. |
+| IMP7B-19 | The focused generation-events and workspace observer tests cover expiry, suppression and bounded GET recovery. The disposable lifecycle test disconnects during a synthetic regeneration, then checks terminal reconnect, the selected transcript and the invocation count. The final topic PR owns the CI record. |
+| IMP7B-20 | PR #27 at `d662908`. API, worker, OpenAPI, disposable lifecycle and synthetic Edge tests cover the canonical transcript, rejected enrichment and persisted selection. Required CI passed. |
+| IMP7B-21 | PR #26 at `cdda176`. Disposable PostgreSQL and Redis tests cover competing admission, zero-call denial and conservative unknown accounting. Required CI passed. |
+
+The scoped M06 evidence covers owned context selection, guarded structured persistence, live-only status observation, canonical recovery and budget refusal. The mounted stream reports status and terminal observations; provider token deltas and live research are outside this observed profile. The full strategy and response-quality evaluation with a real provider, new hosted acceptance and broader approved card and action flows are unverified in this pass. The historical T02 maintenance task remains open for reproducible parity on settlement and publication rollback, overlapping claim/recovery and retry exhaustion.
+
 | Milestone | Dependency / founder result | Phase 7C task coverage | Mandatory proof emphasis | Gate / exception |
 |---|---|---|---|---|
 | M00 | Actual repository and baseline inventory | `IMP7C-M00-T01/T02` | Verified manifests, current 53/50 *reported* API mapping, exact DTO/DB links | No scaffold until verified |
