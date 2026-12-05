@@ -143,7 +143,12 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
     for (const entry of ['app', 'features', 'package.json', 'tsconfig.json', 'next.config.ts', 'next-env.d.ts', 'app-mode.ts']) {
       await cp(join('apps', 'web', entry), join(web, entry), { recursive: true });
     }
-    await symlink(join(process.cwd(), 'node_modules'), join(root, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir');
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    await symlink(join(process.cwd(), 'node_modules'), join(root, 'node_modules'), linkType);
+    const webDependencies = join(process.cwd(), 'apps', 'web', 'node_modules');
+    if (await access(webDependencies).then(() => true, () => false)) {
+      await symlink(webDependencies, join(web, 'node_modules'), linkType);
+    }
     const source = await readFile('tests/fixtures/m05-workspace-browser.tsx', 'utf8');
     await writeFile(join(web, 'app', 'app', 'layout.tsx'), source.replace('__M05_FIXTURE_ACCOUNT__', account));
     const next = require.resolve('next/dist/bin/next');
@@ -307,6 +312,9 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...space });
     }
     await cdp('Page.bringToFront');
+    await cdp('Page.addScriptToEvaluateOnNewDocument', {
+      source: 'const wallTime = Date.now; Date.now = () => wallTime() + (window.fixtureClockOffset ?? 0);'
+    });
     await cdp('Emulation.setFocusEmulationEnabled', { enabled: true });
     await cdp('Emulation.setDeviceMetricsOverride', { width: 375, height: 720, deviceScaleFactor: 1, mobile: true });
     await cdp('Page.navigate', { url: origin + '/app/ideas/' + idea + '/think' });
@@ -326,6 +334,8 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
     await text('Status observation paused.');
     assert.equal(await evaluate('document.body.innerText.includes(' + JSON.stringify(assistantText) + ')'), false);
     pauseStatus = false;
+    // Advance only the synthetic page clock beyond the server's Retry-After.
+    await evaluate('window.fixtureClockOffset = 90100');
     await press('Check status');
     await text('Generation pending.');
     const accepted = nextGeneration;
