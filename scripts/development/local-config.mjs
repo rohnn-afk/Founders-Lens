@@ -73,6 +73,10 @@ export async function loadDevConfig(environment = process.env) {
     'FL_P7_IDEA_CREATE_PASSWORD',
     'FL_IDEA_EDIT_PASSWORD'
   ]);
+  if (runtime.FL_MEMORY_REVIEW_PASSWORD !== undefined) {
+    if (!/^[0-9a-f]{64}$/.test(runtime.FL_MEMORY_REVIEW_PASSWORD)) throw new Error('Invalid local memory review credential');
+    api.FL_MEMORY_REVIEW_PASSWORD = runtime.FL_MEMORY_REVIEW_PASSWORD;
+  }
   for (const name of ['FL_P6_PRIMARY_ADMIN_PASSWORD', 'FL_SUPPRESSION_ADMIN_PASSWORD',
     'FL_SUPPRESSION_READER_PASSWORD', 'FL_SUPPRESSION_WRITER_PASSWORD', 'FL_P9_REDIS_PASSWORD',
     'FL_P6_GENESIS_KEY']) {

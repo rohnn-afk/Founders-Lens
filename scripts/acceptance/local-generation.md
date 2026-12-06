@@ -397,3 +397,21 @@ ports 55439, 55440 and 56382, separate from the persistent local targets:
 node tests/local-generation-lifecycle.test.mjs --live --p9-groq
 node tests/local-generation-lifecycle.test.mjs --live --p9-groq-failure
 ```
+## IMP7B-22 local memory review
+
+The isolated daily development profile provisions `fl_memory_review` and applies
+`scripts/database/local-memory-review-grants.sql` through its operator connection.
+The live disposable suite applies that same file. The runtime connection uses its
+own credential and the `founders-lens:local-workspace:memory-review` clearance
+purpose. The optional capability is enabled only with a provisioned credential.
+Existing local profiles require the operator to add the restricted login and
+apply the grants to the verified local target before supplying that credential.
+
+The role reads scoped account, idea, source and deletion metadata, proposals,
+revision replay and idempotency records. It can lock scope roots, change only
+proposal decision fields, insert current memory and immutable revisions, advance
+current content/version and idea epoch, and insert receipt references. The
+column grants do not enforce tenant row scope. The review transaction rechecks
+ownership, persisted deletion and clearance expiry under locks. Independent
+clearance is obtained outside the transaction. Generation, accounting, outbox,
+proposal creation, memory removal and revision mutation remain outside this role.

@@ -21,6 +21,8 @@ import { Queue, createIORedisClient } from 'bullmq';
 import { PrismaClient } from '../apps/api/dist/generated/prisma/client.js';
 import { createSubmissionRepository } from '../apps/api/dist/submission/repository.js';
 import { createSubmissionService } from '../apps/api/dist/submission/service.js';
+import { memoryReviewService } from '../apps/api/dist/memory-review/service.js';
+import { memoryReviewRoutes } from '../apps/api/dist/workspace/routes.js';
 import { localGenerationPolicy } from '../apps/api/dist/generation/local-policy.js';
 import { submissionRoutes } from '../apps/api/dist/submission/routes.js';
 import { createGenerationRepository } from '../apps/api/dist/generation/repository.js';
@@ -440,6 +442,9 @@ async function postgres(id, run, credentials) {
           GRANT CONNECT ON DATABASE ${database} TO ${role}`);
       }
       if (!browserMode) {
+        await admin.query(`CREATE ROLE fl_memory_review LOGIN NOINHERIT PASSWORD '${credentials.memoryReview}'`);
+        await admin.query(await readFile('scripts/database/local-memory-review-grants.sql', 'utf8'));
+        await admin.query(`GRANT INSERT ("targetMemoryId","expectedMemoryVersion") ON public."MemoryProposal" TO ${roles.fixture}`);
         await admin.query((await readFile('apps/api/prisma/migrations/0002_p9_context/migration.sql')).toString());
         await admin.query((await readFile('apps/api/prisma/migrations/0003_p9_provider_receipt/migration.sql')).toString());
         await admin.query((await readFile('apps/api/prisma/migrations/0004_m06_selected_context/migration.sql')).toString());
@@ -608,9 +613,10 @@ async function independentAuthority(credentials, primary, reader, admin) {
   const target = await primary.query(`SELECT system_identifier::text || ':' || d.oid::text AS identity
     FROM pg_catalog.pg_control_system(), pg_catalog.pg_database d WHERE d.datname=current_database()`);
   const keys = generateKeyPairSync('ed25519'), recoveryRun = randomUUID();
+  const clearancePurpose = purpose => purpose.includes(':') ? purpose : 'founders-lens:local-generation:' + purpose;
   function signed(purpose, changes = {}) {
     const issuedAt = Date.now();
-    const bytes = Buffer.from(JSON.stringify({ version: 1, purpose: 'founders-lens:local-generation:' + purpose,
+    const bytes = Buffer.from(JSON.stringify({ version: 1, purpose: clearancePurpose(purpose),
       primaryTarget: target.rows[0].identity, authorityIdentity: snapshot.authorityIdentity, namespace,
       epoch, recoveryRun, inventoryDigest: snapshot.inventoryDigest, subjectVersions, issuedAt, expiresAt: issuedAt + 120_000,
       ...changes }));
@@ -626,11 +632,11 @@ async function independentAuthority(credentials, primary, reader, admin) {
   decision(purpose, connection = primary, changes = {}) {
     const decision = signed(purpose, changes);
     return createRuntimeRecoveryClearance({ decision, operatorPublicKey: keys.publicKey, primary: connection,
-      authority: ledger, retainedSubjectVersions: subjectVersions, purpose: 'founders-lens:local-generation:' + purpose }).verifiedDecision;
+      authority: ledger, retainedSubjectVersions: subjectVersions, purpose: clearancePurpose(purpose) }).verifiedDecision;
   } };
 }
 
-async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPrisma, run, credentials, trusted, startServer, startConsumer,
+async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPrisma, memoryPrisma, run, credentials, trusted, startServer, startConsumer,
   testContext }) {
   const { fixture } = pools;
   const account = randomUUID(), idea = randomUUID(), first = randomUUID(), second = randomUUID();
@@ -661,6 +667,11 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
   const fixtureToken = 'test.' + secret() + '.fixture';
   const authenticate = async request => request.get('authorization') === 'Bearer ' + fixtureToken ? principal : null;
   const app = express();
+  const reviewPurpose = 'founders-lens:local-workspace:memory-review';
+  const verifiedReview = trusted?.decision(reviewPurpose, pools.memoryReview);
+  let verifyReview = verifiedReview;
+  const review = trusted && memoryReviewService(memoryPrisma, trusted.ledger.authority, randomBytes(32), () => verifyReview());
+  if (review) app.use('/api/v1', memoryReviewRoutes(review, authenticate));
   const groqSettings = { model: 'openai/gpt-oss-20b', priceVersion: 'v1:groq-gpt-oss-20b',
     maximumMicrosPerMillionTokens: '300000', budgetMicros: '1575', tokenBudget: '5248',
     requestsPerMinute: '1', maximumAdmissions: '1', accountId: account, conversationId: first,
@@ -1741,6 +1752,167 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
       await assertUnpublished(scope.id);
     });
   }
+
+  if (review) await testContext.test('IMP7B-22: restricted founder decisions, replay, clearance and approved context', async () => {
+    const pool = pools.memoryReview;
+    const { rows: [identity] } = await pool.query(`SELECT session_user AS login,
+      has_database_privilege(session_user,'postgres','CONNECT') AS cross_database,
+      has_database_privilege(session_user,current_database(),'TEMP') AS temporary,
+      has_schema_privilege('public','CREATE') AS ddl`);
+    assert.deepEqual(identity, { login: 'fl_memory_review', cross_database: false, temporary: false, ddl: false });
+    for (const sql of [
+      'UPDATE "UserAccount" SET status=\'ACTIVE\' WHERE false',
+      'UPDATE "Idea" SET status=\'ACTIVE\' WHERE false',
+      'UPDATE "Message" SET content=\'{}\' WHERE false',
+      'SELECT "orchestrationMetadata" FROM "GenerationAttempt" WHERE false',
+      'UPDATE "GenerationAttempt" SET "leaseUntil"=NULL WHERE false',
+      'UPDATE "UsageLedger" SET "measuredUnits"=0 WHERE false',
+      'DELETE FROM "GenerationProviderReceipt" WHERE false',
+      'DELETE FROM "OutboxEvent" WHERE false',
+      'INSERT INTO "MemoryProposal" DEFAULT VALUES',
+      'UPDATE "ConfirmedMemory" SET status=\'REMOVED\' WHERE false',
+      'UPDATE "MemoryRevision" SET content=\'{}\' WHERE false',
+      'DELETE FROM "MemoryRevision" WHERE false'
+    ]) await assert.rejects(pool.query(sql), { code: '42501' });
+    for (const restricted of [pools.api, pools.worker, pools.dispatch]) {
+      await assert.rejects(restricted.query('UPDATE "MemoryProposal" SET status=\'ACCEPTED\' WHERE false'), { code: '42501' });
+      await assert.rejects(restricted.query('UPDATE "ConfirmedMemory" SET "currentVersion"=2 WHERE false'), { code: '42501' });
+    }
+
+    const epoch = async () => (await fixture.query('SELECT "contextEpoch" FROM "Idea" WHERE id=$1', [idea])).rows[0].contextEpoch;
+    const before = await epoch();
+    const seed = async ({ source = followUp.messageId, target = null, version = null, ideaId = idea } = {}) => {
+      const id = randomUUID();
+      await fixture.query(`INSERT INTO "MemoryProposal"
+        (id,"ideaId","sourceMessageId",kind,candidate,"targetMemoryId","expectedMemoryVersion")
+        VALUES ($1,$2,$3,$4,$5,$6,$7)`, [id, ideaId, source, target ? 'CORRECTION' : 'FACT',
+        { text: 'Synthetic proposal awaiting review' }, target, version]);
+      return id;
+    };
+    const firstProposal = await seed();
+    const hiddenSource = await seed({ source: null });
+    const foreignProposal = await seed({ source: null, ideaId: foreignIdea });
+    const requestReview = async (path, expected, { action, key, match, body } = {}) => {
+      const response = await fetch(url + path, {
+        method: action ? 'POST' : 'GET',
+        headers: { Authorization: 'Bearer ' + fixtureToken, ...(key && { 'Idempotency-Key': key }),
+          ...(match && { 'If-Match': match }), ...(body && { 'Content-Type': 'application/json' }) },
+        ...(body && { body: JSON.stringify(body) }), signal: AbortSignal.timeout(6000)
+      });
+      const data = await response.json();
+      assert.equal(response.status, expected, data?.error?.code);
+      return data;
+    };
+    const listPath = '/ideas/' + idea + '/memory-proposals';
+    const page = await requestReview(listPath + '?limit=1', 200);
+    assert.equal(page.items.length, 1);
+    assert.equal(page.page.hasMore, true);
+    const next = await requestReview(listPath + '?limit=1&cursor=' + encodeURIComponent(page.page.nextCursor), 200);
+    assert.notEqual(page.items[0].id, next.items[0].id);
+    const all = await requestReview(listPath, 200);
+    assert.deepEqual(all.items.find(item => item.id === hiddenSource).source,
+      { availability: 'UNKNOWN', messageId: null, conversationId: null, messageRole: null });
+    assert.deepEqual(all.items.find(item => item.id === firstProposal).source,
+      { availability: 'AVAILABLE', messageId: followUp.messageId, conversationId: first, messageRole: 'USER' });
+    assert.equal(all.items.some(item => item.id === foreignProposal), false);
+    await requestReview('/ideas/' + foreignIdea + '/memory-proposals', 404);
+    await requestReview(listPath + '?projectionVersion=2', 400);
+    await requestReview(listPath + '?cursor=' + encodeURIComponent(page.page.nextCursor + 'x'), 400);
+    const path = (id, action) => '/memory-proposals/' + id + '/' + action;
+    const accept = { action: 'accept', key: randomUUID(), match: '"v1"' };
+    await requestReview(path(firstProposal, 'accept'), 428, { action: 'accept', key: randomUUID() });
+    await requestReview(path(hiddenSource, 'accept'), 409, accept);
+    await requestReview(path(foreignProposal, 'accept'), 404, accept);
+    await assert.rejects(review.decide(principal, firstProposal, { ...accept, key: 'x'.repeat(129) }),
+      { code: 'DEPENDENCY_UNAVAILABLE' });
+    assert.equal(await epoch(), before);
+    assert.ok((await requestReview(listPath, 200)).items.some(item => item.id === firstProposal));
+
+    // Both requests enter the database while the fixture pre-holds the idea lock.
+    const race = await fixture.connect();
+    let decisions;
+    try {
+      await race.query('BEGIN');
+      await race.query('SELECT id FROM "Idea" WHERE id=$1 FOR UPDATE', [idea]);
+      decisions = Promise.allSettled([review.decide(principal, firstProposal, accept),
+        review.decide(principal, firstProposal, { ...accept, key: randomUUID() })]);
+      await until(async () => (await pool.query(`SELECT count(*)::int AS waiting FROM pg_stat_activity
+        WHERE usename=current_user AND cardinality(pg_blocking_pids(pid))>0`)).rows[0].waiting === 2);
+    } finally {
+      await race.query('ROLLBACK');
+      race.release();
+    }
+    const outcomes = await decisions;
+    assert.equal(outcomes.filter(result => result.status === 'fulfilled').length, 1);
+    assert.equal(outcomes.find(result => result.status === 'rejected').reason.status, 412);
+    const winningCommand = outcomes[0].status === 'fulfilled' ? accept : undefined;
+    const accepted = outcomes.find(result => result.status === 'fulfilled').value;
+    assert.equal(accepted.version, 1);
+    assert.equal(await epoch(), before + 1);
+    assert.equal((await pool.query('SELECT id FROM "MemoryRevision" WHERE "memoryId"=$1', [accepted.id])).rowCount, 1);
+    const receipt = await pool.query(`SELECT key FROM "IdempotencyRecord" WHERE "accountId"=$1
+      AND "operationType"='memory-review' AND "targetScope"=$2`, [account, firstProposal]);
+    const replay = winningCommand ?? { ...accept, key: receipt.rows[0].key };
+    assert.deepEqual(await requestReview(path(firstProposal, 'accept'), 200, replay), accepted);
+    await requestReview(path(firstProposal, 'accept'), 409, { ...replay, body: { approvedText: 'Changed fingerprint' } });
+
+    const correction = await seed({ target: accepted.id, version: 1 });
+    const staleTarget = await seed({ target: accepted.id, version: 1 });
+    const update = await requestReview(path(correction, 'accept'), 200, { ...accept, key: randomUUID(),
+      body: { approvedText: 'Explicitly approved synthetic revision' } });
+    assert.equal(update.version, 2);
+    assert.equal(update.text, 'Explicitly approved synthetic revision');
+    const stale = await requestReview(path(staleTarget, 'accept'), 412, { ...accept, key: randomUUID() });
+    assert.equal(stale.error.code, 'TARGET_VERSION_CHANGED');
+    assert.deepEqual(await requestReview(path(firstProposal, 'accept'), 200, replay), accepted);
+    const dismiss = { action: 'dismiss', key: randomUUID(), match: '"v1"' };
+    assert.equal((await requestReview(path(hiddenSource, 'dismiss'), 200, dismiss)).status, 'DISMISSED');
+    assert.equal((await requestReview(path(hiddenSource, 'dismiss'), 200, dismiss)).version, 2);
+    assert.equal(await epoch(), before + 2);
+    const reloaded = await requestReview(listPath, 200);
+    assert.equal(reloaded.items.some(item => [firstProposal, correction, hiddenSource].includes(item.id)), false);
+
+    const deleteId = randomUUID();
+    await fixture.query(`INSERT INTO "DataOperation"
+      (id,"accountId","ideaId",kind,"deadlineAt","clerkInstanceId","ownerSubjectKey","deletionScopeKey","deletionState","policyVersion")
+      VALUES ($1,$2,$3,'DELETE_IDEA',now()+interval '120 seconds',$4,$5,$6,'DELETION_REQUESTED','synthetic')`,
+    [deleteId, account, idea, instance, digest, 'memory-review-' + run]);
+    try { await requestReview(path(firstProposal, 'accept'), 404, replay); }
+    finally { await fixture.query('DELETE FROM "DataOperation" WHERE id=$1', [deleteId]); }
+    verifyReview = trusted.decision(reviewPurpose, pool, { purpose: 'founders-lens:local-generation:status' });
+    try { await requestReview(listPath, 503); }
+    finally { verifyReview = verifiedReview; }
+
+    const blocker = await fixture.connect();
+    let expiring;
+    try {
+      await blocker.query('BEGIN');
+      await blocker.query('SELECT id FROM "Idea" WHERE id=$1 FOR UPDATE', [idea]);
+      const { rows: [{ cutoff }] } = await blocker.query(`SELECT floor(extract(epoch FROM clock_timestamp())*1000)::float8 + 1500 AS cutoff`);
+      verifyReview = trusted.decision(reviewPurpose, pool, { expiresAt: cutoff });
+      expiring = assert.rejects(review.decide(principal, staleTarget, dismiss), { code: 'DEPENDENCY_UNAVAILABLE' });
+      void expiring.catch(() => {});
+      await until(async () => (await pool.query(`SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+        WHERE usename=current_user AND cardinality(pg_blocking_pids(pid))>0) AS waiting`)).rows[0].waiting);
+      await blocker.query('SELECT pg_sleep(greatest(0,$1::float8/1000-extract(epoch FROM clock_timestamp())) + 0.01)', [cutoff]);
+    } finally {
+      await blocker.query('ROLLBACK');
+      blocker.release();
+      verifyReview = verifiedReview;
+      await expiring;
+    }
+    assert.equal(await epoch(), before + 2);
+    assert.ok((await requestReview(listPath, 200)).items.some(item => item.id === staleTarget));
+
+    const commands = createGenerationService(createGenerationRepository(prisma, { ...policy, quotaUnits: 20 }), apiAuthority);
+    const newAttempt = await commands.command(principal, { kind: 'regenerate', key: randomUUID(),
+      target: first, triggerMessageId: followUp.messageId });
+    const scope = await work.scope(newAttempt.body.id);
+    const lease = await work.claim(scope, false, Date.now() + 2000);
+    const projection = await verifyContextProjection(credentials, scope.id, lease.epoch, scope.contextEpoch, undefined, accepted.id);
+    assert.equal(projection.memory[0].text, update.text);
+    assert.equal(projection.memory[0].version, update.version);
+  });
 }
 
 test('isolated HTTP submission through outbox, BullMQ and the fake generation worker', {
@@ -1753,11 +1925,11 @@ test('isolated HTTP submission through outbox, BullMQ and the fake generation wo
   const run = randomUUID(), prefix = 'founders-lens-m05-e2e-' + run;
   const network = 'm05-e2e-' + run;
   const credentials = Object.fromEntries([...Object.keys(roles), 'bootstrap', 'redis', 'context', 'contextVerifier',
-    'authorityAdmin', 'authorityReader', 'authorityWriter', 'standaloneSubmit', 'standaloneDispatch',
+    'authorityAdmin', 'authorityReader', 'authorityWriter', 'memoryReview', 'standaloneSubmit', 'standaloneDispatch',
     'standaloneWorker'].map(name => [name, secret()]));
   const redisUrl = new URL('redis://:' + credentials.redis + '@127.0.0.1:56382/0');
   const pools = {}, containers = [];
-  let networkId, redis, queue, consumer, prisma, submissionPrisma, server;
+  let networkId, redis, queue, consumer, prisma, submissionPrisma, memoryPrisma, server;
   function start(resource, image, hostPort, containerPort, tmpfs, options, command) {
     const binding = { [containerPort + '/tcp']: [{ HostIp: '127.0.0.1', HostPort: hostPort }] };
     const id = docker(['run', '-d', '--pull=never', '--network', networkId, '--name', network + '-' + resource,
@@ -1826,7 +1998,12 @@ test('isolated HTTP submission through outbox, BullMQ and the fake generation wo
     if (trusted) submissionPrisma = new PrismaClient({ adapter: new PrismaPg({
       connectionString: `postgresql://fl_p9_submit:${credentials.standaloneSubmit}@127.0.0.1:55439/${database}`
     }) });
-    await exercise({ pools, redisUrl, prefix, queue, prisma, submissionPrisma, run, credentials, trusted, testContext: t,
+    if (trusted) {
+      pools.memoryReview = new Pool({ host: '127.0.0.1', port: 55439, database, user: 'fl_memory_review',
+        password: credentials.memoryReview, connectionTimeoutMillis: 1500, statement_timeout: 4000 });
+      memoryPrisma = new PrismaClient({ adapter: new PrismaPg(pools.memoryReview) });
+    }
+    await exercise({ pools, redisUrl, prefix, queue, prisma, submissionPrisma, memoryPrisma, run, credentials, trusted, testContext: t,
       startServer: value => { server = value; },
       startConsumer: value => { consumer = value; } });
     assert.equal((await redis.info('server')).match(/^run_id:(\w+)/m)?.[1], liveBroker);
@@ -1838,6 +2015,7 @@ test('isolated HTTP submission through outbox, BullMQ and the fake generation wo
       redis?.disconnect();
       await prisma?.$disconnect();
       await submissionPrisma?.$disconnect();
+      await memoryPrisma?.$disconnect();
       await Promise.all(Object.values(pools).map(pool => pool.end()));
     } finally {
       // The entire disposable cluster is the fixture. Reverify every ID

@@ -1095,13 +1095,11 @@ paths:
       operationId: getIdeasIdeaIdMemoryProposals
       responses:
         "200":
-          description: "projectionVersion1/default: exact ProposalList; explicit2: ProposalListV2. Cross-parameter schema selection is enforced by application validation, not anyOf alone."
+          description: Canonical paginated pending memory proposals
           content:
             application/json:
               schema:
-                anyOf:
-                  - $ref: "#/components/schemas/ProposalList"
-                  - $ref: "#/components/schemas/ProposalListV2"
+                $ref: "#/components/schemas/ProposalList"
         "400":
           $ref: "#/components/responses/400"
         "401":
@@ -1124,7 +1122,7 @@ paths:
           $ref: "#/components/responses/500"
         "503":
           $ref: "#/components/responses/503"
-      description: "Requires valid Clerk session and resource-level authorization. Other-owner resource IDs yield privacy-preserving 404. Provider and database failures must not produce partial authorization bypasses. P4-AM03/04: explicit projectionVersion selects negotiated DTO; default strict legacy unchanged. No-store and current authorization on reads/replay."
+      description: "Requires valid Clerk session and resource-level authorization. Other-owner resource IDs yield privacy-preserving 404. Provider and database failures must not produce partial authorization bypasses. No-store and current authorization on reads/replay."
       parameters:
         - in: path
           name: ideaId
@@ -1145,16 +1143,6 @@ paths:
           required: false
           schema:
             type: string
-        - in: query
-          name: projectionVersion
-          required: false
-          schema:
-            type: integer
-            enum:
-              - 1
-              - 2
-            default: 1
-          description: "1/default retains exact legacy request/response schemas;2 selects this operation's versioned projection. Unknown400. Scope cursor and keyed fingerprint to normalized selection; does not apply to the transcript."
   "/api/v1/memory-proposals/{proposalId}":
     patch:
       tags:
@@ -3198,6 +3186,8 @@ components:
             - CORRECTION
         proposedText:
           type: string
+          minLength: 1
+          maxLength: 5000
         status:
           type: string
           enum:
@@ -3209,11 +3199,17 @@ components:
         version:
           type: integer
           minimum: 1
+        source:
+          $ref: "#/components/schemas/ProposalSource"
       required:
         - id
         - ideaId
         - kind
+        - proposedText
         - status
+        - version
+        - source
+      description: Canonical memory review projection with live source authorization.
     ConfirmedMemory:
       type: object
       additionalProperties: false
@@ -4484,63 +4480,6 @@ components:
               messageRole:
                 type: "null"
       description: "Server-authorized source identity only, no excerpt/raw provenance JSON. UNKNOWN means no recorded source; UNAVAILABLE collapses missing/deleted/ineligible/foreign source and exposes no IDs/role. Author role is not verification or confirmation."
-    MemoryProposalV2:
-      type: object
-      additionalProperties: false
-      properties:
-        id:
-          type: string
-          format: uuid
-        ideaId:
-          type: string
-          format: uuid
-        kind:
-          type: string
-          enum:
-            - FACT
-            - HYPOTHESIS
-            - DECISION
-            - LEARNING
-            - CORRECTION
-        proposedText:
-          type: string
-          minLength: 1
-          maxLength: 5000
-        status:
-          type: string
-          enum:
-            - PROPOSED
-            - ACCEPTED
-            - EDITED_AND_ACCEPTED
-            - DISMISSED
-            - INVALIDATED
-        version:
-          type: integer
-          minimum: 1
-        source:
-          $ref: "#/components/schemas/ProposalSource"
-      required:
-        - id
-        - ideaId
-        - kind
-        - proposedText
-        - status
-        - version
-        - source
-      description: "Explicit projectionVersion=2 only. version maps persisted proposal.version, proposedText=candidate.text. No invented legacy text/version, metadata or owner acceptance. Active same-idea authorization applies to every source."
-    ProposalListV2:
-      type: object
-      additionalProperties: false
-      properties:
-        items:
-          type: array
-          items:
-            $ref: "#/components/schemas/MemoryProposalV2"
-        page:
-          $ref: "#/components/schemas/Pagination"
-      required:
-        - items
-        - page
     ExperimentV2:
       type: object
       additionalProperties: false

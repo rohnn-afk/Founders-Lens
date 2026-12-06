@@ -438,7 +438,9 @@ Unresolved intents block private access and sensitive worker reads/finalization 
 
 ## Approved future IMP7B-22 memory review contract
 
-**Approved future contract. Runtime implementation requires separate authorization.** Under API §§13 and 19.4, replace the proposal-list representation selector with one strict response. Keep the documented paths and safe error envelope.
+The canonical list and decision routes are available only on the opted-in isolated local composition. This section supersedes the historical §19.4 projection selector for these operations. The selector is rejected with 400. Hosted staging remains read-only and has no memory review mount.
+
+Under API §§13 and 19.4, the three review operations use the strict representations below.
 
 | Operation | Single future contract |
 |---|---|
@@ -448,7 +450,7 @@ Unresolved intents block private access and sensitive worker reads/finalization 
 
 Return strong `ETag: "vN"` on mutations using the version of the returned resource. Foreign or absent resources share a neutral 404. Preserve 401/403 scope rules, 428 missing precondition, 400 malformed precondition, 412 stale proposal or target version and 409 current-version terminal conflict or changed idempotency fingerprint. Authorize before replay. Keep immutable operation fields stable and reapply live privacy to private source fields. Reject unsafe proposal lineage for approval even where historical proposal inspection can present an unavailable source. Do not fabricate approved provenance.
 
-**Implementation entry gate.** The M06 core predecessor and this contract are approved. A separate owner instruction is required to start IMP7B-22. Limit the task to an owning API memory module, minimum authorized workspace review surface over typed transport, and targeted tests. Use existing `MemoryProposal`, `ConfirmedMemory`, `MemoryRevision`, `Idea.contextEpoch` and scoped idempotency persistence. Seed only synthetic proposals with an active same-idea USER message and valid target lineage. No new schema, provider proposal production, direct correction, removal, expanded provenance or research.
+**Implementation scope.** Use existing `MemoryProposal`, `ConfirmedMemory`, `MemoryRevision`, `Idea.contextEpoch` and scoped idempotency persistence. Seed only synthetic proposals with an active same-idea USER message and valid target lineage. Direct confirmed-memory correction, removal, provider proposal production, expanded provenance and research remain separate.
 
 In one transaction lock account → idea → proposal → target, recheck live scope, pending state and proposal version, compare server-owned `expectedMemoryVersion` against the active target, write the approved value and one immutable revision, update current memory and proposal review linkage, increment epoch and persist replay references. Dismiss only the pending proposal and its decision receipt. Use the accepted revision for replay instead of later mutable content. Apply least-privilege writes and preserve the [current SQL reader](../../../apps/api/prisma/migrations/0005_m06_approved_memory/migration.sql) unchanged. A supported acceptance must produce a row selected by that reader under a fresh valid generation lease.
 

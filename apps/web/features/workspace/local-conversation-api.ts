@@ -1,6 +1,6 @@
 // Browser transport for the opted-in local workspace. Clerk credentials exist
 // only in the request, and uncertain saves retain their original in-memory intent.
-import type { Acceptance, Conversation, Generation, Idea, IdeaEdit, Message, MessageApi, MessageBody, Page, Reply, SavedMessageApi, WorkspaceApi } from './contracts';
+import type { Acceptance, Conversation, Generation, Idea, IdeaEdit, MemoryProposal, Message, MessageApi, MessageBody, Page, Reply, SavedMessageApi, WorkspaceApi } from './contracts';
 
 import { messageDto } from '@founders-lens/transcript-contract';
 import { workspaceEndpoints } from './endpoints';
@@ -72,20 +72,20 @@ export function createLocalConversationApi(getToken: (options?: { skipCache?: bo
   }
 
   async function request<T>(path: string, signal: AbortSignal, decode: (value: T) => T,
-    command?: { body: unknown; key?: string; accepted?: boolean; version?: number }, headers?: (headers: Headers) => void): Promise<Reply<T>> {
+    command?: { body: unknown; key?: string; accepted?: boolean; version?: number; review?: boolean }, headers?: (headers: Headers) => void): Promise<Reply<T>> {
     if (window.location.origin !== origin) return { status: 403 };
-    const editing = command?.version !== undefined;
+    const editing = command?.version !== undefined && !command.review;
     const response = await authenticatedFetch(path, { method: editing ? 'PATCH' : command ? 'POST' : 'GET',
       headers: { ...(command && { 'Content-Type': 'application/json' }),
-        ...(editing && { 'If-Match': `"v${command.version}"` }),
-        ...(command?.key && { 'Idempotency-Key': command.key }) }, ...(command && { body: JSON.stringify(command.body) }),
+        ...(command?.version !== undefined && { 'If-Match': `"v${command.version}"` }),
+        ...(command?.key && { 'Idempotency-Key': command.key }) }, ...(command && command.body !== undefined && { body: JSON.stringify(command.body) }),
     }, AbortSignal.any([signal, AbortSignal.timeout(12_000)]), !command);
     if (!response) return { status: 401 };
-    if (response.status === (command && !editing ? command.accepted ? 202 : 201 : 200)) {
+    if (response.status === (command && !editing && !command.review ? command.accepted ? 202 : 201 : 200)) {
       const data = decode(await response.json());
       if (signal.aborted) return { status: 503 };
       headers?.(response.headers);
-      return { status: command && !editing ? 201 : 200, data };
+      return { status: command && !editing && !command.review ? 201 : 200, data };
     }
     const id = response.headers.get('X-Request-Id');
     const correlation = id && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)
@@ -116,7 +116,26 @@ export function createLocalConversationApi(getToken: (options?: { skipCache?: bo
         headers => { canCreate = !origin.startsWith('https://') && headers.get('X-Workspace-Conversation-Creation') === 'enabled'; });
       return 'data' in reply ? { ...reply, data: { ...reply.data, canCreate } } : reply;
     },
-    conversation: (id, signal) => request<Conversation>(conversationPath(id), signal, verify(v => conversation(v) && v.id === id)),
+    async conversation(id, signal) {
+      let canReviewMemory = false;
+      const reply = await request<Conversation>(conversationPath(id), signal, verify(v => conversation(v) && v.id === id),
+        undefined, headers => { canReviewMemory = headers.get('X-Workspace-Memory-Review') === 'enabled'; });
+      return 'data' in reply && canReviewMemory ? { ...reply, data: { ...reply.data, canReviewMemory } } : reply;
+    },
+    memoryProposals: (id, cursor, signal) => request<Page<MemoryProposal>>(
+      withCursor(ideaPath(id) + '/memory-proposals', cursor), signal, value => page(value, row =>
+        row?.ideaId === id && row.status === 'PROPOSED' && typeof row.id === 'string' && positiveInteger(row.version) &&
+        typeof row.proposedText === 'string' && typeof row.kind === 'string' &&
+        (row.source?.availability === 'AVAILABLE' ? typeof row.source.messageId === 'string' &&
+          typeof row.source.conversationId === 'string' && ['USER', 'ASSISTANT'].includes(row.source.messageRole ?? '') :
+          ['UNKNOWN', 'UNAVAILABLE'].includes(row.source?.availability) && row.source.messageId === null &&
+          row.source.conversationId === null && row.source.messageRole === null))),
+    reviewMemory: (ideaId, decision, signal) => request('/memory-proposals/' + encodeURIComponent(decision.id) + '/' + decision.action,
+      signal, verify((value: { id: string; ideaId: string; version: number; status: string }) => value?.ideaId === ideaId &&
+        typeof value.id === 'string' && positiveInteger(value.version) && (decision.action === 'accept' ? value.status === 'ACTIVE' :
+          value.id === decision.id && value.status === 'DISMISSED')),
+      { key: decision.key, version: decision.version, review: true,
+        body: decision.action === 'accept' ? { approvedText: decision.approvedText } : undefined }),
     createConversation: (id, body, signal) => request<Conversation>(ideaPath(id) + '/conversations', signal,
       verify(v => conversation(v, id)), { body }),
     createIdea: (body, key, signal) => origin.startsWith('https://') ? Promise.resolve({ status: 403 }) :
