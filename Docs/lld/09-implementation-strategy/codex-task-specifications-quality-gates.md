@@ -165,7 +165,7 @@ Each milestone has two proposed bounded tasks. The list is a **starting decompos
 
 **IMP7C-M06-T01 — Context builder and guarded assistant finalization.** Load only authorized, active, approved memory and idea-specific context; enforce lineage/epoch and untrusted-research boundaries; validate one primary strategy, 0–1 card, ≤2 prominent actions and canonical transcript with readable stored format-1 rows. **Gate:** G3–G6/G8/G9/G10. **Maps:** IMP7B-18/20/21.
 
-**IMP7C-M06-T02 — Authenticated live-only SSE observer.** Implement bearer-authenticated streaming, provisional fragments, terminal status notifications and authoritative GET reconciliation; test disconnects, absent terminal event, expiry and reconnect without fragment replay. **Gate:** G3/G4/G6/G7/G8/G10. **Maps:** IMP7B-19.
+**IMP7C-M06-T02 — Authenticated live-only SSE observer.** Use bearer-authenticated status-only SSE, terminal observations and authoritative GET recovery. Verify disconnect, missed events, expiry and reconnect. Provider-content fragments follow controlled integration. **Gate:** G3/G4/G6/G7/G8/G10. **Maps:** IMP7B-19.
 
 **Stop condition:** browser displays partial streaming data as a committed saved response.
 
@@ -295,3 +295,9 @@ Actual directory: Docs/lld/09-implementation-strategy/. Phase7D section14 owns c
 ## Formal documentation approval - current status
 
 FL-P7-0.2-approved - Approved, Documentation Only under IMP7D-A01. Evidence is the owner''s explicit Phase7 formal documentation sign-off instruction in this conversation, subject to successful static verification. No approval timestamp, signature or Git commit is inferred. Phase7D section15 and approved-revision-0.2.json govern current status. Earlier draft/pending/unapproved labels are preserved historical review stages, not current package status. Approval covers the plan only; all24 task cards and36 behavior scenarios remain unexecuted. M02 suppression-aware access remains prerequisite; M10 independent deletion/restore proof remains a release gate. Exact tools, future code allowlists, provider choices, runtime evidence and AI-D14 remain deferred as documented. No M00,coding,scaffolding,installation,migration,runtime tests,provider calls,spending,provisioning ordeployment authorized.
+
+## Activated M07 entry and task boundaries
+
+Accepted M06 core satisfies the engineering predecessor. IMP7B-22 is **READY FOR SEPARATE IMPLEMENTATION AUTHORIZATION** under the [approved future memory contract](../02-api-security/api-contracts.md#approved-future-imp7b-22-memory-review-contract). Limit the task to owned inspection, versioned founder approval/edit/dismissal, atomic revision, epoch and replay state, minimum review UI and synthetic database proof. Keep IMP7B-23 provenance/correction/removal and IMP7B-24 research consent/admission separate. All three implementation tasks remain NOT_RUN.
+
+[Controlled approval and fingerprints](../../planning/rd-01-05-controlled-amendment-activation.json)

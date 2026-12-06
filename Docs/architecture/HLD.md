@@ -64,7 +64,7 @@ The architecture separates **workload deployments** (web, latency-sensitive API,
 |---|---|---|
 | Product | Login required for all AI/private workspace actions | **Confirmed — DEC-002** |
 | Product | User reviews memory before it becomes confirmed | **Confirmed — DEC-003** |
-| Product | Auto-research when relevant, within limits | **Confirmed — DEC-004** |
+| Product | New conversations default Off. Explicit conversation consent gates bounded automatic research | **Confirmed — DEC-004 / D03** |
 | Product | Full MVP, progressive depth, adaptive cards, reviewed PDF, typed Hinglish | **Confirmed** |
 | Stack | Next.js, Express 5, TypeScript, Prisma, PostgreSQL, Clerk, BullMQ + Redis | **Selected architecture** |
 | Ops | Deploy API and worker independently | **Selected architecture** |
@@ -748,3 +748,11 @@ The following are supporting implementation/pricing references, **not** substitu
 ## Phase 2D closure detail references (In Review amendments)
 
 Architecture is unchanged. Retention periods remain policy proposals; concrete deletion lifecycle, scoped immutability DELETE exception, durable Clerk inbox/tombstone and memory context fencing are now specified in [state machines](../lld/04-integration-review/state-machines.md), [security §16](../lld/02-api-security/architecture-and-security.md#16-durable-clerk-webhook-and-identity-tombstone-design) and [physical §12–13](../lld/01-database/physical-design.md#12-final-privacy-and-identity-persistence-contract). These are shared PostgreSQL domain/operational models, not new services. Generic DataOperation progress is distinct from account/idea deletion state. The [approval register](../lld/04-integration-review/decision-log.md) governs pending user-facing decisions and unchanged deployment/provider gates.
+
+## Approved R&D scope and architecture boundaries
+
+Keep §§4–5 and existing ADRs. HTTP resolves ownership and live independent privacy authority. PostgreSQL owns durable state and transaction outcomes. Workers coordinate execution and the transactional outbox and queue carry work. Browsers reconcile authorized generation and transcript reads. Status-only SSE observes activity while controlled provider integration owns future provisional content.
+
+Explicit idea and conversation identities precede AI. Accepted, validly lineaged active memory remains idea-local. Domain reads derive progress and preserve attribution and uncertainty. Future research checks persisted consent and live authority together with job admission, reservation and outbox. Manual requests remain separately admitted. The focused internal loop precedes M09 artifacts. Preserve private export, deletion and independent M10 restoration proof. See [M06 core acceptance](../lld/09-implementation-strategy/m06-core-acceptance.md).
+
+[Controlled approval and fingerprints](../planning/rd-01-05-controlled-amendment-activation.json)

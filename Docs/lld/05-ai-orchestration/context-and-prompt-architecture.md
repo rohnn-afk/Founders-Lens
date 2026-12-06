@@ -503,3 +503,9 @@ Current status: P3-P01–P3-P05 are explicitly owner-approved principles in [3D 
 The canonical transcript includes readable Message.content and optional validated assistantContent on eligible committed assistant rows. API section 18 owns the wire contract. The worker validates enrichment before selecting a response. SSE delivers safe text and terminal observations.
 
 [Physical §15](../01-database/physical-design.md#15-phase-3-approved-principle-design-amendments) declares nullable GenerationAttempt.orchestrationMetadata for minimal version references/counts. It is a design amendment, not an executed migration. Existing provider/model/strategy/contextEpoch fields are reused. Raw prompts, hidden reasoning and duplicated private context are prohibited. P3-P03 stronger linked-history filtering follows 3B §5; semantic removal is imperfect. P3-P04 approves bounded spending and honest failure, while exact one-call/no-repair/research caps remain provisional. P3-P05 approves repeatable datasets/review, while calibrated thresholds and measured results remain pending validation. Phase 2D authority, ownership, cancellation, epochs, fencing, privacy and user-only memory approval remain in force.
+
+## Approved idea-local context (D08)
+
+Only validly lineaged founder-accepted current active memory from the authorized idea enters context. Exclude founder-wide profiles and cross-idea retrieval. Preserve epoch revalidation, stale selection rejection and existing SQL. IMP7B-22 must prove actual eligibility. See [approved future memory contract](../02-api-security/api-contracts.md#approved-future-imp7b-22-memory-review-contract).
+
+[Controlled approval and fingerprints](../../planning/rd-01-05-controlled-amendment-activation.json)

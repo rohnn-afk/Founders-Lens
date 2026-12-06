@@ -517,3 +517,9 @@ Accessibility acceptance is normative design intent under SRS NFR-014/019, not a
 Review at320 CSSpx equivalent,200% text enlargement and400% zoom with reflow and no loss of essential controls; test keyboard-open portrait/landscape, forced colors, system fonts, long Hinglish and reduced motion. A44 px primary touch target is a project usability aim; WCAG2.2 AA criterion2.5.8 uses24x24 CSSpx with defined exceptions. Do not mislabel44 px as universal AA law. Verify rendered text4.5:1 (large text3:1) and applicable UI/nontext3:1, including focus, errors and disabled-state exceptions in a real browser. [W3C reflow](https://www.w3.org/WAI/WCAG22/Understanding/reflow.html), [target size](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html), [contrast](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html) govern criterion interpretation.
 
 Manual release plan (not executed): Chromium/Firefox desktop keyboard, Safari desktop/mobile VoiceOver, Android Chrome/TalkBack and Windows screen reader with Chromium/Firefox; pin actual versions/device access at implementation. Automated accessibility checks supplement manual tests; unavailable combinations remain explicitly untested. Test auth, send/stop, source disclosure, memory conflict, draft/approval/export and deletion through success/empty/loading/error/offline states. FE4B-01–36 and F4D scenarios remain planned.
+
+## Approved workspace layout and sequencing
+
+Think is primary with optional context, accessible trigger, keyboard dismissal and focus return. My Idea and My Learning support review and decision. Preserve mobile use and explicit state. Future research opt-in starts Off. Reviewed Snapshot PDF follows the internal MVP. See [SRS requirements](../../requirements/SRS.md).
+
+[Controlled approval and fingerprints](../../planning/rd-01-05-controlled-amendment-activation.json)

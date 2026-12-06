@@ -1,0 +1,405 @@
+{
+  "formatVersion": 1,
+  "registerId": "FL-RD-01-05-CONTROLLED-AMENDMENT-ACTIVATION-1",
+  "status": "APPROVED_DESIGN_ACTIVATED",
+  "isApprovedPackageManifest": false,
+  "reviewedPullRequest": 30,
+  "reviewedCommit": "66830a24679cb0f6577f59a2667ffec0ceab6f38",
+  "mergedReviewCommit": "bacbe9759a0d84e6ad53b4e5f43906c21ff3a8ce",
+  "approvedDecisionIds": [
+    "D01",
+    "D02",
+    "D03",
+    "D04",
+    "D05",
+    "D06",
+    "D07",
+    "D08",
+    "D09"
+  ],
+  "approvalEvidence": "The owner explicitly approved the replacement terms at PR #30 head, M06 synthetic core acceptance, the M06-to-M07 predecessor amendment, the canonical IMP7B-22 contract and the named deferrals with retained release gates. M07 implementation requires a separate instruction.",
+  "reviewedCandidateRegister": {
+    "path": "Docs/planning/rd-01-05-controlled-amendment-candidate.json",
+    "sha256": "24c18d67605a2960a2d0745c505b4af63d1ce31a66bfc4161e43090fef02407b",
+    "bytes": 2709
+  },
+  "reviewedArtifacts": [
+    {
+      "path": "Docs/planning/rd-01-05-controlled-amendment-candidate.md",
+      "sha256": "611ad75d78ce6701fb69ecd457858a8c4882f336bb0b0bbf108c71095e3481c6",
+      "bytes": 16425
+    },
+    {
+      "path": "Docs/planning/rd-01-05-controlled-product-design-proposal.md",
+      "sha256": "443d1db810fd2dc1d4174e4814a9db8d78b95a6c588241a9b635f3d6b7831fe8",
+      "bytes": 44327
+    },
+    {
+      "path": "Docs/lld/09-implementation-strategy/implementation-readiness-integration-review.md",
+      "sha256": "b33c3f19beddbc2d60cb792037fbe880b351f202a3aeb3e16179e26d44c245d3",
+      "bytes": 70633
+    }
+  ],
+  "acceptedRuntime": {
+    "commit": "c58a84298f6142981a6cf831361889782e3a85c8",
+    "scope": "Synthetic engineering profile",
+    "status": "M06_CORE_ACCEPTED",
+    "stagingCi": 47637168165,
+    "liveJob": 146042929092
+  },
+  "scope": "Activate documentation requirements only. Future runtime targets remain unmounted and require separately authorized implementation.",
+  "hashAlgorithm": "SHA-256 over UTF-8 bytes with LF line endings.",
+  "changedFileCount": 19,
+  "changes": [
+    {
+      "path": "Docs/requirements/PRD.md",
+      "decisionIds": [
+        "D01",
+        "D02",
+        "D03",
+        "D04",
+        "D05",
+        "D06",
+        "D07",
+        "D08",
+        "D09"
+      ],
+      "description": "J1, priorities and sequencing, plus activated product scope",
+      "old": {
+        "sha256": "295b6ffd78be320081c1266e513efe033a94a22a55433d3fe83ed7d7f184f59f",
+        "bytes": 34077
+      },
+      "new": {
+        "sha256": "08b7470a2d35ec0e46ae47b60744321d45b2fc6361074a620c457f294577f17d",
+        "bytes": 35639
+      }
+    },
+    {
+      "path": "Docs/requirements/SRS.md",
+      "decisionIds": [
+        "D01",
+        "D02",
+        "D03",
+        "D04",
+        "D05",
+        "D06",
+        "D07",
+        "D08"
+      ],
+      "description": "DEC-004/005, INV-006, FR-003/007/009/015/034/040, AT-008/033/039 and release traceability",
+      "old": {
+        "sha256": "498b6edf5b1d734309eb66920192a0b479ddce3695682cc80f80f0be93b2c06b",
+        "bytes": 65528
+      },
+      "new": {
+        "sha256": "21f4d22de8fac2dcc32d9574a2cfbc98337efcb265cd60c15f55c6bec890e18a",
+        "bytes": 67466
+      }
+    },
+    {
+      "path": "Docs/architecture/HLD.md",
+      "decisionIds": [
+        "D01",
+        "D02",
+        "D03",
+        "D04",
+        "D05",
+        "D06",
+        "D07",
+        "D08",
+        "D09"
+      ],
+      "description": "Architecture ownership, consent, idea boundaries and acceptance scope",
+      "old": {
+        "sha256": "6b3379ea9cac421145f6624e9a14a1f65e77074f93fa23be486184dd9e4e55d1",
+        "bytes": 64744
+      },
+      "new": {
+        "sha256": "74090719e41b103dbd287de9a6e668492d29ef30e15fc4a1b33567f0199c84ac",
+        "bytes": 65906
+      }
+    },
+    {
+      "path": "Docs/lld/01-database/physical-design.md",
+      "decisionIds": [
+        "D03",
+        "D08"
+      ],
+      "description": "Future consent rollout and memory write/reader invariants",
+      "old": {
+        "sha256": "5bc22e0f8d7294c3c3e4a95f2b69c37d4a38be8818fa01a17e4d8080540c445c",
+        "bytes": 68796
+      },
+      "new": {
+        "sha256": "1382b01ce38e53d56eab56b4ff411dce2e911d23eef6474aa20b42887ad5112c",
+        "bytes": 69549
+      }
+    },
+    {
+      "path": "Docs/lld/02-api-security/api-contracts.md",
+      "decisionIds": [
+        "D03",
+        "D08"
+      ],
+      "description": "Approved future memory and research contracts",
+      "old": {
+        "sha256": "6f1b53b48d641e4ebdfa51d78b3ecd03cafb4b5739d8ac60918a54e45a716b78",
+        "bytes": 80198
+      },
+      "new": {
+        "sha256": "bf4079f48fcd84779bf9aa120b06a11fe6673878c84461583cec898e9b93c1b8",
+        "bytes": 85009
+      }
+    },
+    {
+      "path": "Docs/lld/02-api-security/streaming-handoff.md",
+      "decisionIds": [
+        "D06"
+      ],
+      "description": "Status observation and content sequencing",
+      "old": {
+        "sha256": "e786a4074ce96ef4f24eb0e2fc9790366510257d6fdce225ca3f0742c4d92b29",
+        "bytes": 2216
+      },
+      "new": {
+        "sha256": "d1e455917a443496298d108461ede578af0c3fc63ba81875cca23fc9cb826044",
+        "bytes": 2730
+      }
+    },
+    {
+      "path": "Docs/lld/03-streaming-reliability/streaming-contract.md",
+      "decisionIds": [
+        "D06"
+      ],
+      "description": "AT-008 split and GET reconciliation",
+      "old": {
+        "sha256": "f67ee08a0d28e7b7ef403e1067d5d68642c8f3353430cbea16d3066627a1d32f",
+        "bytes": 15053
+      },
+      "new": {
+        "sha256": "33e158ec84a8348515e471b35975477417c0ff95d9fcb6de5cd1582fd407c850",
+        "bytes": 15604
+      }
+    },
+    {
+      "path": "Docs/lld/04-integration-review/test-acceptance-matrix.md",
+      "decisionIds": [
+        "D01",
+        "D02",
+        "D03",
+        "D04",
+        "D05",
+        "D06",
+        "D07",
+        "D08",
+        "D09"
+      ],
+      "description": "Acceptance sequencing and release traceability",
+      "old": {
+        "sha256": "9591ec1876d9a48b79469a406ca8f4dab0593c96d5d80791624b6642ed82e367",
+        "bytes": 10303
+      },
+      "new": {
+        "sha256": "2bf234656b4b4ed49cddf23adb92fe0c2d98c6bdcc36c831b64767d8b1a9d46c",
+        "bytes": 11000
+      }
+    },
+    {
+      "path": "Docs/lld/05-ai-orchestration/ai-integration-evaluation-review.md",
+      "decisionIds": [
+        "D06",
+        "D09"
+      ],
+      "description": "Synthetic and measured provider evidence boundary",
+      "old": {
+        "sha256": "54ddbcb12855373baf7af7ce5da8e66db98c8f2aa228871c31a270c2a96f1654",
+        "bytes": 67642
+      },
+      "new": {
+        "sha256": "0110f2c615fa64020cb877260bcc8e7a19f00e944e44abe0fb5b757a417de6f7",
+        "bytes": 68223
+      }
+    },
+    {
+      "path": "Docs/lld/05-ai-orchestration/context-and-prompt-architecture.md",
+      "decisionIds": [
+        "D08"
+      ],
+      "description": "Idea-local context and reader eligibility",
+      "old": {
+        "sha256": "a42719c637bff7eb17d35bf8b5d19b65d9a186f2a0cc6faf946c48692b0cf141",
+        "bytes": 52517
+      },
+      "new": {
+        "sha256": "deedde1648b57a1556b4ae1e32ff205c0a3c1110c04e7a019aee45c570cf4639",
+        "bytes": 53053
+      }
+    },
+    {
+      "path": "Docs/lld/05-ai-orchestration/strategy-research-structured-response.md",
+      "decisionIds": [
+        "D03"
+      ],
+      "description": "D03 admission and evidence feature sequencing",
+      "old": {
+        "sha256": "ddad4647133ed69800052311ef16402e435278dcca0eeb8e223b6967af0747fd",
+        "bytes": 42167
+      },
+      "new": {
+        "sha256": "ef040591eaead3ef25ba7029ff60d01e1a88ccfb872e6deaa981cd9793b395df",
+        "bytes": 42672
+      }
+    },
+    {
+      "path": "Docs/lld/06-frontend/frontend-fundamentals-journeys-architecture.md",
+      "decisionIds": [
+        "D01",
+        "D02",
+        "D04"
+      ],
+      "description": "First use, primary interaction and scoped recovery",
+      "old": {
+        "sha256": "4653b9b20848233763577d193f9a6756b86ec8ca83118d49bee930250aae037a",
+        "bytes": 34676
+      },
+      "new": {
+        "sha256": "386fb0c076f87b745460ca838a80a8e73f01abf004fd688c70b6250554d881e4",
+        "bytes": 35288
+      }
+    },
+    {
+      "path": "Docs/lld/06-frontend/frontend-state-api-integration.md",
+      "decisionIds": [
+        "D02",
+        "D03",
+        "D06",
+        "D08"
+      ],
+      "description": "Future consent/memory UI and authoritative recovery",
+      "old": {
+        "sha256": "e0a3059ad9ec710fc603aff8a55c2c7df66e74c4fe978dd40e72b84d32e3c128",
+        "bytes": 72983
+      },
+      "new": {
+        "sha256": "a248bd096ab37fc3ffd2643ea6f09468ab64057bf231dc0fec2b96727be688df",
+        "bytes": 73589
+      }
+    },
+    {
+      "path": "Docs/lld/06-frontend/wireframes-and-design-system.md",
+      "decisionIds": [
+        "D02",
+        "D03",
+        "D07"
+      ],
+      "description": "Optional drawer, mobile, explicit consent and artifact sequencing",
+      "old": {
+        "sha256": "c6b2e896f92c995c247e2100cdf02c392540923fef1099ccfc6525c2bd59da66",
+        "bytes": 45571
+      },
+      "new": {
+        "sha256": "7b5c6b6c02fed37468f194e05064f5d3e52c03f57b6835a6131cfa9a7adb6a23",
+        "bytes": 46043
+      }
+    },
+    {
+      "path": "Docs/lld/08-testing-quality/observability-incident-response-ai-evaluation.md",
+      "decisionIds": [
+        "D05",
+        "D06",
+        "D07",
+        "D09"
+      ],
+      "description": "Quality proof, safety gates and release sequence",
+      "old": {
+        "sha256": "2b881ad584bac6b1d5153b7d8d2ef8ddbd98c8f221abf469ce10058d9801b01a",
+        "bytes": 39751
+      },
+      "new": {
+        "sha256": "5a4638228066834098c8f55b169ccf309a724c87e3af91ee65747539ea9d9742",
+        "bytes": 40440
+      }
+    },
+    {
+      "path": "Docs/lld/09-implementation-strategy/codex-task-specifications-quality-gates.md",
+      "decisionIds": [
+        "D06",
+        "D08",
+        "D09"
+      ],
+      "description": "M06 scope and IMP7B-22/23/24 task boundaries",
+      "old": {
+        "sha256": "67b298b6c6f9973d6132631ef6cb23495fc15f4f7727104f70c5524fe99f638a",
+        "bytes": 29656
+      },
+      "new": {
+        "sha256": "5bb9e89df1457b9aa9c9a137791d168ef235d6de9c71365c7ea5ae4740040243",
+        "bytes": 30353
+      }
+    },
+    {
+      "path": "Docs/lld/09-implementation-strategy/implementation-milestones-vertical-slices.md",
+      "decisionIds": [
+        "D05",
+        "D06",
+        "D07",
+        "D09"
+      ],
+      "description": "M06 core predecessor, focused internal MVP and full M11 gates",
+      "old": {
+        "sha256": "c213f0f5c59dcca5a2775947b2aafa927e3d7cbd2422f934c7eec586699de59b",
+        "bytes": 30582
+      },
+      "new": {
+        "sha256": "5b89691c7a2b5a38d48b389940a33c90b9f6722c2dbc3249c947866eb76840d0",
+        "bytes": 31421
+      }
+    },
+    {
+      "path": "Docs/lld/09-implementation-strategy/implementation-readiness-integration-review.md",
+      "decisionIds": [
+        "D05",
+        "D06",
+        "D07",
+        "D08",
+        "D09"
+      ],
+      "description": "Acceptance evidence, predecessor and M07 task readiness",
+      "old": {
+        "sha256": "b33c3f19beddbc2d60cb792037fbe880b351f202a3aeb3e16179e26d44c245d3",
+        "bytes": 70633
+      },
+      "new": {
+        "sha256": "7d0234f5bf9b684a33f793484003a94eec8cc2ae84dc1b7d09ee4e3d29d11574",
+        "bytes": 70873
+      }
+    },
+    {
+      "path": "Docs/lld/09-implementation-strategy/m06-core-acceptance.md",
+      "decisionIds": [
+        "D06",
+        "D07",
+        "D08",
+        "D09"
+      ],
+      "description": "Formal synthetic M06 core acceptance and deferred gates",
+      "old": null,
+      "new": {
+        "sha256": "9b412bce82d23e599ad5831da87bfcfc9bb039846ab4fdd28cbc78db5c0be203",
+        "bytes": 3917
+      }
+    }
+  ],
+  "retainedRuntimeDesignArtifacts": [
+    {
+      "path": "Docs/lld/02-api-security/openapi.yaml",
+      "sha256": "dc47199e0ed8f41ccb83f96ad56e539547018de77814d5126f5dfbacbd8fe3a3",
+      "bytes": 148531
+    },
+    {
+      "path": "Docs/lld/02-api-security/route-inventory.json",
+      "sha256": "317c029ad4101a834b5ca8c06e54dd66a447e89a69e8b212e973819f5b12c414",
+      "bytes": 12580
+    }
+  ]
+}

@@ -91,8 +91,8 @@ These are hypotheses requiring user interviews; do not assume every Indian found
 
 ### J1. New founder: rough idea to a test
 
-1. User opens landing/start page and describes an idea in natural language; no long onboarding form.
-2. App creates or selects a private idea workspace.
+1. The founder drafts a rough question in natural language.
+2. The founder authenticates, explicitly creates or selects a private idea workspace with an optional provisional title, and confirms an owned conversation before submitting.
 3. Assistant asks at most one primary question per response, progressively clarifying customer and problem.
 4. Assistant identifies one meaningful hypothesis as a **pending assumption proposal**.
 5. User confirms/edits/dismisses it; no silent promotion to verified fact.
@@ -220,7 +220,7 @@ Priority legend: **P0** = essential MVP; **P1** = next iteration; **P2** = explo
 |---|---|---|---|
 | FR-01 | P0 | Create/read/update/delete private idea workspace | Authorized user can manage only their own ideas; deletion follows policy |
 | FR-02 | P0 | Conversation persistence and resumability | Sent messages survive refresh; reopening shows correct idea-scoped history |
-| FR-03 | P0 | Stream AI responses with recovery states | Client displays progressive response; failure or disconnect produces recoverable state without duplicate messages |
+| FR-03 | P0 | Observe and recover AI responses | Status-only SSE with authorized GET reconciliation in M06 core. Verify progressive assistant content separately in controlled provider integration |
 | FR-04 | P0 | Adaptive strategy selection | Curated scenarios receive relevant strategy; explicit user direction overrides stage progression |
 | FR-05 | P0 | Progressive answer depth | Concise default; expand/current-topic detail on demand; no repetitive forced questions |
 | FR-06 | P0 | Reviewable idea-memory proposals | User can confirm/edit/dismiss; hypothesis cannot be silently saved as fact |
@@ -230,7 +230,7 @@ Priority legend: **P0** = essential MVP; **P1** = next iteration; **P2** = explo
 | FR-10 | P0 | Learning reflection | Earlier hypothesis and reported outcome are linked without overclaiming findings |
 | FR-11 | P0 | Narrow on-demand evidence retrieval | Verified findings have inspectable source, date, scope and caveat; unavailable results are explicitly uncertain |
 | FR-12 | P0 | Evidence and comparison cards | Only typed, server-validated cards; max one primary card per assistant turn |
-| FR-13 | P0 | Reviewed Idea Snapshot PDF | Document generated from idea state; preview is editable; exported version equals approved version |
+| FR-13 | M09 after internal MVP | Reviewed Idea Snapshot PDF | Generate from idea state, allow review and require parity between the exported and approved versions |
 | FR-14 | P0 | Authentication and authorization | Every private read/write/export checks identity and idea ownership |
 | FR-15 | P0 | Data/privacy controls | Users can see and delete their ideas; data export scope and deletion semantics documented |
 | FR-16 | P0 | AI quality and cost telemetry | Capture non-sensitive latency, tool error and token-cost metrics; evaluate curated scenarios |
@@ -361,9 +361,9 @@ Prompt injection in retrieved webpage; forged provider citation; malicious uploa
 |---|---|---|
 | 0. Discovery | Interviews, comparison against general AI chat, 12 scenarios | Specific problems and useful interaction patterns supported by qualitative evidence |
 | 1. Design | User flows, screen wireframes, engine contract, HLD/LLD | Documented contracts and reviewed failure cases |
-| 2. Thin vertical slice | Auth, idea creation, streaming chat, persistence, resume | End-to-end message flow passes duplicate/recovery/ownership tests |
+| 2. Thin vertical slice | Auth, idea creation, status-only SSE, persisted chat and resume | End-to-end message flow passes duplicate, recovery and ownership tests |
 | 3. Thinking memory | Strategy rules, memory proposals, correction/revision | Curated dialogue tests and memory integrity tests pass |
-| 4. Ground & act | Targeted research, evidence cards, assumption and experiment loop | Evidence validity and reflection workflow validated |
+| 4. Ground & act | Bounded research, evidence cards and the complete founder-validation loop | Evidence, explicit decisions and durable return verified for the internal MVP |
 | 5. Export and hardening | Reviewed Snapshot PDF, observability, cost/security tests | Approved-preview equality; no critical regressions |
 | 6. Pilot | Small real-user beta | Document actual qualitative learning, usefulness and outstanding failures |
 
@@ -424,3 +424,13 @@ This is iterative, not waterfall. Revisit flows/contracts after observed user se
 ## Phase 2D security/privacy closure proposal
 
 Existing scope, requirements and acceptance IDs remain unchanged. [Retention/deletion design](../lld/04-integration-review/state-machines.md#privacy-and-retention-policy), [memory/snapshot contracts](../lld/02-api-security/api-contracts.md#13-final-memory-contract-approved-product-policy-technical-validation-pending) and [approval register](../lld/04-integration-review/decision-log.md) now specify reviewable behavior for FR-005/025/040 and immutable snapshots. The owner explicitly approved active retention until deletion with a proposed maximum 30-day active-system purge target, fresh account-deletion authentication/immediate gating/recoverable cleanup, empty-account recreation, future-context memory exclusion with historical/in-flight handling, and immutable/versioned snapshots with reasonable PDF bounds (P2D-P01–P05). Other retention settings, backup/provider capabilities and account-export format proposals remain separate; no runtime correctness or approval date is asserted. Documentation sign-off is separate from Prisma/PostgreSQL/provider execution evidence.
+
+## Approved R&D product scope and journey (D01–D09)
+
+Founder’s Lens serves committed aspiring and pre-product founders, starting in India. Permit rough exploration and provisional titles in explicitly created private idea workspaces. Authenticate before AI. Think is primary, with My Idea, My Learning and an optional accessible context drawer. Use authorized reads for direct links and reload.
+
+One adaptive mentor uses the six approved strategies and prioritizes founder intent. Show knowledge, assumptions, evidence, experiments, observations, learning, decisions and uncertainty from authoritative records. Exclude business-success probabilities, stored progress scores, stage gates and cross-idea memory. Proactive research starts Off. Explicit conversation consent governs new automatic work. Bounded manual requests remain possible at Off.
+
+The focused internal MVP delivers the complete validation loop and durable return. M09 reviewed Snapshot PDF follows. Keep portability, deletion and release gates. Status-only SSE and GET recovery work in the accepted core. Schedule assistant-content fragments with controlled provider integration. Treat comparative usefulness, strategy quality, research support and willingness to pay as hypotheses. See [SRS requirements](SRS.md).
+
+[Controlled approval and fingerprints](../planning/rd-01-05-controlled-amendment-activation.json)

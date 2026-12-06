@@ -362,3 +362,9 @@ Current disposition: [4D](frontend-integration-review.md) owns decisions, discre
 ---
 
 **Review status:** v0.5, `FL-P4-0.5-approved` — Approved, Documentation Only under FE4D-A08. API§21/physical§18 and current4D close the approved mapping design. An experiment name never becomes its hypothesis: create3 requires that separate reviewed claim; fresh legacy create receives explicit rejection/upgrade guidance. Learning evidence is captured atomically, with historical unknown distinct from explicit empty. Earlier preparation/handoff recommendations are historical or deferred implementation checks; no code, runtime proof or next-phase authorization is implied.
+
+## Approved first-use and workspace journey
+
+Draft a rough question, authenticate, explicitly create or select a private idea with an optional provisional title, confirm the owned conversation and submit. Think is primary. My Idea and My Learning derive evidence and uncertainty from authoritative records. Context drawer is optional and accessible. Route entry, reload and recovery use authorized reads. Preserve mobile, keyboard and free stage navigation. See [SRS requirements](../../requirements/SRS.md).
+
+[Controlled approval and fingerprints](../../planning/rd-01-05-controlled-amendment-activation.json)
