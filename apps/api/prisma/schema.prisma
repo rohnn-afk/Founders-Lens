@@ -102,6 +102,7 @@ enum ResearchStatus {
   CANCELLED
 }
 enum EvidenceOrigin {
+  SYNTHETIC
   EXTERNAL_SOURCE
   USER_REPORT
   MODEL_INFERENCE
@@ -426,6 +427,7 @@ model ResearchJob {
   completedAt    DateTime? @db.Timestamptz(3)
   errorCode      String? @db.VarChar(80)
   evidence       EvidenceRecord[]
+  providerInvocation ResearchProviderInvocation?
   createdAt      DateTime @default(now()) @db.Timestamptz(3)
   @@unique([ideaId, dedupeKey])
   @@unique([id, ideaId])
@@ -435,6 +437,16 @@ model ResearchJob {
   lastHeartbeatAt DateTime? @db.Timestamptz(3)
   deadlineAt     DateTime @db.Timestamptz(3)
   executionAttempts Int @default(0)
+  leaseClaimant  String? @db.VarChar(63)
+}
+
+model ResearchProviderInvocation {
+  researchJobId String @id @db.Uuid
+  researchJob   ResearchJob @relation(fields: [researchJobId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  leaseEpoch    Int
+  authorizedAt  DateTime @default(dbgenerated("clock_timestamp()")) @db.Timestamptz(3)
+  measuredUnits Int? @db.SmallInt
+  observedAt    DateTime? @db.Timestamptz(3)
 }
 
 model EvidenceRecord {

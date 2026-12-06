@@ -547,6 +547,60 @@ async function until(check) {
   throw new Error('Timed out waiting for isolated integration state');
 }
 
+async function verifyResearchInvocationBoundary(admin, password, account, idea) {
+  const job = randomUUID();
+  const { rows: [binding] } = await admin.query(`SELECT system_identifier::text || ':' || d.oid::text AS target,
+    clock_timestamp() + interval '30 seconds' AS clearance FROM pg_control_system(), pg_database d
+    WHERE d.datname = current_database()`);
+  await admin.query(`INSERT INTO public."ResearchJob"
+    (id,"ideaId",query,"dedupeKey",budget,status,"leaseEpoch","leaseClaimant","leaseUntil","deadlineAt")
+    VALUES ($1,$2,'Synthetic test','fixture','{}','RUNNING',1,'fixture-claimant',
+      clock_timestamp()+interval '30 seconds',clock_timestamp()+interval '30 seconds')`, [job, idea]);
+  const worker = new Pool({ host: '127.0.0.1', port: 55439, database, user: 'fl_research_worker', password,
+    max: 2, connectionTimeoutMillis: 1000, statement_timeout: 5000 });
+  const args = [account, idea, job, 'fixture-claimant', 1, binding.target, binding.clearance];
+  const authorize = 'SELECT m07_research.authorize_invocation($1,$2,$3,$4,$5,$6,$7) AS accepted';
+  const observe = 'SELECT m07_research.observe_usage($1,$2,$3,$4,$5,$6,$7,$8) AS accepted';
+  try {
+    assert.equal((await worker.query(authorize, args)).rows[0].accepted, false);
+    await admin.query(`INSERT INTO public."UsageLedger"
+      (id,"accountId","operationType",provider,"reservationId","reservedUnits","measuredUnits",unit,"reconciliationKey")
+      VALUES ($1,$2,'RESEARCH','synthetic-search-v1',$3,1,0,'SEARCH',$4)`,
+    [randomUUID(), account, job, 'research-v1:' + job]);
+    assert.equal((await worker.query(authorize, [...args.slice(0, 6), new Date(0)])).rows[0].accepted, false);
+    const first = await worker.connect();
+    const second = await worker.connect();
+    try {
+      const { rows: [backend] } = await second.query('SELECT pg_backend_pid() AS pid');
+      await first.query('BEGIN');
+      assert.equal((await first.query(authorize, args)).rows[0].accepted, true);
+      const competing = second.query(authorize, args).then(result => result.rows[0].accepted, error => error);
+      try {
+        await until(async () => (await admin.query('SELECT cardinality(pg_blocking_pids($1)) AS count',
+          [backend.pid])).rows[0].count > 0);
+        await first.query('COMMIT');
+        assert.equal(await competing, false);
+      } finally {
+        await first.query('ROLLBACK');
+        await competing;
+      }
+    } finally {
+      second.release();
+      first.release();
+    }
+    await assert.rejects(worker.query('DELETE FROM public."ResearchProviderInvocation"'), { code: '42501' });
+    await assert.rejects(worker.query('UPDATE public."ResearchProviderInvocation" SET "measuredUnits"=1'), { code: '42501' });
+    assert.equal((await worker.query(observe, [...args, 1])).rows[0].accepted, true);
+    assert.equal((await worker.query(observe, [...args, 1])).rows[0].accepted, true);
+    assert.equal((await worker.query(observe, [...args, 0])).rows[0].accepted, false);
+    const { rows: [receipt] } = await admin.query(`SELECT "measuredUnits", "observedAt">="authorizedAt" AS ordered
+      FROM public."ResearchProviderInvocation" WHERE "researchJobId"=$1`, [job]);
+    assert.deepEqual(receipt, { measuredUnits: 1, ordered: true });
+  } finally {
+    await worker.end();
+  }
+}
+
 async function postgres(id, run, credentials) {
   const migration = await readFile('apps/api/prisma/migrations/0001_approved_baseline/migration.sql');
   assert.equal(createHash('sha256').update(migration).digest('hex'), checksum);
@@ -630,7 +684,10 @@ async function postgres(id, run, credentials) {
         VALUES ($1,$2,now(),4)`, [inheritedConsent, consentIdea]);
       await admin.query(`INSERT INTO public."Conversation" (id,"ideaId","updatedAt","metadataVersion","proactiveResearch")
         VALUES ($1,$2,now(),4,false)`, [existingOptOut, consentIdea]);
+      await admin.query('COMMIT');
       await admin.query(await readFile('apps/api/prisma/migrations/0007_m07_research_consent/migration.sql', 'utf8'));
+      await admin.query(await readFile('apps/api/prisma/migrations/0008_m07_research_provider_invocation/migration.sql', 'utf8'));
+      await admin.query('BEGIN');
       await admin.query(`INSERT INTO public."Conversation" (id,"ideaId","updatedAt") VALUES ($1,$2,now())`,
         [freshConversation, consentIdea]);
       const { rows: consentRows } = await admin.query(`SELECT id,"proactiveResearch","metadataVersion"
@@ -641,6 +698,12 @@ async function postgres(id, run, credentials) {
         { id: inheritedConsent, proactiveResearch: false, metadataVersion: 5 }
       ]);
       await admin.query('COMMIT');
+      if (!browserMode) {
+        await admin.query(`CREATE ROLE fl_research_worker LOGIN NOINHERIT PASSWORD '${credentials.researchWorker}';
+          GRANT CONNECT ON DATABASE ${database} TO fl_research_worker`);
+        await admin.query(await readFile('scripts/database/local-research-invocation-grants.sql', 'utf8'));
+        await verifyResearchInvocationBoundary(admin, credentials.researchWorker, consentAccount, consentIdea);
+      }
     } catch (error) {
       await admin.query('ROLLBACK');
       throw error;
@@ -2329,7 +2392,7 @@ test('isolated HTTP submission through outbox, BullMQ and the fake generation wo
   const network = 'm05-e2e-' + run;
   const credentials = Object.fromEntries([...Object.keys(roles), 'bootstrap', 'redis', 'context', 'contextVerifier',
     'authorityAdmin', 'authorityReader', 'authorityWriter', 'memoryReview', 'standaloneSubmit', 'standaloneDispatch',
-    'standaloneWorker'].map(name => [name, secret()]));
+    'standaloneWorker', 'researchWorker'].map(name => [name, secret()]));
   const redisUrl = new URL('redis://:' + credentials.redis + '@127.0.0.1:56382/0');
   const pools = {}, containers = [];
   let networkId, redis, queue, consumer, prisma, submissionPrisma, memoryPrisma, server;

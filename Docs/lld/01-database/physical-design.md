@@ -80,6 +80,7 @@ Read the full implementation columns and relation mappings in [`schema/schema.pr
 | Experiment | id UUID | (id, ideaId) UNIQUE; ideaId + status | User-accepted status, optimistic version |
 | Learning | id UUID | ideaId + createdAt | Approved founder interpretation |
 | ResearchJob | id UUID | (ideaId, dedupeKey) UNIQUE | Durable budget/state |
+| ResearchProviderInvocation | researchJobId UUID | One authorization per research job | Research execution routines own authorization and measured usage. The approved research-job purge cascades to this content-free record. |
 | EvidenceRecord | id UUID | (ideaId, dedupeFingerprint) UNIQUE | One private finding with provenance |
 | AssumptionEvidence | (assumptionId, evidenceId) | evidenceId index | Composite idea-scoped FKs |
 | DocumentSnapshot | id UUID | (ideaId, version) UNIQUE | DRAFT/REVIEWING/APPROVED |
