@@ -161,6 +161,7 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
     child(process.execPath, [next, 'start', '--hostname', '127.0.0.1', '--port', String(nextPort)], web);
     let loseSubmission = true, pauseStatus = false, archived = false, deny = false, dispatchFailure;
     let nextGeneration, first = memoryReviewCase?.conversation;
+    let memoryListReads = 0;
     const observedStreams = new Set();
     const ideaPath = '/ideas/' + idea;
     const assistantText = 'Identify the assumption that would change your decision.';
@@ -229,6 +230,7 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
           (correlation && method === 'GET') || regeneration || memoryList || memoryDecision) ||
           [...target.searchParams.keys()].some(key => !messages || method !== 'GET' || key !== 'cursor')) return json(res, 404, {});
         if (deny) return json(res, 404, { error: { code: 'NOT_FOUND' } });
+        if (memoryList) memoryListReads++;
         if (pauseStatus && generationRead) {
           res.setHeader('Retry-After', '90');
           return json(res, 429, { error: { code: 'RATE_LIMITED' } });
@@ -333,9 +335,14 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       await text('Source conversation');
       await press('Approve');
       await text('Memory approved.');
+      const targetGone = 'Boolean(document.querySelector("[aria-label=\\"Memory review\\"]")) && ' +
+        '!document.body.innerText.includes(' + JSON.stringify(memoryReviewCase.text) + ')';
+      await browserWait(() => evaluate(targetGone), 'completed proposal leaves the pending list');
+      const readsBeforeReload = memoryListReads;
       await cdp('Page.reload');
-      await text('No pending memory proposals.');
-      assert.equal(await evaluate('document.body.innerText.includes(' + JSON.stringify(memoryReviewCase.text) + ')'), false);
+      await browserWait(() => memoryListReads > readsBeforeReload, 'fresh proposal GET after reload');
+      await text(memoryReviewCase.remainingText);
+      assert.equal(await evaluate(targetGone), true);
       return;
     }
     await cdp('Page.navigate', { url: origin + '/app/ideas/' + idea + '/think' });
@@ -467,6 +474,7 @@ async function postgres(id, run, credentials) {
         await admin.query(`CREATE ROLE fl_memory_review LOGIN NOINHERIT PASSWORD '${credentials.memoryReview}'`);
         await admin.query(await readFile('scripts/database/local-memory-review-grants.sql', 'utf8'));
         await admin.query(`GRANT INSERT ("targetMemoryId","expectedMemoryVersion") ON public."MemoryProposal" TO ${roles.fixture}`);
+        await admin.query(`GRANT UPDATE (status) ON public."Conversation" TO ${roles.fixture}`);
         await admin.query((await readFile('apps/api/prisma/migrations/0002_p9_context/migration.sql')).toString());
         await admin.query((await readFile('apps/api/prisma/migrations/0003_p9_provider_receipt/migration.sql')).toString());
         await admin.query((await readFile('apps/api/prisma/migrations/0004_m06_selected_context/migration.sql')).toString());
@@ -645,7 +653,14 @@ async function independentAuthority(credentials, primary, reader, admin) {
     return JSON.stringify({ payload: bytes.toString('base64url'),
       signature: sign(null, bytes, keys.privateKey).toString('base64url') });
   }
-  return { ledger, signed, async retained(versions) {
+  return { ledger, signed, async suppressIdea(scope) {
+    const writer = new Pool({ host: '127.0.0.1', port: 55440, database: 'suppression_proof',
+      user: 'ledger_writer', password: credentials.authorityWriter });
+    try {
+      await createSuppressionLedger(writer, { epoch, integrityKey, subjectVersions, challengeNamespace: namespace })
+        .admit({ scope, operationId: randomUUID(), fingerprint: secret(), policyVersion: 'synthetic-memory-review' });
+    } finally { await writer.end(); }
+  }, async retained(versions) {
     await admin.query('UPDATE authority.coverage SET subject_versions=$1,integrity=$2', [versions, seal(versions)]);
   }, env: { FL_P6_AUTHORITY_EPOCH: epoch, FL_P6_AUTHORITY_NAMESPACE: namespace,
     FL_P6_INTEGRITY_KEY: integrityKey.toString('hex'),
@@ -1813,6 +1828,8 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
     };
     const firstProposal = await seed();
     const hiddenSource = await seed({ source: null });
+    const { rows: [otherSource] } = await fixture.query('SELECT id FROM "Message" WHERE "conversationId"=$1 AND role=\'USER\' LIMIT 1', [second]);
+    const archivedSource = await seed({ source: otherSource.id });
     const foreignProposal = await seed({ source: null, ideaId: foreignIdea });
     const requestReview = async (path, expected, { action, key, match, body } = {}) => {
       const response = await fetch(url + path, {
@@ -1837,6 +1854,14 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
     assert.deepEqual(all.items.find(item => item.id === firstProposal).source,
       { availability: 'AVAILABLE', messageId: followUp.messageId, conversationId: first, messageRole: 'USER' });
     assert.equal(all.items.some(item => item.id === foreignProposal), false);
+    await fixture.query('UPDATE "Conversation" SET status=\'ARCHIVED\' WHERE id=$1', [second]);
+    try {
+      const { items } = await requestReview(listPath, 200);
+      assert.deepEqual(items.find(item => item.id === archivedSource).source,
+        { availability: 'UNAVAILABLE', messageId: null, conversationId: null, messageRole: null });
+      await requestReview('/memory-proposals/' + archivedSource + '/accept', 409,
+        { action: 'accept', key: randomUUID(), match: '"v1"' });
+    } finally { await fixture.query('UPDATE "Conversation" SET status=\'ACTIVE\' WHERE id=$1', [second]); }
     await requestReview('/ideas/' + foreignIdea + '/memory-proposals', 404);
     await requestReview(listPath + '?projectionVersion=2', 400);
     await requestReview(listPath + '?cursor=' + encodeURIComponent(page.page.nextCursor + 'x'), 400);
@@ -1845,9 +1870,18 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
     await requestReview(path(firstProposal, 'accept'), 428, { action: 'accept', key: randomUUID() });
     await requestReview(path(hiddenSource, 'accept'), 409, accept);
     await requestReview(path(foreignProposal, 'accept'), 404, accept);
+    const recordedRows = () => Promise.all([
+      pool.query('SELECT id FROM "ConfirmedMemory" WHERE "ideaId"=$1 ORDER BY id', [idea]),
+      pool.query(`SELECT r.id FROM "MemoryRevision" r JOIN "ConfirmedMemory" m ON m.id=r."memoryId"
+        WHERE m."ideaId"=$1 ORDER BY r.id`, [idea]),
+      pool.query(`SELECT key FROM "IdempotencyRecord" WHERE "accountId"=$1 AND "operationType"='memory-review'
+        ORDER BY key`, [account])
+    ]).then(results => results.map(result => result.rows));
+    const beforeRollback = await recordedRows();
     await assert.rejects(review.decide(principal, firstProposal, { ...accept, key: 'x'.repeat(129) }),
       { code: 'DEPENDENCY_UNAVAILABLE' });
     assert.equal(await epoch(), before);
+    assert.deepEqual(await recordedRows(), beforeRollback);
     assert.ok((await requestReview(listPath, 200)).items.some(item => item.id === firstProposal));
 
     // Both requests enter the database while the fixture pre-holds the idea lock.
@@ -1936,13 +1970,21 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
     assert.equal(projection.memory[0].version, update.version);
 
     await requestReview(path(staleTarget, 'dismiss'), 200, dismiss);
+    await requestReview(path(archivedSource, 'dismiss'), 200, { ...dismiss, key: randomUUID() });
     if (process.env.CI === 'true') {
+      const pendingBeforeBrowser = (await requestReview(listPath, 200)).items;
+      assert.ok(pendingBeforeBrowser.length);
       const browserProposal = await seed();
       await browserJourney({ account, idea, url, token: fixtureToken, allowed, memoryReviewCase: {
-        proposal: browserProposal, conversation: first, text: 'Synthetic proposal awaiting review'
+        proposal: browserProposal, conversation: first, text: 'Synthetic proposal awaiting review',
+        remainingText: pendingBeforeBrowser[0].proposedText
       } });
-      assert.equal((await requestReview(listPath, 200)).items.length, 0);
+      assert.deepEqual((await requestReview(listPath, 200)).items, pendingBeforeBrowser);
     }
+    await trusted.suppressIdea({ kind: 'IDEA', instanceId: instance, accountId: account, ideaId: idea });
+    const suppressed = await requestReview(path(firstProposal, 'accept'), 503, replay);
+    assert.deepEqual(Object.keys(suppressed), ['error']);
+    assert.equal(suppressed.error.code, 'DEPENDENCY_UNAVAILABLE');
   });
 }
 
