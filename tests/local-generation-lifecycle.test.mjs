@@ -162,6 +162,8 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
     let loseSubmission = true, pauseStatus = false, archived = false, deny = false, dispatchFailure;
     let nextGeneration, first = memoryReviewCase?.conversation;
     let memoryListReads = 0;
+    let browserMemoryId;
+    const browserCorrection = 'Confirmed through browser correction';
     const observedStreams = new Set();
     const ideaPath = '/ideas/' + idea;
     const assistantText = 'Identify the assumption that would change your decision.';
@@ -224,10 +226,13 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
         const create = collection && !first && method === 'POST';
         const workspaceRead = method === 'GET' && (path === ideaPath || collection || (first && path === conversationPath));
         const memoryList = memoryReviewCase && method === 'GET' && path === ideaPath + '/memory-proposals';
+        const approvedMemories = memoryReviewCase && method === 'GET' && path === ideaPath + '/memory';
+        const memoryHistory = browserMemoryId && method === 'GET' && path === '/memory/' + browserMemoryId + '/revisions';
+        const memoryChange = browserMemoryId && method === 'PATCH' && path === '/memory/' + browserMemoryId;
         const memoryDecision = memoryReviewCase && method === 'POST' &&
           path === '/memory-proposals/' + memoryReviewCase.proposal + '/accept';
         if (!(workspaceRead || create || generationRead || cancellation || (messages && ['GET', 'POST'].includes(method)) ||
-          (correlation && method === 'GET') || regeneration || memoryList || memoryDecision) ||
+          (correlation && method === 'GET') || regeneration || memoryList || memoryDecision || approvedMemories || memoryHistory || memoryChange) ||
           [...target.searchParams.keys()].some(key => !messages || method !== 'GET' || key !== 'cursor')) return json(res, 404, {});
         if (deny) return json(res, 404, { error: { code: 'NOT_FOUND' } });
         if (memoryList) memoryListReads++;
@@ -243,13 +248,17 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
           chunks.push(chunk);
         }
         if (memoryDecision && Buffer.concat(chunks).toString() !== '{}') return json(res, 400, {});
+        if (memoryChange && ![JSON.stringify({ text: browserCorrection }), '{"status":"REMOVED"}'].includes(Buffer.concat(chunks).toString())) {
+          return json(res, 400, {});
+        }
         const reply = await fetch(url + path + target.search, { method,
           headers: { Authorization: 'Bearer ' + token,
             ...(req.headers['idempotency-key'] && { 'Idempotency-Key': req.headers['idempotency-key'] }),
-            ...(memoryDecision && { 'If-Match': req.headers['if-match'] }),
+            ...((memoryDecision || memoryChange) && { 'If-Match': req.headers['if-match'] }),
             ...(length && { 'Content-Type': 'application/json' }) },
           body: length ? Buffer.concat(chunks) : undefined, redirect: 'error' });
         const data = await reply.json();
+        if (memoryDecision && reply.status === 200) browserMemoryId = data.id;
         if (create && reply.status === 201) {
           assert.equal(data.ideaId, idea);
           first = data.id;
@@ -335,14 +344,38 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       await text('Source conversation');
       await press('Approve');
       await text('Memory approved.');
-      const targetGone = 'Boolean(document.querySelector("[aria-label=\\"Memory review\\"]")) && ' +
-        '!document.body.innerText.includes(' + JSON.stringify(memoryReviewCase.text) + ')';
+      const targetGone = `(() => {
+        const proposals = document.querySelector('[aria-label="Memory review"]');
+        return proposals && !proposals.innerText.includes(${JSON.stringify(memoryReviewCase.text)});
+      })()`;
       await browserWait(() => evaluate(targetGone), 'completed proposal leaves the pending list');
       const readsBeforeReload = memoryListReads;
       await cdp('Page.reload');
       await browserWait(() => memoryListReads > readsBeforeReload, 'fresh proposal GET after reload');
       await text(memoryReviewCase.remainingText);
       assert.equal(await evaluate(targetGone), true);
+      await text(memoryReviewCase.text);
+      await press('Correct memory');
+      await evaluate(`(() => {
+        const field = document.querySelector('[aria-label="Approved memory"] textarea');
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, ${JSON.stringify(browserCorrection)});
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      await press('Save correction');
+      await text('Memory correction saved.');
+      await text(browserCorrection);
+      await press('View revisions');
+      await text('Founder correction');
+      await press('Close revisions');
+      await press('Remove memory');
+      await press('Confirm removal');
+      await text('Removed from approved memory.');
+      await cdp('Page.reload');
+      await text('Approved memory');
+      await browserWait(() => evaluate(`(() => {
+        const active = document.querySelector('[aria-label="Approved memory"]');
+        return active?.querySelector('article') && !active.innerText.includes(${JSON.stringify(browserCorrection)});
+      })()`), 'removed correction stays outside active memory after reload');
       return;
     }
     await cdp('Page.navigate', { url: origin + '/app/ideas/' + idea + '/think' });
@@ -472,13 +505,19 @@ async function postgres(id, run, credentials) {
       }
       if (!browserMode) {
         await admin.query(`CREATE ROLE fl_memory_review LOGIN NOINHERIT PASSWORD '${credentials.memoryReview}'`);
-        await admin.query(await readFile('scripts/database/local-memory-review-grants.sql', 'utf8'));
         await admin.query(`GRANT INSERT ("targetMemoryId","expectedMemoryVersion") ON public."MemoryProposal" TO ${roles.fixture}`);
         await admin.query(`GRANT UPDATE (status) ON public."Conversation" TO ${roles.fixture}`);
         await admin.query((await readFile('apps/api/prisma/migrations/0002_p9_context/migration.sql')).toString());
         await admin.query((await readFile('apps/api/prisma/migrations/0003_p9_provider_receipt/migration.sql')).toString());
         await admin.query((await readFile('apps/api/prisma/migrations/0004_m06_selected_context/migration.sql')).toString());
         await admin.query((await readFile('apps/api/prisma/migrations/0005_m06_approved_memory/migration.sql')).toString());
+        const { rows: [readerBefore] } = await admin.query(`SELECT oid FROM pg_proc
+          WHERE oid='p9_context.read_with_approved_memory(uuid,integer,integer)'::regprocedure`);
+        await admin.query(await readFile('apps/api/prisma/migrations/0006_m07_memory_lifecycle/migration.sql', 'utf8'));
+        const { rows: [readerAfter] } = await admin.query(`SELECT oid FROM pg_proc
+          WHERE oid='p9_context.read_with_approved_memory(uuid,integer,integer)'::regprocedure`);
+        assert.deepEqual(readerBefore, readerAfter);
+        await admin.query(await readFile('scripts/database/local-memory-review-grants.sql', 'utf8'));
         await admin.query(`CREATE ROLE fl_p9_context LOGIN NOINHERIT PASSWORD '${credentials.context}';
           CREATE ROLE fl_p9_context_verifier LOGIN NOINHERIT PASSWORD '${credentials.contextVerifier}';
           CREATE ROLE fl_p9_submit LOGIN NOINHERIT PASSWORD '${credentials.standaloneSubmit}';
@@ -498,7 +537,8 @@ async function postgres(id, run, credentials) {
           GRANT SELECT ("contextEpoch") ON public."Idea" TO ${roles.fixture};
           GRANT UPDATE ("contextEpoch") ON public."Idea" TO ${roles.fixture};
           GRANT UPDATE ("reservedUnits","reservationId","accountId") ON public."UsageLedger" TO ${roles.fixture};
-          GRANT SELECT (id,"ideaId",status,"currentVersion"), UPDATE (status,"currentVersion","currentContent","updatedAt")
+          GRANT SELECT (id,"ideaId",status,"currentVersion"), INSERT ("currentVersion"),
+            UPDATE (status,"currentVersion","currentContent","updatedAt")
             ON public."ConfirmedMemory" TO ${roles.fixture};
           GRANT INSERT (id,"ideaId","sourceMessageId","resultMemoryId",kind,candidate,status,"reviewedById","reviewedAt")
             ON public."MemoryProposal" TO ${roles.fixture};
@@ -599,13 +639,14 @@ async function verifyContextProjection(credentials, attempt, lease, epoch, selec
       return projection;
     }
     assert.ok(projection?.current.text);
-    assert.deepEqual(projection.memory.map(item => item.id), approvedMemory ? [approvedMemory] : []);
-    if (approvedMemory) {
+    const expected = Array.isArray(approvedMemory) ? approvedMemory : approvedMemory ? [approvedMemory] : [];
+    assert.deepEqual(projection.memory.map(item => item.id), expected);
+    if (expected.length) {
       const { rows: [stored] } = await issuer.query(`SELECT "orchestrationMetadata"->'memoryLineage' AS lineage
         FROM public."GenerationAttempt" WHERE id=$1`, [attempt]);
       assert.equal(stored.lineage.length, 1);
       assert.deepEqual(Object.keys(stored.lineage[0]).sort(), ['memoryId', 'proposalId', 'revisionId', 'sourceMessageId', 'version']);
-      assert.equal(stored.lineage[0].memoryId, approvedMemory);
+      assert.equal(stored.lineage[0].memoryId, expected[0]);
     }
     assert.ok(projection.previous.length <= 3);
     if (selectedOutput) assert.deepEqual(projection.previous.map(turn => turn.assistant?.id), [selectedOutput]);
@@ -1812,7 +1853,6 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
       'DELETE FROM "GenerationProviderReceipt" WHERE false',
       'DELETE FROM "OutboxEvent" WHERE false',
       'INSERT INTO "MemoryProposal" DEFAULT VALUES',
-      'UPDATE "ConfirmedMemory" SET status=\'REMOVED\' WHERE false',
       'UPDATE "MemoryRevision" SET content=\'{}\' WHERE false',
       'DELETE FROM "MemoryRevision" WHERE false'
     ]) await assert.rejects(pool.query(sql), { code: '42501' });
@@ -1836,9 +1876,9 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
     const { rows: [otherSource] } = await fixture.query('SELECT id FROM "Message" WHERE "conversationId"=$1 AND role=\'USER\' LIMIT 1', [second]);
     const archivedSource = await seed({ source: otherSource.id });
     const foreignProposal = await seed({ source: null, ideaId: foreignIdea });
-    const requestReview = async (path, expected, { action, key, match, body } = {}) => {
+    const requestReview = async (path, expected, { action, key, match, body, method } = {}) => {
       const response = await fetch(url + path, {
-        method: action ? 'POST' : 'GET',
+        method: method ?? (action ? 'POST' : 'GET'),
         headers: { Authorization: 'Bearer ' + fixtureToken, ...(key && { 'Idempotency-Key': key }),
           ...(match && { 'If-Match': match }), ...(body && { 'Content-Type': 'application/json' }) },
         ...(body && { body: JSON.stringify(body) }), signal: AbortSignal.timeout(6000)
@@ -1986,6 +2026,148 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
       } });
       assert.deepEqual((await requestReview(listPath, 200)).items, pendingBeforeBrowser);
     }
+    await testContext.test('IMP7B-23: correction lineage, version races, removal and generation fencing', async () => {
+      const id = accepted.id;
+      const memoryPath = '/memory/' + id;
+      const historyPath = memoryPath + '/revisions';
+      const activePath = '/ideas/' + idea + '/memory';
+      const current = async () => (await requestReview(activePath, 200)).items.find(row => row.id === id);
+      const revisionPage = () => requestReview(historyPath, 200);
+      const nextAttempt = async () => {
+        const { body } = await commands.command(principal, { kind: 'regenerate', key: randomUUID(),
+          target: first, triggerMessageId: followUp.messageId });
+        const scope = await work.scope(body.id);
+        const lease = await work.claim(scope, false, Date.now() + 2000);
+        return { scope, lease };
+      };
+      assert.equal((await cancel(scope.id)).status, 'CANCEL_REQUESTED');
+      await expireLease(scope.id);
+      await work.claim(await work.scope(scope.id), true, Date.now() + 2000);
+      const held = await nextAttempt();
+      const cutoff = () => Date.now() + 2000;
+      assert.ok(await work.readContext(held.scope, held.lease.epoch, cutoff()));
+      const initial = await current();
+      assert.equal(initial.version, 2);
+      assert.equal(initial.provenance.source.availability, 'AVAILABLE');
+      const firstPage = await requestReview(historyPath + '?limit=1', 200);
+      assert.equal(firstPage.items[0].version, 2);
+      assert.equal((await requestReview(historyPath + '?limit=1&cursor=' +
+        encodeURIComponent(firstPage.page.nextCursor), 200)).items[0].version, 1);
+      await requestReview('/memory/' + randomUUID() + '/revisions', 404);
+      const foreignMemory = await seedMemory(foreignIdea, 'Synthetic isolated foreign memory', 'ACTIVE', foreign);
+      await requestReview('/memory/' + foreignMemory + '/revisions', 404);
+
+      const staleProposal = await seed({ target: id, version: 2 });
+      const lock = await fixture.connect();
+      const waiting = async count => (await pool.query(`SELECT count(*)::int AS waiting FROM pg_stat_activity
+        WHERE usename=current_user AND cardinality(pg_blocking_pids(pid))>0`)).rows[0].waiting === count;
+      let racing;
+      try {
+        await lock.query('BEGIN');
+        await lock.query('SELECT id FROM "Idea" WHERE id=$1 FOR UPDATE', [idea]);
+        const firstWrite = review.patch(principal, id, '"v2"', { text: 'First founder correction' });
+        void firstWrite.catch(() => {});
+        await until(() => waiting(1));
+        racing = Promise.allSettled([firstWrite, review.patch(principal, id, '"v2"', { text: 'Stale parallel correction' }),
+          review.decide(principal, staleProposal, { ...accept, key: randomUUID() })]);
+        await until(() => waiting(3));
+      } finally {
+        await lock.query('ROLLBACK');
+        lock.release();
+      }
+      const [winner, staleEdit, staleApproval] = await racing;
+      assert.equal(winner.value.version, 3);
+      assert.equal(staleEdit.reason.status, 412);
+      assert.equal(staleApproval.reason.code, 'TARGET_VERSION_CHANGED');
+      assert.equal(await epoch(), held.scope.contextEpoch + 1);
+      assert.equal((await current()).text, 'First founder correction');
+      assert.equal((await revisionPage()).items[0].provenance.origin, 'FOUNDER_CORRECTION');
+      assert.deepEqual(await requestReview(path(firstProposal, 'accept'), 200, replay), accepted);
+      assert.equal(await epoch(), held.scope.contextEpoch + 1);
+      assert.notEqual(await work.markInvocation(held.scope, held.lease.epoch, cutoff()), true);
+      const rebuilt = await work.refreshContext(held.scope, held.lease.epoch, cutoff());
+      assert.equal(rebuilt.contextEpoch, held.scope.contextEpoch + 1);
+      const corrected = await verifyContextProjection(credentials, rebuilt.id, held.lease.epoch, rebuilt.contextEpoch, undefined, id);
+      assert.equal(corrected.memory[0].text, 'First founder correction');
+      const { rows: [root] } = await pool.query('SELECT id FROM "MemoryRevision" WHERE "memoryId"=$1 AND version=2', [id]);
+      const { rows: [direct] } = await pool.query('SELECT provenance, reason FROM "MemoryRevision" WHERE "memoryId"=$1 AND version=3', [id]);
+      assert.deepEqual(direct, { provenance: { origin: 'FOUNDER_CORRECTION', previousRevisionId: root.id,
+        rootRevisionId: root.id }, reason: 'FOUNDER_CORRECTED' });
+      assert.equal(await work.markInvocation(rebuilt, held.lease.epoch, cutoff()), true);
+      assert.equal(await work.recordUsage(rebuilt, held.lease.epoch), true);
+      const repeated = await requestReview(memoryPath, 200, { method: 'PATCH', match: '"v3"', body: { text: 'Second founder correction' } });
+      assert.equal(repeated.version, 4);
+      await work.finish(rebuilt, held.lease.epoch, { id: randomUUID(), text: 'Stale output' }, cutoff());
+      assert.deepEqual((await status(rebuilt.id)).error, { code: 'CONTEXT_CHANGED', retryable: false });
+      assert.equal((await status(rebuilt.id)).selected, false);
+      assert.deepEqual(await ledger(rebuilt.id), { reservationState: 'SETTLED', measuredUnits: '1.00000' });
+
+      const corrupt = randomUUID(), corruptText = { text: 'Synthetic invalid lineage' };
+      await fixture.query(`INSERT INTO "ConfirmedMemory" (id,"ideaId",kind,"currentVersion","currentContent","updatedAt")
+        VALUES ($1,$2,'FACT',2,$3,now())`, [corrupt, idea, corruptText]);
+      await fixture.query(`INSERT INTO "MemoryRevision" (id,"memoryId",version,content,"actorId",provenance)
+        VALUES ($1,$2,2,$3,$4,$5)`, [randomUUID(), corrupt, corruptText, account,
+        { origin: 'FOUNDER_CORRECTION', previousRevisionId: root.id, rootRevisionId: root.id }]);
+      await requestReview('/memory/' + corrupt, 409, { method: 'PATCH', match: '"v2"', body: { text: 'No false lineage' } });
+      const repeatedAttempt = await nextAttempt();
+      const repeatedProjection = await verifyContextProjection(credentials, repeatedAttempt.scope.id,
+        repeatedAttempt.lease.epoch, repeatedAttempt.scope.contextEpoch, undefined, id);
+      assert.equal(repeatedProjection.memory[0].text, 'Second founder correction');
+
+      const pendingTarget = await seed({ target: id, version: 4 });
+      const beforeRemoval = await epoch();
+      await fixture.query('UPDATE "Idea" SET "contextEpoch"=2147483647 WHERE id=$1', [idea]);
+      try {
+        await requestReview(memoryPath, 503, { method: 'PATCH', match: '"v4"', body: { status: 'REMOVED' } });
+        assert.equal((await current()).version, 4);
+        assert.equal((await revisionPage()).items.length, 4);
+        assert.ok((await requestReview(listPath, 200)).items.some(item => item.id === pendingTarget && item.version === 1));
+      } finally { await fixture.query('UPDATE "Idea" SET "contextEpoch"=$2 WHERE id=$1', [idea, beforeRemoval]); }
+      assert.equal(await work.markInvocation(repeatedAttempt.scope, repeatedAttempt.lease.epoch, cutoff()), true);
+      assert.equal(await work.recordUsage(repeatedAttempt.scope, repeatedAttempt.lease.epoch), true);
+      assert.equal((await cancel(repeatedAttempt.scope.id)).status, 'CANCEL_REQUESTED');
+      const removeLock = await fixture.connect();
+      let concurrentRemoval;
+      try {
+        await removeLock.query('BEGIN');
+        await removeLock.query('SELECT id FROM "Idea" WHERE id=$1 FOR UPDATE', [idea]);
+        const remove = review.patch(principal, id, '"v4"', { status: 'REMOVED' });
+        void remove.catch(() => {});
+        await until(() => waiting(1));
+        concurrentRemoval = Promise.allSettled([remove,
+          review.decide(principal, pendingTarget, { ...accept, key: randomUUID() })]);
+        await until(() => waiting(2));
+      } finally {
+        await removeLock.query('ROLLBACK');
+        removeLock.release();
+      }
+      const [removal, blockedApproval] = await concurrentRemoval;
+      assert.deepEqual(removal.value, { ...accepted, version: 5, text: '', status: 'REMOVED' });
+      assert.equal(blockedApproval.reason.status, 412);
+      assert.equal(await epoch(), beforeRemoval + 1);
+      assert.equal(await current(), undefined);
+      const removedHistory = await revisionPage();
+      assert.equal(removedHistory.items[0].version, 5);
+      assert.equal(removedHistory.items[0].provenance.origin, 'REMOVAL');
+      assert.equal(removedHistory.items[0].text, '');
+      assert.equal(removedHistory.items[1].text, 'Second founder correction');
+      assert.deepEqual((await pool.query('SELECT status,version FROM "MemoryProposal" WHERE id=$1', [pendingTarget])).rows[0],
+        { status: 'INVALIDATED', version: 2 });
+      const removedReplay = await requestReview(path(firstProposal, 'accept'), 409, replay);
+      assert.equal(removedReplay.error.code, 'MEMORY_REMOVED');
+      assert.deepEqual(Object.keys(removedReplay), ['error']);
+      await requestReview(path(firstProposal, 'accept'), 409, { ...replay, body: { approvedText: 'Different intent' } });
+      assert.equal(await epoch(), beforeRemoval + 1);
+      assert.equal((await revisionPage()).items.length, 5);
+      await assert.rejects(pool.query('UPDATE "ConfirmedMemory" SET status=\'ACTIVE\' WHERE id=$1', [id]), { code: '23514' });
+      await work.finish(repeatedAttempt.scope, repeatedAttempt.lease.epoch, { id: randomUUID(), text: 'Cancelled output' }, cutoff());
+      assert.equal((await status(repeatedAttempt.scope.id)).status, 'CANCELLED');
+      const afterRemoval = await nextAttempt();
+      const latest = await verifyContextProjection(credentials, afterRemoval.scope.id, afterRemoval.lease.epoch,
+        afterRemoval.scope.contextEpoch, undefined, []);
+      assert.deepEqual(latest.memory, []);
+      assert.equal((await status(followUp.generationId)).selected, true);
+    });
     await trusted.suppressIdea({ kind: 'IDEA', instanceId: instance, accountId: account, ideaId: idea }, subject);
     const { inventoryDigest } = await trusted.ledger.runtimeSnapshot();
     verifyReview = trusted.decision(reviewPurpose, pool, { inventoryDigest });
@@ -1993,6 +2175,8 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
     const suppressed = await requestReview(path(firstProposal, 'accept'), 503, replay);
     assert.deepEqual(Object.keys(suppressed), ['error']);
     assert.equal(suppressed.error.code, 'DEPENDENCY_UNAVAILABLE');
+    const historySuppressed = await requestReview('/memory/' + accepted.id + '/revisions', 503);
+    assert.deepEqual(Object.keys(historySuppressed), ['error']);
   });
 }
 

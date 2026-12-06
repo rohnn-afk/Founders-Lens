@@ -6,7 +6,7 @@ import type { MemoryDecision, MemoryProposal, Page } from './contracts';
 import { useWorkspace } from './workspace-provider';
 import styles from './workspace.module.css';
 
-export function MemoryReview({ ideaId }: { ideaId: string }) {
+export function MemoryReview({ ideaId, onDecided }: { ideaId: string; onDecided: () => void }) {
   const { api, scope, invalidateSession } = useWorkspace();
   const [page, setPage] = useState<Page<MemoryProposal>>();
   const [notice, setNotice] = useState('Loading memory proposals…');
@@ -52,6 +52,7 @@ export function MemoryReview({ ideaId }: { ideaId: string }) {
         setPending(undefined);
         setEditing(undefined);
         setNotice(decision.action === 'dismiss' ? 'Memory proposal dismissed.' : 'Memory approved.');
+        onDecided();
         await load(null, scope.signal, true);
       } else if (reply.status === 503 || reply.status === 500 || reply.status === 429) {
         setNotice('The outcome could not be confirmed. Retry the same decision.');
@@ -59,6 +60,7 @@ export function MemoryReview({ ideaId }: { ideaId: string }) {
         setPending(undefined);
         setEditing(undefined);
         if (reply.status === 401) invalidateSession();
+        if (reply.status === 412 || reply.status === 409) onDecided();
         setNotice(reply.status === 412 || reply.status === 409
           ? 'The proposal or its target changed. Review the current proposal before deciding again.'
           : 'The memory decision could not be made.');

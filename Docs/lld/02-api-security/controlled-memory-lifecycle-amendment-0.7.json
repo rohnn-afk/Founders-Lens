@@ -1,0 +1,111 @@
+{
+  "formatVersion": 1,
+  "registerId": "FL-M07-IMP7B-23-CONTROLLED-AMENDMENT-0.7",
+  "isApprovedPackageManifest": false,
+  "approvedDecisionIds": [
+    "IMP7B-23"
+  ],
+  "baseCommit": "e002f8bf48e4b6bd68ac527c421fbda281ac3036",
+  "approvalEvidence": "The owner explicitly approved the forward-only correction reader, narrow local review privileges, retirement of standalone proposal editing, and suppression of acceptance response content after removal.",
+  "scope": "Canonical local memory records, bounded revision lineage, and founder correction/removal. No hosted write activation.",
+  "hashAlgorithm": "SHA-256 over UTF-8 bytes with LF line endings.",
+  "changedFileCount": 9,
+  "changes": [
+    {
+      "path": "Docs/lld/02-api-security/api-contracts.md",
+      "old": {
+        "sha256": "e0b901635248674cfbc3df5402e599eacdc120715b2b82f54e9319c18c915170",
+        "bytes": 84832
+      },
+      "new": {
+        "sha256": "2b885463c07284edaf655dcafd5aff46f4faa6ac29757918e887311320578953",
+        "bytes": 87530
+      }
+    },
+    {
+      "path": "Docs/lld/02-api-security/openapi.yaml",
+      "old": {
+        "sha256": "c3a816678942268223f61346311d07e04d08e438a660ff2f1f0d2063f2ac597f",
+        "bytes": 146562
+      },
+      "new": {
+        "sha256": "3a07520ad041bad9a0e66a13fd51e92f499d28577893a8e72f1cd1fa2b9c60e9",
+        "bytes": 145703
+      }
+    },
+    {
+      "path": "Docs/lld/02-api-security/route-inventory.json",
+      "old": {
+        "sha256": "e9618cf1500de9f68fc16d5b019a907ee55b12f1ccdee35f6396e5a8346ef0f9",
+        "bytes": 12436
+      },
+      "new": {
+        "sha256": "21a9444a34c3a59dd8b5c66fefcf758041b7616cc16a72278aa0100e99ae7331",
+        "bytes": 12209
+      }
+    },
+    {
+      "path": "Docs/lld/04-integration-review/consistency-matrix.md",
+      "old": {
+        "sha256": "af9ffd451060ccd3689a489e83ba82ddaa0a859a0073bcd676e5da934b79892d",
+        "bytes": 24555
+      },
+      "new": {
+        "sha256": "75e65a4bd8e15b9e7e2a3b7dbc690a91088eba780c410eea564923c667df0956",
+        "bytes": 24410
+      }
+    },
+    {
+      "path": "Docs/lld/06-frontend/frontend-state-api-integration.md",
+      "old": {
+        "sha256": "a248bd096ab37fc3ffd2643ea6f09468ab64057bf231dc0fec2b96727be688df",
+        "bytes": 73589
+      },
+      "new": {
+        "sha256": "5975dea60a320fbae2b7ee9226d99f02cf8c280c453d4806d0cfc0c2a86fe303",
+        "bytes": 73411
+      }
+    },
+    {
+      "path": "Docs/lld/08-testing-quality/testing-security-observability-integration-review.md",
+      "old": {
+        "sha256": "5310ac967884b93fcaf21bb4bd5d4f3e132721e9edd0ab52eea31cbd01196880",
+        "bytes": 63524
+      },
+      "new": {
+        "sha256": "42977a58ff9e91c9ba7600b0ca439836170d94aad48937d22b90b9e500f364e3",
+        "bytes": 63359
+      }
+    },
+    {
+      "path": "Docs/lld/09-implementation-strategy/implementation-readiness-integration-review.md",
+      "old": {
+        "sha256": "7d0234f5bf9b684a33f793484003a94eec8cc2ae84dc1b7d09ee4e3d29d11574",
+        "bytes": 70873
+      },
+      "new": {
+        "sha256": "65b1e47b3660aec0db1cb3cede384a3775ac1f01f1eb13c1bf7227a3073cd98e",
+        "bytes": 70668
+      }
+    },
+    {
+      "path": "scripts/database/local-memory-review-grants.sql",
+      "old": {
+        "sha256": "4c0e9b272c602a5ae92a16374bee06893170e411be391b8c47d0c8872661bc56",
+        "bytes": 3005
+      },
+      "new": {
+        "sha256": "9f1c53f1329497890ec4c4c4eed715d297e936b6c061d97b74b6dd776bb15a58",
+        "bytes": 3285
+      }
+    },
+    {
+      "path": "apps/api/prisma/migrations/0006_m07_memory_lifecycle/migration.sql",
+      "old": null,
+      "new": {
+        "sha256": "e8cc6eec388900d1f98677b41f5e6064265965682d9c3ffc869293385b461dbe",
+        "bytes": 6158
+      }
+    }
+  ]
+}

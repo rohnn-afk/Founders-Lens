@@ -31,7 +31,6 @@ Every listed operation requires verified Clerk session, ownership-scoped lookup,
 | POST /api/v1/conversations/{conversationId}/regenerations | Conversation -> Idea -> owner | Generation | Required ledger key | Lifecycle/uniqueness guard |
 | GET /api/v1/ideas/{ideaId}/memory | Idea -> authenticated owner | MemoryList | No ledger key; see semantics below | Lifecycle/uniqueness guard |
 | GET /api/v1/ideas/{ideaId}/memory-proposals | Idea -> authenticated owner | ProposalList | No ledger key; see semantics below | Lifecycle/uniqueness guard |
-| PATCH /api/v1/memory-proposals/{proposalId} | active local account | MemoryProposal | No ledger key; see semantics below | If-Match; 428/412 |
 | POST /api/v1/memory-proposals/{proposalId}/accept | active local account | ConfirmedMemory | Required ledger key | If-Match; 428/412 |
 | POST /api/v1/memory-proposals/{proposalId}/dismiss | active local account | MemoryProposal | Required ledger key | If-Match; 428/412 |
 | PATCH /api/v1/memory/{memoryId} | active local account | ConfirmedMemory | No ledger key; see semantics below | If-Match; 428/412 |

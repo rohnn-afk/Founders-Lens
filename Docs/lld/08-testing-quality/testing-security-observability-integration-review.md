@@ -309,7 +309,6 @@ All rows are planned, Not Executed. Every founder operation requires Clerk authe
 | POST /api/v1/conversations/{conversationId}/regenerations | Idempotency-Key | RegenerationCreate / Generation | Q6D03-09; exact OpenAPI status/schema and DB/no-side-effect assertions |
 | GET /api/v1/ideas/{ideaId}/memory |  | none / MemoryList | Q6D10-12; exact OpenAPI status/schema and DB/no-side-effect assertions |
 | GET /api/v1/ideas/{ideaId}/memory-proposals |  | none / ProposalList (default/1) or ProposalListV2 (opt-in/2) | Q6D10-12; exact OpenAPI status/schema and DB/no-side-effect assertions |
-| PATCH /api/v1/memory-proposals/{proposalId} | If-Match | ProposalPatch / MemoryProposal | Q6D10-12; exact OpenAPI status/schema and DB/no-side-effect assertions |
 | POST /api/v1/memory-proposals/{proposalId}/accept | Idempotency-Key, If-Match | ProposalDecision / ConfirmedMemory | Q6D10-12; exact OpenAPI status/schema and DB/no-side-effect assertions |
 | POST /api/v1/memory-proposals/{proposalId}/dismiss | Idempotency-Key, If-Match | ProposalDismiss / MemoryProposal | Q6D10-12; exact OpenAPI status/schema and DB/no-side-effect assertions |
 | PATCH /api/v1/memory/{memoryId} | If-Match | MemoryPatch / ConfirmedMemory | Q6D10-12; exact OpenAPI status/schema and DB/no-side-effect assertions |

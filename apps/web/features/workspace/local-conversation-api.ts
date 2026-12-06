@@ -1,6 +1,6 @@
 // Browser transport for the opted-in local workspace. Clerk credentials exist
 // only in the request, and uncertain saves retain their original in-memory intent.
-import type { Acceptance, Conversation, Generation, Idea, IdeaEdit, MemoryProposal, Message, MessageApi, MessageBody, Page, Reply, SavedMessageApi, WorkspaceApi } from './contracts';
+import type { Acceptance, ActiveMemory, ConfirmedMemory, Conversation, Generation, Idea, IdeaEdit, MemoryProposal, MemoryProvenance, MemoryRevision, Message, MessageApi, MessageBody, Page, Reply, SavedMessageApi, WorkspaceApi } from './contracts';
 
 import { messageDto } from '@founders-lens/transcript-contract';
 import { workspaceEndpoints } from './endpoints';
@@ -42,6 +42,17 @@ const conversation = (value: Conversation, ideaId?: string) => typeof value?.id 
   (value.title == null || typeof value.title === 'string') && ['ACTIVE', 'ARCHIVED'].includes(value.status) &&
   typeof value.proactiveResearch === 'boolean' && positiveInteger(value.version) &&
   (value.createdAt === undefined || timestamp(value.createdAt));
+const validMemorySource = (source: MemoryProposal['source']) =>
+  source?.availability === 'AVAILABLE' ? typeof source.messageId === 'string' &&
+    typeof source.conversationId === 'string' && ['USER', 'ASSISTANT'].includes(source.messageRole ?? '') :
+    Boolean(source && ['UNKNOWN', 'UNAVAILABLE'].includes(source.availability) && source.messageId === null &&
+      source.conversationId === null && source.messageRole === null);
+const validMemoryProvenance = (value: MemoryProvenance) => Boolean(value &&
+  ['PROPOSAL', 'FOUNDER_CORRECTION', 'REMOVAL', 'UNKNOWN'].includes(value.origin) && validMemorySource(value.source));
+const memory = (value: ConfirmedMemory, ideaId: string) => value?.ideaId === ideaId && typeof value.id === 'string' &&
+  ['FACT', 'HYPOTHESIS', 'DECISION', 'LEARNING'].includes(value.kind) && positiveInteger(value.version) &&
+  (value.status === 'ACTIVE' ? typeof value.text === 'string' && Boolean(value.text.trim()) :
+    value.status === 'REMOVED' && value.text === '');
 const message = (value: Message, id: string) => messageDto.safeParse(value).success && value.conversationId === id;
 
 /** Construct session-scoped P8 and opt-in generation transports. */
@@ -122,14 +133,21 @@ export function createLocalConversationApi(getToken: (options?: { skipCache?: bo
         undefined, headers => { canReviewMemory = headers.get('X-Workspace-Memory-Review') === 'enabled'; });
       return 'data' in reply && canReviewMemory ? { ...reply, data: { ...reply.data, canReviewMemory } } : reply;
     },
+    memories: (id, cursor, signal) => request<Page<ActiveMemory>>(withCursor(ideaPath(id) + '/memory', cursor), signal,
+      value => page(value, row => memory(row, id) && row.status === 'ACTIVE' && validMemoryProvenance(row.provenance))),
+    memoryRevisions: (id, cursor, signal) => request<Page<MemoryRevision>>(
+      withCursor('/memory/' + encodeURIComponent(id) + '/revisions', cursor), signal, value =>
+        page(value, row => row?.memoryId === id && typeof row.id === 'string' && positiveInteger(row.version) &&
+          typeof row.text === 'string' && timestamp(row.createdAt) && validMemoryProvenance(row.provenance))),
+    patchMemory: (ideaId, id, version, body, signal) => request<ConfirmedMemory>('/memory/' + encodeURIComponent(id), signal,
+      verify(row => memory(row, ideaId) && row.id === id && row.version === version + 1 &&
+        ('status' in body ? row.status === 'REMOVED' : row.status === 'ACTIVE' && row.text === body.text)),
+      { version, body }),
     memoryProposals: (id, cursor, signal) => request<Page<MemoryProposal>>(
       withCursor(ideaPath(id) + '/memory-proposals', cursor), signal, value => page(value, row =>
         row?.ideaId === id && row.status === 'PROPOSED' && typeof row.id === 'string' && positiveInteger(row.version) &&
         typeof row.proposedText === 'string' && typeof row.kind === 'string' &&
-        (row.source?.availability === 'AVAILABLE' ? typeof row.source.messageId === 'string' &&
-          typeof row.source.conversationId === 'string' && ['USER', 'ASSISTANT'].includes(row.source.messageRole ?? '') :
-          ['UNKNOWN', 'UNAVAILABLE'].includes(row.source?.availability) && row.source.messageId === null &&
-          row.source.conversationId === null && row.source.messageRole === null))),
+        validMemorySource(row.source))),
     reviewMemory: (ideaId, decision, signal) => request('/memory-proposals/' + encodeURIComponent(decision.id) + '/' + decision.action,
       signal, verify((value: { id: string; ideaId: string; version: number; status: string }) => value?.ideaId === ideaId &&
         typeof value.id === 'string' && positiveInteger(value.version) && (decision.action === 'accept' ? value.status === 'ACTIVE' :

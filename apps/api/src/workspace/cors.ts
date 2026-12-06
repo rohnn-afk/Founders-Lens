@@ -20,7 +20,9 @@ export function workspaceCors(allowCreate: boolean, conversations?: { create: bo
     const submit = allowSubmission && /^\/conversations\/[^/]+\/messages$/.test(path);
     const generationRead = allowSubmission && (submit || /^\/generations\/[^/]+(?:\/events)?$/.test(path) ||
       /^\/conversations\/[^/]+\/submissions\/[^/]+$/.test(path));
-    const memoryList = allowMemoryReview && /^\/ideas\/[^/]+\/memory-proposals$/.test(path);
+    const memoryList = allowMemoryReview && (/^\/ideas\/[^/]+\/memory(?:-proposals)?$/.test(path) ||
+      /^\/memory\/[^/]+\/revisions$/.test(path));
+    const memoryPatch = allowMemoryReview && /^\/memory\/[^/]+$/.test(path);
     const memoryDecision = allowMemoryReview && /^\/memory-proposals\/[^/]+\/(accept|dismiss)$/.test(path);
     const allowRead = ideas || conversationRead || generationRead || memoryList;
     const postHeaders = memoryDecision ? 'authorization,content-type,idempotency-key,if-match' : (ideas && allowCreate) || save || submit ? 'authorization,content-type,idempotency-key' :
@@ -33,14 +35,15 @@ export function workspaceCors(allowCreate: boolean, conversations?: { create: bo
       response.status(status).end();
     };
     const patchHeaders = 'authorization,content-type,if-match';
-    if (request.baseUrl !== '/api/v1' || !(allowRead || save || edit || memoryDecision)) { rejectRoute(404); return; }
+    if (request.baseUrl !== '/api/v1' || !(allowRead || save || edit || memoryDecision || memoryPatch)) { rejectRoute(404); return; }
     response.vary('Origin');
     const caller = request.get('Origin');
     if (caller && caller !== origin) { rejectRoute(403); return; }
     if (caller === origin) response.set({ 'Access-Control-Allow-Origin': origin,
       'Access-Control-Expose-Headers': 'X-Request-Id, X-Workspace-Idea-Creation, X-Workspace-Conversations, X-Workspace-Generation, X-Workspace-Conversation-Creation, X-Workspace-Message-Save' +
         (generationRead ? ', Retry-After' : '') +
-        (editEnabled ? ', X-Workspace-Idea-Editing, ETag' : '') + (allowMemoryReview ? ', X-Workspace-Memory-Review' : '') });
+        (editEnabled ? ', X-Workspace-Idea-Editing' : '') + (editEnabled || allowMemoryReview ? ', ETag' : '') +
+        (allowMemoryReview ? ', X-Workspace-Memory-Review' : '') });
     if (request.method === 'GET' && allowMemoryReview && /^\/conversations\/[^/]+$/.test(path)) {
       response.set('X-Workspace-Memory-Review', 'enabled');
     }
@@ -57,13 +60,13 @@ export function workspaceCors(allowCreate: boolean, conversations?: { create: bo
       response.vary('Access-Control-Request-Method').vary('Access-Control-Request-Headers');
       if (caller === origin && ((method === 'GET' && allowRead && headers === 'authorization') ||
         (postHeaders && method === 'POST' && headers === postHeaders) ||
-        (edit && method === 'PATCH' && headers === patchHeaders))) {
+        ((edit || memoryPatch) && method === 'PATCH' && headers === patchHeaders))) {
         response.set({ 'Access-Control-Allow-Methods': method, 'Access-Control-Allow-Headers': headers }).status(204).end();
       } else response.status(404).end();
       return;
     }
     if ((request.method !== 'GET' || !allowRead) && (request.method !== 'POST' || !postHeaders) &&
-      (request.method !== 'PATCH' || !edit)) {
+      (request.method !== 'PATCH' || !(edit || memoryPatch))) {
       rejectRoute(404); return;
     }
     next();

@@ -407,7 +407,6 @@ Every row also requires auth/owner/lifecycle tests. Required Idempotency-Key(I),
 | POST /api/v1/conversations/{conversationId}/regenerations / postConversationsConversationIdRegenerations | IMP7C-M05-T02 | I/- | RegenerationCreate / Generation / 202 | JOB05; negative owner/version/replay and saved read-back |
 | GET /api/v1/ideas/{ideaId}/memory / getIdeasIdeaIdMemory | IMP7C-M07-T01/T02 | -/- | none / MemoryList / 200 | MEM07; negative owner/version/replay and saved read-back |
 | GET /api/v1/ideas/{ideaId}/memory-proposals / getIdeasIdeaIdMemoryProposals | IMP7C-M07-T01/T02 | -/- | none / ProposalList (default/1) or ProposalListV2 (opt-in/2) / 200 | MEM07; negative owner/version/replay and saved read-back |
-| PATCH /api/v1/memory-proposals/{proposalId} / patchMemoryProposalsProposalId | IMP7C-M07-T01/T02 | -/V | ProposalPatch / MemoryProposal / 200 | MEM07; negative owner/version/replay and saved read-back |
 | POST /api/v1/memory-proposals/{proposalId}/accept / postMemoryProposalsProposalIdAccept | IMP7C-M07-T01/T02 | I/V | ProposalDecision / ConfirmedMemory / 200 | MEM07; negative owner/version/replay and saved read-back |
 | POST /api/v1/memory-proposals/{proposalId}/dismiss / postMemoryProposalsProposalIdDismiss | IMP7C-M07-T01/T02 | I/V | ProposalDismiss / MemoryProposal / 200 | MEM07; negative owner/version/replay and saved read-back |
 | PATCH /api/v1/memory/{memoryId} / patchMemoryMemoryId | IMP7C-M07-T01/T02 | -/V | MemoryPatch / ConfirmedMemory / 200 | MEM07; negative owner/version/replay and saved read-back |

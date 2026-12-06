@@ -19,7 +19,8 @@ const approvedMigrations = [
   ['0002_p9_context', 'aa24e097c5ebaaa6bb683f27eac7ad3163e14595623bd3ad51eb427e94a67c46'],
   ['0003_p9_provider_receipt', 'f13342b7740293bae2467669abb63462bf4ac49e40f6ff43c3bba95f63286053'],
   ['0004_m06_selected_context', '88c4a464f0f0f7fb27e028781ee2666334adffaf151f4a927cee535fa56a215e'],
-  ['0005_m06_approved_memory', '3cf987d87099a9f31bcb55b55f9766701af19482a7cd7bd4929744619e907b1d']
+  ['0005_m06_approved_memory', '3cf987d87099a9f31bcb55b55f9766701af19482a7cd7bd4929744619e907b1d'],
+  ['0006_m07_memory_lifecycle', 'e8cc6eec388900d1f98677b41f5e6064265965682d9c3ffc869293385b461dbe']
 ];
 // These exact historical byte variants are valid only in local database history.
 const historicalLocalChecksums = new Map([
