@@ -7,6 +7,8 @@ import { MemoryReview } from './memory-review';
 import { useWorkspace } from './workspace-provider';
 import styles from './workspace.module.css';
 
+type MemoryVersion = Pick<ActiveMemory, 'id' | 'version'>;
+
 function Provenance({ value, ideaId }: { value: MemoryProvenance; ideaId: string }) {
   if (value.origin === 'FOUNDER_CORRECTION') return <p>Founder correction</p>;
   if (value.origin === 'REMOVAL') return <p>Removed by founder</p>;
@@ -21,8 +23,8 @@ export function MemoryWorkspace({ ideaId }: { ideaId: string }) {
   const { api, scope, invalidateSession } = useWorkspace();
   const [page, setPage] = useState<Page<ActiveMemory>>();
   const [notice, setNotice] = useState('Loading approved memory…');
-  const [draft, setDraft] = useState<{ id: string; text: string }>();
-  const [confirm, setConfirm] = useState<string>();
+  const [draft, setDraft] = useState<MemoryVersion & { text: string }>();
+  const [confirm, setConfirm] = useState<MemoryVersion>();
   const [saving, setSaving] = useState(false);
   const [history, setHistory] = useState<{ id: string; page?: Page<MemoryRevision>; notice?: string }>();
   const [lastChangedId, setLastChangedId] = useState<string>();
@@ -79,7 +81,7 @@ export function MemoryWorkspace({ ideaId }: { ideaId: string }) {
     }
   }
 
-  async function change(item: ActiveMemory, body: MemoryPatch) {
+  async function change(intent: MemoryVersion, body: MemoryPatch) {
     if (busy.current || !api.patchMemory) return;
     busy.current = true;
     setSaving(true);
@@ -87,13 +89,13 @@ export function MemoryWorkspace({ ideaId }: { ideaId: string }) {
     setHistory(undefined);
     historyRequest.current?.abort();
     try {
-      const reply = await api.patchMemory(ideaId, item.id, item.version, body, scope.signal);
+      const reply = await api.patchMemory(ideaId, intent.id, intent.version, body, scope.signal);
       if (scope.signal.aborted) return;
       if ('data' in reply) {
         const removed = reply.data.status === 'REMOVED';
         if (removed) {
-          setLastChangedId(item.id);
-          setPage(current => current && { ...current, items: current.items.filter(row => row.id !== item.id) });
+          setLastChangedId(intent.id);
+          setPage(current => current && { ...current, items: current.items.filter(row => row.id !== intent.id) });
         }
         setNotice(removed ? 'Removed from approved memory.' : 'Memory correction saved.');
       } else {
@@ -101,13 +103,13 @@ export function MemoryWorkspace({ ideaId }: { ideaId: string }) {
         if (reply.status === 403 || reply.status === 404) {
           setPage(undefined);
           setLastChangedId(undefined);
-        } else setLastChangedId(item.id);
+        } else setLastChangedId(intent.id);
         setNotice(reply.status === 412 || reply.status === 409 ? 'The memory could not be changed. Review the current version.' :
           'The change could not be confirmed. Check the current version and revision history before trying again.');
       }
     } catch {
       if (!scope.signal.aborted) {
-        setLastChangedId(item.id);
+        setLastChangedId(intent.id);
         setNotice('The change could not be confirmed. Check the current version and revision history.');
       }
     } finally {
@@ -132,21 +134,24 @@ export function MemoryWorkspace({ ideaId }: { ideaId: string }) {
         <p>{item.text}</p>
         <Provenance value={item.provenance} ideaId={ideaId} />
         <button type="button" disabled={saving}
-          onClick={() => { setConfirm(undefined); setDraft({ id: item.id, text: item.text }); }}>Correct memory</button>
+          onClick={() => { setConfirm(undefined); setDraft({ id: item.id, version: item.version, text: item.text }); }}>Correct memory</button>
         <button type="button" disabled={saving}
-          onClick={() => { setDraft(undefined); setConfirm(item.id); }}>Remove memory</button>
+          onClick={() => { setDraft(undefined); setConfirm({ id: item.id, version: item.version }); }}>Remove memory</button>
         <button type="button" disabled={saving} onClick={() => void loadHistory(item.id, null)}>View revisions</button>
-        {draft?.id === item.id && <>
+        {((draft?.id === item.id && draft.version !== item.version) ||
+          (confirm?.id === item.id && confirm.version !== item.version)) &&
+          <p role="status">This memory changed. Review the current version before starting again.</p>}
+        {draft?.id === item.id && draft.version === item.version && <>
           <label>Corrected memory text
-            <textarea value={draft.text} disabled={saving} onChange={event => setDraft({ id: item.id, text: event.target.value })} />
+            <textarea value={draft.text} disabled={saving} onChange={event => setDraft({ ...draft, text: event.target.value })} />
           </label>
           <button type="button" disabled={saving || !draft.text.trim() || Array.from(draft.text).length > 5000}
-            onClick={() => void change(item, { text: draft.text })}>Save correction</button>
+            onClick={() => void change(draft, { text: draft.text })}>Save correction</button>
           <button type="button" disabled={saving} onClick={() => setDraft(undefined)}>Cancel correction</button>
         </>}
-        {confirm === item.id && <>
+        {confirm?.id === item.id && confirm.version === item.version && <>
           <p>Removal excludes this memory from future AI context. It does not erase authorized history or data already sent for processing.</p>
-          <button type="button" disabled={saving} onClick={() => void change(item, { status: 'REMOVED' })}>Confirm removal</button>
+          <button type="button" disabled={saving} onClick={() => void change(confirm, { status: 'REMOVED' })}>Confirm removal</button>
           <button type="button" disabled={saving} onClick={() => setConfirm(undefined)}>Cancel removal</button>
         </>}
       </article>)}

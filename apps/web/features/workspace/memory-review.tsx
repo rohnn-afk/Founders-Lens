@@ -10,16 +10,21 @@ export function MemoryReview({ ideaId, onDecided }: { ideaId: string; onDecided:
   const { api, scope, invalidateSession } = useWorkspace();
   const [page, setPage] = useState<Page<MemoryProposal>>();
   const [notice, setNotice] = useState('Loading memory proposals…');
-  const [editing, setEditing] = useState<{ id: string; text: string }>();
+  const [editing, setEditing] = useState<Pick<MemoryProposal, 'id' | 'version'> & { text: string }>();
   const [pending, setPending] = useState<MemoryDecision>();
+  const activeRequest = useRef<AbortController | null>(null);
   const busy = useRef(false);
   const [submitting, setSubmitting] = useState(false);
   const load = useCallback(async (cursor: string | null, signal: AbortSignal, preserveNotice = false) => {
     if (!api.memoryProposals) return;
+    activeRequest.current?.abort();
+    const request = new AbortController();
+    activeRequest.current = request;
+    const observed = AbortSignal.any([signal, request.signal]);
     if (!preserveNotice) setNotice('Loading memory proposals…');
     try {
-      const reply = await api.memoryProposals(ideaId, cursor, signal);
-      if (signal.aborted) return;
+      const reply = await api.memoryProposals(ideaId, cursor, observed);
+      if (observed.aborted) return;
       if ('data' in reply) {
         setPage(reply.data);
         if (!preserveNotice) setNotice(reply.data.items.length ? '' : 'No pending memory proposals.');
@@ -30,7 +35,7 @@ export function MemoryReview({ ideaId, onDecided }: { ideaId: string; onDecided:
           ? 'Memory review access is unavailable.' : 'Memory proposals are temporarily unavailable.');
       }
     } catch {
-      if (!signal.aborted) { setPage(undefined); setNotice('Memory proposals are temporarily unavailable.'); }
+      if (!observed.aborted) { setPage(undefined); setNotice('Memory proposals are temporarily unavailable.'); }
     }
   }, [api, ideaId, invalidateSession]);
   useEffect(() => {
@@ -74,7 +79,7 @@ export function MemoryReview({ ideaId, onDecided }: { ideaId: string; onDecided:
     }
   }
 
-  function decide(item: MemoryProposal, action: MemoryDecision['action'], approvedText?: string) {
+  function decide(item: Pick<MemoryProposal, 'id' | 'version'>, action: MemoryDecision['action'], approvedText?: string) {
     void review({ id: item.id, version: item.version, key: crypto.randomUUID(), action,
       ...(approvedText !== undefined && { approvedText }) });
   }
@@ -82,7 +87,7 @@ export function MemoryReview({ ideaId, onDecided }: { ideaId: string; onDecided:
   return <section aria-label="Memory review" className={styles['messages']}>
     <h2>Memory proposals</h2>
     <p role="status">{notice}</p>
-    {!page && !pending && <button type="button" onClick={() => void load(null, scope.signal)}>Refresh proposals</button>}
+    <button type="button" disabled={Boolean(pending)} onClick={() => void load(null, scope.signal)}>Refresh proposals</button>
     {pending && !submitting && <button type="button" onClick={() => void review(pending)}>Retry decision</button>}
     {page?.items.map(item => <article key={item.id}>
       <h3>{item.kind.toLowerCase()}</h3>
@@ -91,18 +96,20 @@ export function MemoryReview({ ideaId, onDecided }: { ideaId: string; onDecided:
         ? <Link href={'/app/ideas/' + encodeURIComponent(ideaId) + '/conversations/' +
             encodeURIComponent(item.source.conversationId)}>Source conversation</Link>
         : <p>Source {item.source.availability === 'UNKNOWN' ? 'not recorded' : 'unavailable'}</p>}
-      {editing?.id === item.id ? <>
+      {editing?.id === item.id && editing.version !== item.version &&
+        <p role="status">This proposal changed. Review the current version before editing again.</p>}
+      {editing?.id === item.id && editing.version === item.version ? <>
         <label>Approved memory text
-          <textarea value={editing.text} disabled={Boolean(pending)} onChange={event => setEditing({ id: item.id, text: event.target.value })} />
+          <textarea value={editing.text} disabled={Boolean(pending)} onChange={event => setEditing({ ...editing, text: event.target.value })} />
         </label>
         <button type="button" disabled={Boolean(pending) || !editing.text.trim() || Array.from(editing.text).length > 5000}
-          onClick={() => decide(item, 'accept', editing.text)}>Approve edited text</button>
+          onClick={() => decide(editing, 'accept', editing.text)}>Approve edited text</button>
         <button type="button" disabled={Boolean(pending)} onClick={() => setEditing(undefined)}>Cancel edit</button>
       </> : <>
         <button type="button" disabled={Boolean(pending) || item.source.messageRole !== 'USER'}
           onClick={() => decide(item, 'accept')}>Approve</button>
         <button type="button" disabled={Boolean(pending) || item.source.messageRole !== 'USER'}
-          onClick={() => setEditing({ id: item.id, text: item.proposedText })}>Edit and approve</button>
+          onClick={() => setEditing({ id: item.id, version: item.version, text: item.proposedText })}>Edit and approve</button>
       </>}
       <button type="button" disabled={Boolean(pending)} onClick={() => decide(item, 'dismiss')}>Dismiss</button>
     </article>)}

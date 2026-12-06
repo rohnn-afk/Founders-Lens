@@ -166,6 +166,8 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
     const browserCorrection = 'Confirmed through browser correction';
     const competingCorrection = 'Concurrent founder correction';
     let competeWithBrowser = Boolean(memoryReviewCase);
+    const browserMemoryVersions = [];
+    const browserProposalVersions = [];
     const observedStreams = new Set();
     const ideaPath = '/ideas/' + idea;
     const assistantText = 'Identify the assumption that would change your decision.';
@@ -254,6 +256,8 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
         if (memoryChange && ![JSON.stringify({ text: browserCorrection }), '{"status":"REMOVED"}'].includes(memoryBody)) {
           return json(res, 400, {});
         }
+        if (memoryChange) browserMemoryVersions.push(req.headers['if-match']);
+        if (memoryDecision) browserProposalVersions.push(req.headers['if-match']);
         if (memoryChange && competeWithBrowser) {
           competeWithBrowser = false;
           const competing = await fetch(url + path, { method: 'PATCH', headers: { Authorization: 'Bearer ' + token,
@@ -353,11 +357,35 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
     await cdp('Emulation.setFocusEmulationEnabled', { enabled: true });
     await cdp('Emulation.setDeviceMetricsOverride', { width: 375, height: 720, deviceScaleFactor: 1, mobile: true });
     if (memoryReviewCase) {
+      const buttonExists = name => evaluate('[...document.querySelectorAll("button")].some(b=>b.textContent.trim()===' +
+        JSON.stringify(name) + ')');
+      const fillText = (selector, value) => evaluate(`(() => {
+        const field = document.querySelector(${JSON.stringify(selector)});
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, ${JSON.stringify(value)});
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      const compete = async (version, correctedText) => {
+        const reply = await fetch(url + '/memory/' + browserMemoryId, { method: 'PATCH',
+          headers: { Authorization: 'Bearer ' + token, 'If-Match': '"v' + version + '"', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: correctedText }), redirect: 'error', signal: AbortSignal.timeout(5000) });
+        assert.equal(reply.status, 200);
+        assert.equal((await reply.json()).version, version + 1);
+      };
       await cdp('Page.navigate', { url: origin + '/app/ideas/' + idea + '/conversations/' + first });
       await text(memoryReviewCase.text);
       await text('Source conversation');
+      await press('Edit and approve');
+      await fillText('[aria-label="Memory review"] textarea', 'Old proposal draft');
+      const beforeProposalRefresh = await memoryReviewCase.snapshot();
+      await memoryReviewCase.advanceProposal();
+      await press('Refresh proposals');
+      await text('This proposal changed. Review the current version before editing again.');
+      assert.equal(await buttonExists('Approve edited text'), false);
+      assert.deepEqual(browserProposalVersions, []);
+      assert.deepEqual(await memoryReviewCase.snapshot(), beforeProposalRefresh);
       await press('Approve');
       await text('Memory approved.');
+      assert.deepEqual(browserProposalVersions, ['"v2"']);
       const targetGone = `(() => {
         const proposals = document.querySelector('[aria-label="Memory review"]');
         return proposals && !proposals.innerText.includes(${JSON.stringify(memoryReviewCase.text)});
@@ -369,27 +397,46 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       await text(memoryReviewCase.remainingText);
       assert.equal(await evaluate(targetGone), true);
       await text(memoryReviewCase.text);
-      async function correctFromBrowser() {
+      async function openCorrection() {
         await press('Correct memory');
-        await evaluate(`(() => {
-          const field = document.querySelector('[aria-label="Approved memory"] textarea');
-          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, ${JSON.stringify(browserCorrection)});
-          field.dispatchEvent(new Event('input', { bubbles: true }));
-        })()`);
-        await press('Save correction');
+        await fillText('[aria-label="Approved memory"] textarea', browserCorrection);
       }
-      await correctFromBrowser();
+      await openCorrection();
+      const refreshedCorrection = 'Correction committed while the draft was open';
+      await compete(1, refreshedCorrection);
+      const beforeCorrectionRefresh = await memoryReviewCase.snapshot();
+      await press('Refresh approved memory');
+      await text(refreshedCorrection);
+      await text('This memory changed. Review the current version before starting again.');
+      assert.equal(await buttonExists('Save correction'), false);
+      assert.deepEqual(browserMemoryVersions, []);
+      assert.deepEqual(await memoryReviewCase.snapshot(), beforeCorrectionRefresh);
+      await openCorrection();
+      await press('Save correction');
       await text('The memory could not be changed. Review the current version.');
       await text(competingCorrection);
-      await correctFromBrowser();
+      await openCorrection();
+      await press('Save correction');
       await text('Memory correction saved.');
       await text(browserCorrection);
+      assert.deepEqual(browserMemoryVersions, ['"v2"', '"v3"']);
       await press('View revisions');
       await text('Founder correction');
       await press('Close revisions');
       await press('Remove memory');
+      const refreshedRemoval = 'Correction committed while removal was open';
+      await compete(4, refreshedRemoval);
+      const beforeRemovalRefresh = await memoryReviewCase.snapshot();
+      await press('Refresh approved memory');
+      await text(refreshedRemoval);
+      await text('This memory changed. Review the current version before starting again.');
+      assert.equal(await buttonExists('Confirm removal'), false);
+      assert.deepEqual(browserMemoryVersions, ['"v2"', '"v3"']);
+      assert.deepEqual(await memoryReviewCase.snapshot(), beforeRemovalRefresh);
+      await press('Remove memory');
       await press('Confirm removal');
       await text('The change could not be confirmed.');
+      assert.deepEqual(browserMemoryVersions, ['"v2"', '"v3"', '"v5"']);
       await press('View last changed memory history');
       await text('Removed by founder');
       await cdp('Page.reload');
@@ -2042,10 +2089,19 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
       const pendingBeforeBrowser = (await requestReview(listPath, 200)).items;
       assert.ok(pendingBeforeBrowser.length);
       const browserProposal = await seed();
-      await browserJourney({ account, idea, url, token: fixtureToken, allowed, memoryReviewCase: {
-        proposal: browserProposal, conversation: first, text: 'Synthetic proposal awaiting review',
-        remainingText: pendingBeforeBrowser[0].proposedText
-      } });
+      await memoryTest.test('Chromium fences refreshed correction, removal and proposal-edit intents', async () => {
+        await browserJourney({ account, idea, url, token: fixtureToken, allowed, memoryReviewCase: {
+          proposal: browserProposal, conversation: first, text: 'Synthetic proposal awaiting review',
+          remainingText: pendingBeforeBrowser[0].proposedText,
+          snapshot: async () => ({ epoch: await epoch(), rows: await recordedRows() }),
+          async advanceProposal() {
+            // Simulate a newer authoritative proposal without mounting a proposal edit route.
+            const result = await pool.query(`UPDATE "MemoryProposal" SET version=2
+              WHERE id=$1 AND "ideaId"=$2 AND status='PROPOSED' AND version=1`, [browserProposal, idea]);
+            assert.equal(result.rowCount, 1);
+          }
+        } });
+      });
       assert.deepEqual((await requestReview(listPath, 200)).items, pendingBeforeBrowser);
     }
     await memoryTest.test('IMP7B-23: correction lineage, version races, removal and generation fencing', async () => {
