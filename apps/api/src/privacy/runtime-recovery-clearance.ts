@@ -18,6 +18,7 @@ const decisionSchema = z.strictObject({
     'founders-lens:local-workspace:edit-idea', 'founders-lens:local-workspace:memory-review',
     'founders-lens:local-workspace:read-conversations', 'founders-lens:local-workspace:create-conversation',
     'founders-lens:local-workspace:update-research-consent',
+    'founders-lens:local-research:admit',
     'founders-lens:local-workspace:save-user-message',
     'founders-lens:local-generation:submit', 'founders-lens:local-generation:dispatch',
     'founders-lens:local-generation:execute', 'founders-lens:local-generation:status']),

@@ -19,7 +19,7 @@ export const uuid = z.uuid();
 // PostgreSQL rejects NUL. A lone surrogate (half of a UTF-16 pair) cannot be
 // encoded as UTF-8 without changing the text, so reject it before persistence.
 const storageText = z.string().refine(value => value.isWellFormed() && !value.includes('\0'));
-function boundedText(maxCodePoints: number) {
+export function boundedText(maxCodePoints: number) {
   // The string iterator counts Unicode code points. String.length counts UTF-16
   // units, so a character such as an emoji can count as two with String.length.
   return storageText.refine(value => Array.from(value).length <= maxCodePoints).meta({ maxLength: maxCodePoints });
