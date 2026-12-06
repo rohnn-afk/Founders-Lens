@@ -633,7 +633,9 @@ async function independentAuthority(credentials, primary, reader, admin) {
     .replace(":'reader_password'", "'" + credentials.authorityReader + "'")
     .replace(":'writer_password'", "'" + credentials.authorityWriter + "'"));
   const epoch = randomUUID(), integrityKey = randomBytes(32), subjectVersions = [1];
-  const namespace = 'hmac-sha256-v1:' + secret();
+  const challengeKey = randomBytes(32);
+  const namespace = 'hmac-sha256-v1:' + createHmac('sha256', challengeKey)
+    .update(JSON.stringify(['deletion-challenge-namespace-v1'])).digest('hex');
   const seal = versions => createHmac('sha256', integrityKey)
     .update(JSON.stringify(['suppression-coverage-v2', epoch, versions, namespace])).digest('hex');
   await admin.query('GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO ledger_reader');
@@ -653,12 +655,15 @@ async function independentAuthority(credentials, primary, reader, admin) {
     return JSON.stringify({ payload: bytes.toString('base64url'),
       signature: sign(null, bytes, keys.privateKey).toString('base64url') });
   }
-  return { ledger, signed, async suppressIdea(scope) {
+  return { ledger, signed, async suppressIdea(scope, subject) {
     const writer = new Pool({ host: '127.0.0.1', port: 55440, database: 'suppression_proof',
-      user: 'ledger_writer', password: credentials.authorityWriter });
+      user: 'ledger_writer', password: credentials.authorityWriter, connectionTimeoutMillis: 1500, statement_timeout: 4000 });
     try {
-      await createSuppressionLedger(writer, { epoch, integrityKey, subjectVersions, challengeNamespace: namespace })
-        .admit({ scope, operationId: randomUUID(), fingerprint: secret(), policyVersion: 'synthetic-memory-review' });
+      const validUntil = Date.now() + 10_000;
+      await createSuppressionLedger(writer, { epoch, integrityKey, subjectVersions, challengeKey })
+        .reserve({ scope, operationId: randomUUID(), fingerprint: secret(), policyVersion: 'synthetic-memory-review' },
+          { identity: { instanceId: scope.instanceId, subject, sessionId: 'sess_synthetic', expiresAt: validUntil },
+            challengeId: 'memory_review_fixture', validUntil });
     } finally { await writer.end(); }
   }, async retained(versions) {
     await admin.query('UPDATE authority.coverage SET subject_versions=$1,integrity=$2', [versions, seal(versions)]);
@@ -1981,7 +1986,10 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
       } });
       assert.deepEqual((await requestReview(listPath, 200)).items, pendingBeforeBrowser);
     }
-    await trusted.suppressIdea({ kind: 'IDEA', instanceId: instance, accountId: account, ideaId: idea });
+    await trusted.suppressIdea({ kind: 'IDEA', instanceId: instance, accountId: account, ideaId: idea }, subject);
+    const { inventoryDigest } = await trusted.ledger.runtimeSnapshot();
+    verifyReview = trusted.decision(reviewPurpose, pool, { inventoryDigest });
+    await verifyReview();
     const suppressed = await requestReview(path(firstProposal, 'accept'), 503, replay);
     assert.deepEqual(Object.keys(suppressed), ['error']);
     assert.equal(suppressed.error.code, 'DEPENDENCY_UNAVAILABLE');
