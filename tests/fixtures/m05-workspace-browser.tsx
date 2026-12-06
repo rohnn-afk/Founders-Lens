@@ -57,7 +57,8 @@ const workspace: WorkspaceApi = {
   memoryRevisions: (memory, cursor, signal) =>
     read('/memory/' + memory + '/revisions' + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''), signal),
   async patchMemory(_idea, memory, version, body, signal) {
-    return await request('/memory/' + memory, signal, 'PATCH', undefined, body, version) as
+    const result = await request('/memory/' + memory, signal, 'PATCH', undefined, body, version);
+    return (result.status === 200 ? result : { status: result.status }) as
       Awaited<ReturnType<NonNullable<WorkspaceApi['patchMemory']>>>;
   },
   async reviewMemory(_idea, decision, signal) {
