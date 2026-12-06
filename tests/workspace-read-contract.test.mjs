@@ -4,7 +4,9 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import test from 'node:test';
 import express from 'express';
 import { conversationCreate, ideaCreate, ideaDto, ideaPatch, input, output, WorkspaceCursor } from '../apps/api/dist/workspace/contracts.js';
-import { workspaceRoutes } from '../apps/api/dist/workspace/routes.js';
+import { localConversationRoutes, workspaceRoutes } from '../apps/api/dist/workspace/routes.js';
+import { workspaceCors, localWorkspaceOrigin } from '../apps/api/dist/workspace/cors.js';
+import { attachRequestContext } from '../apps/api/dist/security/request-context.js';
 
 test('cursor preserves its anchor and rejects tampering and scope changes', () => {
   const cursors = new WorkspaceCursor(randomBytes(32));
@@ -65,6 +67,40 @@ test('conversation creation cannot opt in to proactive research', () => {
   assert.deepEqual(input(conversationCreate, {}), {});
   assert.deepEqual(input(conversationCreate, { proactiveResearch: false }), { proactiveResearch: false });
   assert.throws(() => input(conversationCreate, { proactiveResearch: true }), { status: 400, code: 'VALIDATION_ERROR' });
+});
+
+test('the local consent PATCH requires one strong version and only accepts explicit consent', async t => {
+  const id = randomUUID(), ideaId = randomUUID();
+  const calls = [];
+  const app = express();
+  app.use(attachRequestContext);
+  app.use('/api/v1', workspaceCors(false, { create: false, save: false, consent: true }),
+    localConversationRoutes({ async consent(_principal, conversationId, match, enabled) {
+      calls.push({ conversationId, match, enabled });
+      return { id, ideaId, status: 'ACTIVE', proactiveResearch: enabled, version: 2 };
+    } }, async request => request.get('Authorization') ? {} : null));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const url = 'http://127.0.0.1:' + server.address().port + '/api/v1/conversations/' + id;
+  const preflight = await fetch(url, { method: 'OPTIONS', headers: { Origin: localWorkspaceOrigin,
+    'Access-Control-Request-Method': 'PATCH', 'Access-Control-Request-Headers': 'authorization,content-type,if-match' } });
+  assert.equal(preflight.status, 204);
+  for (const [match, body, status] of [
+    [undefined, { proactiveResearch: true }, 428],
+    ['W/"v1"', { proactiveResearch: true }, 400],
+    ['"v1"', { proactiveResearch: 'true' }, 400],
+    ['"v1"', { proactiveResearch: true, ownerId: 'foreign' }, 400],
+    ['"v1"', { proactiveResearch: true }, 200]
+  ]) {
+    const response = await fetch(url, { method: 'PATCH', headers: { Origin: localWorkspaceOrigin,
+      Authorization: 'synthetic', 'Content-Type': 'application/json', ...(match && { 'If-Match': match }) },
+    body: JSON.stringify(body) });
+    assert.equal(response.status, status);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    if (status === 200) assert.equal(response.headers.get('etag'), '"v2"');
+  }
+  assert.deepEqual(calls, [{ conversationId: id, match: '"v1"', enabled: true }]);
 });
 
 test('summary validation limits only creation and rejects storage-unsafe input', () => {

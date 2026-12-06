@@ -703,6 +703,10 @@ async function postgres(id, run, credentials) {
           GRANT CONNECT ON DATABASE ${database} TO fl_research_worker`);
         await admin.query(await readFile('scripts/database/local-research-invocation-grants.sql', 'utf8'));
         await verifyResearchInvocationBoundary(admin, credentials.researchWorker, consentAccount, consentIdea);
+        await admin.query(`CREATE ROLE fl_p8_conversations LOGIN NOINHERIT PASSWORD '${credentials.consent}'`);
+        const conversationGrants = await readFile('tests/fixtures/p8-conversation-grants.sql', 'utf8');
+        await admin.query(conversationGrants.replace('founders_lens_p6_local', database));
+        await admin.query(await readFile('scripts/database/local-research-consent-grants.sql', 'utf8'));
       }
     } catch (error) {
       await admin.query('ROLLBACK');
@@ -885,6 +889,30 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
   await fixture.query('INSERT INTO "Conversation" (id,"ideaId","updatedAt") VALUES ($1,$3,now()),($2,$3,now())', [first, second, idea]);
   const principal = { localUserId: account, clerkSubject: subject, clerkInstanceId: instance, accountStatus: 'ACTIVE',
     subjectKeys: [{ version: 1, digest }] };
+  if (trusted) {
+    const consentPool = new Pool({ host: '127.0.0.1', port: 55439, database,
+      user: 'fl_p8_conversations', password: credentials.consent, connectionTimeoutMillis: 1000, statement_timeout: 3000 });
+    const consentClient = new PrismaClient({ adapter: new PrismaPg(consentPool) });
+    try {
+      const loadDecision = trusted.decision('founders-lens:local-workspace:update-research-consent', consentPool);
+      const approved = await loadDecision();
+      const access = localConversationOperations(consentClient, trusted.ledger.authority, randomBytes(32), {
+        read: async () => (await loadDecision()).expiresAt,
+        consent: { target: approved.primaryTarget, verify: async () => (await loadDecision()).expiresAt }
+      });
+      assert.equal((await access.conversation(principal, second)).proactiveResearch, false);
+      const optedIn = await access.consent(principal, second, '"v1"', true);
+      assert.equal(optedIn.proactiveResearch, true);
+      assert.equal(optedIn.version, 2);
+      await assert.rejects(access.consent(principal, second, '"v1"', false), { status: 412 });
+      const optedOut = await access.consent(principal, second, '"v2"', false);
+      assert.equal(optedOut.version, 3);
+      assert.equal((await access.conversation(principal, second)).proactiveResearch, false);
+    } finally {
+      await consentClient.$disconnect();
+      await consentPool.end();
+    }
+  }
   const accountScope = JSON.stringify(['ACCOUNT', instance, 1, digest, 'ALL']);
   const ideaScope = JSON.stringify(['IDEA', instance, account, idea]);
   const evidence = (scope, { nonce }) => {
@@ -2392,7 +2420,7 @@ test('isolated HTTP submission through outbox, BullMQ and the fake generation wo
   const network = 'm05-e2e-' + run;
   const credentials = Object.fromEntries([...Object.keys(roles), 'bootstrap', 'redis', 'context', 'contextVerifier',
     'authorityAdmin', 'authorityReader', 'authorityWriter', 'memoryReview', 'standaloneSubmit', 'standaloneDispatch',
-    'standaloneWorker', 'researchWorker'].map(name => [name, secret()]));
+    'standaloneWorker', 'researchWorker', 'consent'].map(name => [name, secret()]));
   const redisUrl = new URL('redis://:' + credentials.redis + '@127.0.0.1:56382/0');
   const pools = {}, containers = [];
   let networkId, redis, queue, consumer, prisma, submissionPrisma, memoryPrisma, server;

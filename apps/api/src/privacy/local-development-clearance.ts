@@ -15,6 +15,7 @@ const purposeRole: Partial<Record<RuntimeRecoveryDecision['purpose'], string>> =
   'founders-lens:local-workspace:memory-review': 'fl_memory_review',
   'founders-lens:local-workspace:read-conversations': 'fl_p8_conversations',
   'founders-lens:local-workspace:create-conversation': 'fl_p8_conversations',
+  'founders-lens:local-workspace:update-research-consent': 'fl_p8_conversations',
   'founders-lens:local-workspace:save-user-message': 'fl_p8_conversations',
   'founders-lens:local-generation:submit': 'fl_p9_submit',
   'founders-lens:local-generation:status': 'fl_p9_submit',

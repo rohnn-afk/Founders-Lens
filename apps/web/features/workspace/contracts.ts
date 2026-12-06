@@ -11,7 +11,7 @@ export type Idea = {
 };
 export type Conversation = {
   id: string; ideaId: string; title?: string | null; status: 'ACTIVE' | 'ARCHIVED';
-  proactiveResearch: boolean; version: number; createdAt?: string; canReviewMemory?: boolean;
+  proactiveResearch: boolean; version: number; createdAt?: string; canReviewMemory?: boolean; canUpdateResearchConsent?: boolean;
 };
 export type Page<T> = { items: T[]; page: { nextCursor: string | null; hasMore: boolean } };
 export type ConversationPage = Page<Conversation> & { canCreate?: boolean };
@@ -69,6 +69,7 @@ export type MemoryRevision = { id: string; memoryId: string; version: number; te
 export type MemoryPatch = { text: string } | { status: 'REMOVED' };
 export type MemoryDecision = { action: 'accept' | 'dismiss'; id: string; version: number; key: string; approvedText?: string };
 export interface WorkspaceApi {
+  updateResearchConsent?(ideaId: string, id: string, version: number, enabled: boolean, signal: AbortSignal): Promise<Reply<Conversation>>;
   memories?(id: string, cursor: string | null, signal: AbortSignal): Promise<Reply<Page<ActiveMemory>>>;
   memoryRevisions?(id: string, cursor: string | null, signal: AbortSignal): Promise<Reply<Page<MemoryRevision>>>;
   patchMemory?(ideaId: string, id: string, version: number, body: MemoryPatch,

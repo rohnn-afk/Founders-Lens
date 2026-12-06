@@ -4,7 +4,7 @@ import { json, Router, type Request, type Response } from 'express';
 import { SecurityError, securityFailure } from '../security/errors.js';
 import type { Principal } from '../security/principal.js';
 import { attachRequestContext, requestContext } from '../security/request-context.js';
-import { conversationCreate, emptyQuery, etag, ideaCreate, ideaDetailsPatch, ideaPatch, idempotencyKey, ifMatch, input,
+import { conversationConsentPatch, conversationCreate, emptyQuery, etag, ideaCreate, ideaDetailsPatch, ideaPatch, idempotencyKey, ifMatch, input,
   listQuery, preferencesPatch, uuid, WorkspaceError } from './contracts.js';
 import type { WorkspaceService } from './service.js';
 import { messageCreate, SubmissionError, transcriptQuery, type MessageCreate, type TranscriptQuery } from '../submission/contracts.js';
@@ -67,6 +67,7 @@ export type LocalConversationOperations = {
   conversation(principal: Principal, id: string): Promise<unknown>;
   history(principal: Principal, id: string, query: TranscriptQuery): Promise<unknown>;
   create?: (principal: Principal, id: string, body: z.infer<typeof conversationCreate>) => Promise<unknown>;
+  consent?: (principal: Principal, id: string, match: string, enabled: boolean) => ReturnType<WorkspaceService['updateConversationConsent']>;
   save?: (principal: Principal, id: string, key: string, body: MessageCreate) => Promise<unknown>;
 };
 
@@ -133,8 +134,20 @@ export function localConversationRoutes(operations: LocalConversationOperations,
     input(emptyQuery, req.query);
     const conversation = await operations.conversation(principal, routeId(req, 'conversationId'));
     if (operations.save) res.set('X-Workspace-Message-Save', 'enabled');
+    if (operations.consent) res.set('X-Workspace-Research-Consent', 'enabled');
     sendReadDto(res, conversation);
   }));
+  if (operations.consent) {
+    const updateConsent = operations.consent;
+    documentedRoute(router, 'patch', '/conversations/:conversationId', handle(async (req, res, principal) => {
+      input(emptyQuery, req.query);
+      const id = routeId(req, 'conversationId'), match = ifMatch(readSingleHeader(req, 'if-match'));
+      await parseRequestBody(req, res);
+      const result = await updateConsent(principal, id, match, input(conversationConsentPatch, req.body).proactiveResearch);
+      res.set('ETag', etag(result.version));
+      sendReadDto(res, result);
+    }));
+  }
   documentedRoute(router, 'get', '/conversations/:conversationId/messages', handle(async (req, res, principal) => {
     sendReadDto(res, await operations.history(principal, routeId(req, 'conversationId'), input(transcriptQuery, req.query)));
   }));

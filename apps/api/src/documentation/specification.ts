@@ -2,7 +2,7 @@
 import { generation } from '../generation/contracts.js';
 import { messageDto, userMessageDto } from '@founders-lens/transcript-contract';
 import { acceptanceRef, messageCreate, transcriptQuery } from '../submission/contracts.js';
-import { conversationCreate, conversationDto, ideaCreate, ideaDetailsPatch, ideaDto, idempotencyKey, listQuery, uuid } from '../workspace/contracts.js';
+import { conversationConsentPatch, conversationCreate, conversationDto, ideaCreate, ideaDetailsPatch, ideaDto, idempotencyKey, listQuery, uuid } from '../workspace/contracts.js';
 import { workspacePrefix, type RegisteredOperation } from './routes.js';
 
 const tags = ['Health', 'Ideas', 'Conversations', 'Messages', 'Generation', 'Memory', 'Research'] as const;
@@ -149,8 +149,20 @@ const catalog: Record<string, Operation> = {
     description: 'Returns an active conversation in an active idea after checking account and parent access.',
     extraErrors: [404], responses: { 200: { ...success(activeConversationDto, conversation), headers: {
       'X-Workspace-Message-Save': { description: 'Present when the local save-only message route is admitted.',
+        schema: { type: 'string', enum: ['enabled'] } },
+      'X-Workspace-Research-Consent': { description: 'Present when local consent updates are available.',
         schema: { type: 'string', enum: ['enabled'] } }
     } } }
+  },
+  'patch /conversations/:conversationId': {
+    operationId: 'updateConversationResearchConsent', tag: 'Conversations', summary: 'Update proactive research consent',
+    description: 'Set consent for new automatic research in this conversation. Accepted jobs retain their lifecycle.',
+    parameters: [parameter('If-Match', 'header', 'Strong version validator from the current conversation.',
+      { type: 'string', pattern: '^"v[1-9][0-9]*"$' }, '"v1"')],
+    requestBody: body(schema(conversationConsentPatch), { proactiveResearch: true }, '64 KiB'),
+    extraErrors: [404, 412, 413, 415, 428],
+    responses: { 200: { ...success(activeConversationDto, { ...conversation, proactiveResearch: true, version: 2 }),
+      headers: { ETag: { description: 'Updated version validator.', schema: { type: 'string' }, example: '"v2"' } } } }
   },
   'get /conversations/:conversationId/messages': {
     operationId: 'listMessages', tag: 'Messages', summary: 'Read the conversation transcript',
