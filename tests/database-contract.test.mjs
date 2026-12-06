@@ -60,8 +60,9 @@ const attempt = (f, number, extra = {}) => ({ id: randomUUID(), conversationId: 
 test('Prisma 7 translation preserves the entire approved domain and additive guard order', async () => {
   const { sql } = await reviewedMigration();
   const schema = await readFile(path.join(root, 'apps/api/prisma/schema.prisma'), 'utf8');
-  assert.equal((schema.match(/^model /gm) ?? []).length, 25);
+  assert.equal((schema.match(/^model /gm) ?? []).length, 26);
   assert.match(schema, /^model GenerationProviderReceipt \{/m);
+  assert.match(schema, /^model ResearchProviderInvocation \{/m);
   assert.equal((schema.match(/^enum /gm) ?? []).length, 24);
   assert.ok(sql.indexOf('CREATE TRIGGER') > sql.lastIndexOf('ADD CONSTRAINT', sql.indexOf('-- Approved SQL guards')));
   assert.match(sql, /experiment_plan_title_shape[\s\S]*?NOT VALID/);
@@ -187,7 +188,8 @@ test('real PostgreSQL database foundation', { skip: !live, timeout: 90_000 }, as
     const expectedMigrations = [
       ['0001_approved_baseline', checksum],
       ...await Promise.all(['0002_p9_context', '0003_p9_provider_receipt', '0004_m06_selected_context',
-        '0005_m06_approved_memory', '0006_m07_memory_lifecycle'].map(async name => [
+        '0005_m06_approved_memory', '0006_m07_memory_lifecycle', '0007_m07_research_consent',
+        '0008_m07_research_provider_invocation'].map(async name => [
         name, sha256(await readFile(path.join(root, 'apps/api/prisma/migrations', name, 'migration.sql')))
       ]))
     ];
@@ -202,6 +204,7 @@ test('real PostgreSQL database foundation', { skip: !live, timeout: 90_000 }, as
         const tables = (await client.query("SELECT tablename,tableowner FROM pg_tables WHERE schemaname='public'")).rows;
         assert.equal(tables.length, 26);
         assert.ok(tables.some(row => row.tablename === 'GenerationProviderReceipt'));
+        assert.ok(tables.some(row => row.tablename === 'ResearchProviderInvocation'));
         assert.ok(tables.every(row => row.tableowner === 'fl_m02_migrator'));
         const enums = (await client.query("SELECT t.typname, array_agg(e.enumlabel::text ORDER BY e.enumsortorder) AS labels FROM pg_type t JOIN pg_enum e ON e.enumtypid=t.oid JOIN pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname='public' GROUP BY t.typname")).rows;
         assert.equal(enums.length, 24);

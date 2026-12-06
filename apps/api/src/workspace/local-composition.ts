@@ -155,9 +155,14 @@ export async function localWorkspaceComposition(env: NodeJS.ProcessEnv) {
         const read = await conversationPermission('FL_P8_READ_DECISION', 'founders-lens:local-workspace:read-conversations');
         const create = await conversationPermission('FL_P8_CREATE_DECISION', 'founders-lens:local-workspace:create-conversation').catch(() => undefined);
         const save = await conversationPermission('FL_P8_SAVE_DECISION', 'founders-lens:local-workspace:save-user-message').catch(() => undefined);
+        const consentClearance = daily ? permission(target, 'founders-lens:local-workspace:update-research-consent',
+          'FL_P8_RESEARCH_CONSENT_DECISION') : undefined;
+        const consentDecision = await consentClearance?.verifiedDecision().catch(() => undefined);
         conversationClient = new PrismaClient({ adapter: new PrismaPg(target), log: [], errorFormat: 'minimal' });
         conversations = localConversationOperations(conversationClient, authority.authority, cursorKey,
-          { read, ...(create && { create }), ...(save && { save }) });
+          { read, ...(create && { create }), ...(save && { save }),
+            ...(consentClearance && consentDecision && { consent: { verify: consentClearance.verifiedDeadline,
+              target: consentDecision.primaryTarget } }) });
       } catch {
         await conversationPool?.end();
         conversationPool = undefined;
@@ -216,7 +221,8 @@ export async function localWorkspaceComposition(env: NodeJS.ProcessEnv) {
       memoryReview = memoryReviewService(memoryClient, authority.authority, cursorKey, reviewClearance.verifiedDecision);
     }
     const router = Router();
-    router.use(workspaceCors(Boolean(create), conversations && { create: Boolean(conversations.create), save: Boolean(conversations.save) },
+    router.use(workspaceCors(Boolean(create), conversations && { create: Boolean(conversations.create), save: Boolean(conversations.save),
+      consent: Boolean(conversations.consent) },
       generationConversation, origin, Boolean(edit), Boolean(memoryReview)));
     const authenticate = async (request: Request) => {
       const verified = await clerk.authenticate(request.headers, request.rawHeaders);

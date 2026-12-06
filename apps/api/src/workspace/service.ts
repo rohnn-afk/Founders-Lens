@@ -212,7 +212,7 @@ export class WorkspaceService {
       await tx.idea(principal, id, 'write', localGuard);
       localGuard?.();
       const row = await tx.createConversation({ ideaId: id, title: body.title ?? null,
-        ...(body.proactiveResearch === undefined ? {} : { proactiveResearch: body.proactiveResearch }) });
+        proactiveResearch: false });
       localGuard?.();
       return projectConversation(row);
     });
@@ -228,6 +228,23 @@ export class WorkspaceService {
       const row = await tx.conversation(id, child.ideaId);
       if (!row || (localGuard && row.status !== 'ACTIVE')) throw new SecurityError('RESOURCE_NOT_FOUND');
       return projectConversation(row);
+    });
+  }
+  async updateConversationConsent(principal: Principal, id: string, match: string, proactiveResearch: boolean,
+    target: string, clearanceDeadline: () => number) {
+    await this.requireAccountClearance(principal);
+    const child = await this.repo.conversationParent(principal, id);
+    if (!child) throw new SecurityError('RESOURCE_NOT_FOUND');
+    await this.authorizeIdeaAccess(principal, child.ideaId, 'write');
+    return this.repo.transaction(principal, async tx => {
+      await tx.idea(principal, child.ideaId, 'write');
+      await tx.verifyConversationWrite(target, clearanceDeadline());
+      const row = await tx.conversation(id, child.ideaId);
+      if (!row || row.status !== 'ACTIVE') throw new SecurityError('RESOURCE_NOT_FOUND');
+      if (etag(row.metadataVersion) !== match) throw new WorkspaceError(412, 'PRECONDITION_FAILED');
+      const updated = await tx.updateConversationConsent(id, child.ideaId, row.metadataVersion, proactiveResearch);
+      await tx.verifyConversationWrite(target, clearanceDeadline());
+      return projectConversation(updated);
     });
   }
   async preferences(principal: Principal, match: string, patch: z.infer<typeof preferencesPatch>) {

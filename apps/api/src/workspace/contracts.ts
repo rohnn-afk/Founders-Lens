@@ -19,7 +19,7 @@ export const uuid = z.uuid();
 // PostgreSQL rejects NUL. A lone surrogate (half of a UTF-16 pair) cannot be
 // encoded as UTF-8 without changing the text, so reject it before persistence.
 const storageText = z.string().refine(value => value.isWellFormed() && !value.includes('\0'));
-function boundedText(maxCodePoints: number) {
+export function boundedText(maxCodePoints: number) {
   // The string iterator counts Unicode code points. String.length counts UTF-16
   // units, so a character such as an emoji can count as two with String.length.
   return storageText.refine(value => Array.from(value).length <= maxCodePoints).meta({ maxLength: maxCodePoints });
@@ -33,7 +33,8 @@ export const ideaPatch = z.strictObject({ title: title.optional(), summary: stor
 export const ideaDetailsPatch = z.strictObject({
   title: ideaTitle.optional(), summary: ideaSummary.nullable().optional()
 }).refine(value => value.title !== undefined || value.summary !== undefined).meta({ minProperties: 1 });
-export const conversationCreate = z.strictObject({ title: title.optional(), proactiveResearch: z.boolean().optional() });
+export const conversationCreate = z.strictObject({ title: title.optional(), proactiveResearch: z.literal(false).optional() });
+export const conversationConsentPatch = z.strictObject({ proactiveResearch: z.boolean() });
 export const preferencesPatch = z.strictObject({ language: z.enum(['en', 'hinglish']).optional(), researchEnabled: z.boolean().optional() });
 export const idempotencyKey = z.string().min(8).max(128);
 export const emptyQuery = z.strictObject({});

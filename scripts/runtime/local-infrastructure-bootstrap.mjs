@@ -172,7 +172,10 @@ try {
   }
   await primary.query(`GRANT CONNECT ON DATABASE ${target.database} TO fl_p9_submit, fl_p9_dispatch, fl_p9_worker, fl_p9_context_verifier`);
   await primary.query(await readFile('scripts/database/local-generation-grants.sql', 'utf8'));
-  if (dev) await primary.query(await readFile('scripts/database/local-memory-review-grants.sql', 'utf8'));
+  if (dev) {
+    await primary.query(await readFile('scripts/database/local-memory-review-grants.sql', 'utf8'));
+    await primary.query(await readFile('scripts/database/local-research-consent-grants.sql', 'utf8'));
+  }
   await primary.query('ALTER ROLE fl_p6_provision NOLOGIN PASSWORD NULL');
   await authority.query(`REVOKE CONNECT, TEMPORARY ON DATABASE postgres,template1 FROM PUBLIC;
     GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO ledger_reader`);

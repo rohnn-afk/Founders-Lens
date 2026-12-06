@@ -128,11 +128,17 @@ export function createLocalConversationApi(getToken: (options?: { skipCache?: bo
       return 'data' in reply ? { ...reply, data: { ...reply.data, canCreate } } : reply;
     },
     async conversation(id, signal) {
-      let canReviewMemory = false;
+      const capabilities: Pick<Conversation, 'canReviewMemory' | 'canUpdateResearchConsent'> = {};
       const reply = await request<Conversation>(conversationPath(id), signal, verify(v => conversation(v) && v.id === id),
-        undefined, headers => { canReviewMemory = headers.get('X-Workspace-Memory-Review') === 'enabled'; });
-      return 'data' in reply && canReviewMemory ? { ...reply, data: { ...reply.data, canReviewMemory } } : reply;
+        undefined, headers => {
+          if (headers.get('X-Workspace-Memory-Review') === 'enabled') capabilities.canReviewMemory = true;
+          if (headers.get('X-Workspace-Research-Consent') === 'enabled') capabilities.canUpdateResearchConsent = true;
+        });
+      return 'data' in reply ? { ...reply, data: { ...reply.data, ...capabilities } } : reply;
     },
+    updateResearchConsent: (ideaId, id, version, enabled, signal) => request<Conversation>(conversationPath(id), signal,
+      verify(value => conversation(value, ideaId) && value.id === id && value.version === version + 1 &&
+        value.proactiveResearch === enabled), { version, body: { proactiveResearch: enabled } }),
     memories: (id, cursor, signal) => request<Page<ActiveMemory>>(withCursor(ideaPath(id) + '/memory', cursor), signal,
       value => page(value, row => memory(row, id) && row.status === 'ACTIVE' && validMemoryProvenance(row.provenance))),
     memoryRevisions: (id, cursor, signal) => request<Page<MemoryRevision>>(

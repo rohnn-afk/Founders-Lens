@@ -4,7 +4,7 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Message, MessageApi, Page, SavedMessageApi } from './contracts';
+import type { Conversation, Message, MessageApi, Page, SavedMessageApi } from './contracts';
 import { createGenerationController, isTerminal, type GenerationView } from './generation-controller';
 import { createMessageController } from './message-controller';
 import { readConversation, type ReadResult } from './read-controller';
@@ -39,9 +39,62 @@ export function ConversationView({ ideaId, conversationId }: { ideaId: string; c
       <h1>{conversation.title || 'Untitled conversation'}</h1>
     </header>
     {archived && <p className={styles['feedback']} role="status">Archived (read only)</p>}
+    {conversation.canUpdateResearchConsent && !archived && !readOnly &&
+      <ResearchConsent key={conversationId} conversation={conversation} />}
     {conversation.canReviewMemory && !archived && !readOnly && <MemoryWorkspace key={conversationId} ideaId={ideaId} />}
     <ConversationMessages ideaId={ideaId} conversationId={conversationId} archived={readOnly || archived} />
   </>;
+}
+
+function ResearchConsent({ conversation }: { conversation: Conversation }) {
+  const { api, scope, reads, invalidateSession } = useWorkspace();
+  const [observed, setObserved] = useState(conversation);
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [needsRefresh, setNeedsRefresh] = useState(false);
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => pending.current?.abort(), []);
+  const current = conversation.version >= observed.version ? conversation : observed;
+
+  async function act(enabled?: boolean) {
+    if (pending.current || (enabled !== undefined && (needsRefresh || !api.updateResearchConsent))) return;
+    const controller = new AbortController();
+    pending.current = controller;
+    const signal = AbortSignal.any([scope.signal, controller.signal]);
+    setBusy(true);
+    setNotice('');
+    try {
+      const reply = enabled === undefined ? await api.conversation(current.id, signal)
+        : await api.updateResearchConsent?.(current.ideaId, current.id, current.version, enabled, signal);
+      if (signal.aborted || !reads.isCurrent(scope)) return;
+      if (reply?.status === 401 || reply?.status === 403 || reply?.status === 404) {
+        invalidateSession(reply.status === 401 ? 'signed-out' : reply.status === 403 ? 'blocked' : 'unavailable');
+      } else if (reply?.status === 200 && reply.data.ideaId === current.ideaId && reply.data.id === current.id) {
+        setObserved(reply.data);
+        setNeedsRefresh(false);
+      } else {
+        setNeedsRefresh(true);
+        setNotice(reply?.status === 412 ? 'Consent changed. Check the current setting before deciding again.'
+          : 'Consent could not be confirmed. Check the current setting.');
+      }
+    } catch {
+      if (!signal.aborted && reads.isCurrent(scope)) {
+        setNeedsRefresh(true);
+        setNotice('Consent could not be confirmed. Check the current setting.');
+      }
+    } finally {
+      pending.current = null;
+      if (!signal.aborted && reads.isCurrent(scope)) setBusy(false);
+    }
+  }
+
+  return <section aria-label="Proactive research">
+    <p role="status">{needsRefresh ? 'Last confirmed: proactive research' : 'Proactive research'} {current.proactiveResearch ? 'On' : 'Off'}. {notice}</p>
+    {needsRefresh ? <button type="button" disabled={busy} onClick={() => void act()}>Check current setting</button>
+      : <button type="button" disabled={busy} onClick={() => void act(!current.proactiveResearch)}>
+        {busy ? 'Saving setting…' : current.proactiveResearch ? 'Turn proactive research off' : 'Turn proactive research on'}
+      </button>}
+  </section>;
 }
 
 function ConversationMessages({ ideaId, conversationId, archived }: {

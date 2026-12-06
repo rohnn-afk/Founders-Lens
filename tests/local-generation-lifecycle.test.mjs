@@ -29,6 +29,8 @@ import { createGenerationRepository } from '../apps/api/dist/generation/reposito
 import { createGenerationService } from '../apps/api/dist/generation/service.js';
 import { generationRoutes } from '../apps/api/dist/generation/routes.js';
 import { localConversationOperations } from '../apps/api/dist/workspace/local-conversations.js';
+import { createResearchAdmission } from '../apps/api/dist/research/admission.js';
+import { researchProfile } from '../apps/api/dist/research/contracts.js';
 import { localConversationRoutes } from '../apps/api/dist/workspace/routes.js';
 import { suppressionScopeKey } from '../apps/api/dist/security/suppression-authority.js';
 import { dispatcher } from '../apps/dispatcher/dist/dispatch.js';
@@ -547,6 +549,60 @@ async function until(check) {
   throw new Error('Timed out waiting for isolated integration state');
 }
 
+async function verifyResearchInvocationBoundary(admin, password, account, idea) {
+  const job = randomUUID();
+  const { rows: [binding] } = await admin.query(`SELECT system_identifier::text || ':' || d.oid::text AS target,
+    clock_timestamp() + interval '30 seconds' AS clearance FROM pg_control_system(), pg_database d
+    WHERE d.datname = current_database()`);
+  await admin.query(`INSERT INTO public."ResearchJob"
+    (id,"ideaId",query,"dedupeKey",budget,status,"leaseEpoch","leaseClaimant","leaseUntil","deadlineAt")
+    VALUES ($1,$2,'Synthetic test','fixture','{}','RUNNING',1,'fixture-claimant',
+      clock_timestamp()+interval '30 seconds',clock_timestamp()+interval '30 seconds')`, [job, idea]);
+  const worker = new Pool({ host: '127.0.0.1', port: 55439, database, user: 'fl_research_worker', password,
+    max: 2, connectionTimeoutMillis: 1000, statement_timeout: 5000 });
+  const args = [account, idea, job, 'fixture-claimant', 1, binding.target, binding.clearance];
+  const authorize = 'SELECT m07_research.authorize_invocation($1,$2,$3,$4,$5,$6,$7) AS accepted';
+  const observe = 'SELECT m07_research.observe_usage($1,$2,$3,$4,$5,$6,$7,$8) AS accepted';
+  try {
+    assert.equal((await worker.query(authorize, args)).rows[0].accepted, false);
+    await admin.query(`INSERT INTO public."UsageLedger"
+      (id,"accountId","operationType",provider,"reservationId","reservedUnits","measuredUnits",unit,"reconciliationKey")
+      VALUES ($1,$2,'RESEARCH','synthetic-search-v1',$3,1,0,'SEARCH',$4)`,
+    [randomUUID(), account, job, 'research-v1:' + job]);
+    assert.equal((await worker.query(authorize, [...args.slice(0, 6), new Date(0)])).rows[0].accepted, false);
+    const first = await worker.connect();
+    const second = await worker.connect();
+    try {
+      const { rows: [backend] } = await second.query('SELECT pg_backend_pid() AS pid');
+      await first.query('BEGIN');
+      assert.equal((await first.query(authorize, args)).rows[0].accepted, true);
+      const competing = second.query(authorize, args).then(result => result.rows[0].accepted, error => error);
+      try {
+        await until(async () => (await admin.query('SELECT cardinality(pg_blocking_pids($1)) AS count',
+          [backend.pid])).rows[0].count > 0);
+        await first.query('COMMIT');
+        assert.equal(await competing, false);
+      } finally {
+        await first.query('ROLLBACK');
+        await competing;
+      }
+    } finally {
+      second.release();
+      first.release();
+    }
+    await assert.rejects(worker.query('DELETE FROM public."ResearchProviderInvocation"'), { code: '42501' });
+    await assert.rejects(worker.query('UPDATE public."ResearchProviderInvocation" SET "measuredUnits"=1'), { code: '42501' });
+    assert.equal((await worker.query(observe, [...args, 1])).rows[0].accepted, true);
+    assert.equal((await worker.query(observe, [...args, 1])).rows[0].accepted, true);
+    assert.equal((await worker.query(observe, [...args, 0])).rows[0].accepted, false);
+    const { rows: [receipt] } = await admin.query(`SELECT "measuredUnits", "observedAt">="authorizedAt" AS ordered
+      FROM public."ResearchProviderInvocation" WHERE "researchJobId"=$1`, [job]);
+    assert.deepEqual(receipt, { measuredUnits: 1, ordered: true });
+  } finally {
+    await worker.end();
+  }
+}
+
 async function postgres(id, run, credentials) {
   const migration = await readFile('apps/api/prisma/migrations/0001_approved_baseline/migration.sql');
   assert.equal(createHash('sha256').update(migration).digest('hex'), checksum);
@@ -618,7 +674,46 @@ async function postgres(id, run, credentials) {
         await admin.query(`GRANT USAGE ON SCHEMA p9_context TO fl_p9_other_context;
           GRANT EXECUTE ON FUNCTION p9_context.read_attempt(uuid,integer,integer) TO fl_p9_other_context`);
       }
+      const consentAccount = randomUUID(), consentIdea = randomUUID();
+      const inheritedConsent = randomUUID(), existingOptOut = randomUUID(), freshConversation = randomUUID();
+      await admin.query(`INSERT INTO public."UserAccount" (id,"clerkSubject","clerkInstanceId","subjectKey","updatedAt")
+        VALUES ($1,$2,'consent-migration-fixture',$3,now())`, [
+        consentAccount, 'consent-' + consentAccount, createHash('sha256').update(consentAccount).digest('hex')
+      ]);
+      await admin.query(`INSERT INTO public."Idea" (id,"ownerId",title,"updatedAt")
+        VALUES ($1,$2,'Synthetic consent migration',now())`, [consentIdea, consentAccount]);
+      await admin.query(`INSERT INTO public."Conversation" (id,"ideaId","updatedAt","metadataVersion")
+        VALUES ($1,$2,now(),4)`, [inheritedConsent, consentIdea]);
+      await admin.query(`INSERT INTO public."Conversation" (id,"ideaId","updatedAt","metadataVersion","proactiveResearch")
+        VALUES ($1,$2,now(),4,false)`, [existingOptOut, consentIdea]);
       await admin.query('COMMIT');
+      await admin.query(await readFile('apps/api/prisma/migrations/0007_m07_research_consent/migration.sql', 'utf8'));
+      await admin.query(await readFile('apps/api/prisma/migrations/0008_m07_research_provider_invocation/migration.sql', 'utf8'));
+      await admin.query('BEGIN');
+      await admin.query(`INSERT INTO public."Conversation" (id,"ideaId","updatedAt") VALUES ($1,$2,now())`,
+        [freshConversation, consentIdea]);
+      const { rows: consentRows } = await admin.query(`SELECT id,"proactiveResearch","metadataVersion"
+        FROM public."Conversation" WHERE "ideaId"=$1 ORDER BY "metadataVersion"`, [consentIdea]);
+      assert.deepEqual(consentRows, [
+        { id: freshConversation, proactiveResearch: false, metadataVersion: 1 },
+        { id: existingOptOut, proactiveResearch: false, metadataVersion: 4 },
+        { id: inheritedConsent, proactiveResearch: false, metadataVersion: 5 }
+      ]);
+      await admin.query('COMMIT');
+      if (!browserMode) {
+        await admin.query(`CREATE ROLE fl_research_worker LOGIN NOINHERIT PASSWORD '${credentials.researchWorker}';
+          GRANT CONNECT ON DATABASE ${database} TO fl_research_worker`);
+        await admin.query(await readFile('scripts/database/local-research-invocation-grants.sql', 'utf8'));
+        await verifyResearchInvocationBoundary(admin, credentials.researchWorker, consentAccount, consentIdea);
+        await admin.query(`CREATE ROLE fl_p8_conversations LOGIN NOINHERIT PASSWORD '${credentials.consent}'`);
+        const conversationGrants = await readFile('tests/fixtures/p8-conversation-grants.sql', 'utf8');
+        await admin.query(conversationGrants.replace('founders_lens_p6_local', database));
+        await admin.query(await readFile('scripts/database/local-research-consent-grants.sql', 'utf8'));
+        await admin.query(`CREATE ROLE fl_research_admission LOGIN NOINHERIT PASSWORD '${credentials.researchAdmission}';
+          GRANT CONNECT ON DATABASE ${database} TO fl_research_admission;
+          GRANT SELECT (id,"ideaId") ON public."ResearchJob" TO ${roles.fixture}`);
+        await admin.query(await readFile('scripts/database/local-research-admission-grants.sql', 'utf8'));
+      }
     } catch (error) {
       await admin.query('ROLLBACK');
       throw error;
@@ -788,6 +883,37 @@ async function independentAuthority(credentials, primary, reader, admin) {
   } };
 }
 
+async function verifyResearchAdmission({ trusted, fixture, principal, idea, first, messageId, password }) {
+  const pool = new Pool({ host: '127.0.0.1', port: 55439, database, user: 'fl_research_admission',
+    password, connectionTimeoutMillis: 1000, statement_timeout: 5000 });
+  const client = new PrismaClient({ adapter: new PrismaPg(pool) });
+  try {
+    const decision = trusted.decision('founders-lens:local-research:admit', pool);
+    const admit = createResearchAdmission(client, trusted.ledger.authority, decision);
+    const question = 'Synthetic research question';
+    const manual = { kind: 'manual', request: { question } };
+    await assert.rejects(admit(principal, idea, 'automatic-off', { kind: 'automatic', request: { question },
+      conversationId: first, triggerMessageId: messageId }), { code: 'AUTOMATIC_RESEARCH_UNAVAILABLE' });
+    const accepted = await admit(principal, idea, 'manual-first', manual);
+    assert.equal(accepted.status, 'QUEUED');
+    assert.deepEqual(await admit(principal, idea, 'manual-first', manual), accepted);
+    assert.deepEqual(await admit(principal, idea, 'manual-equivalent', { ...manual, request: { question: ' ' + question + '  ' } }), accepted);
+    await assert.rejects(admit(principal, idea, 'manual-first', { ...manual, request: { question: 'Different synthetic question' } }),
+      { code: 'IDEMPOTENCY_KEY_REUSED' });
+    const attempts = Array.from({ length: researchProfile.dailyLimit }, (_, i) => admit(principal, idea, 'capacity-' + i,
+      { kind: 'manual', request: { question: 'Unique synthetic question ' + i } }));
+    const results = await Promise.allSettled(attempts);
+    assert.equal(results.filter(result => result.status === 'fulfilled').length, researchProfile.dailyLimit - 1);
+    assert.deepEqual(results.filter(result => result.status === 'rejected').map(result => result.reason.code), ['RESEARCH_LIMIT_REACHED']);
+    assert.equal((await fixture.query('SELECT count(*)::int AS count FROM public."ResearchJob" WHERE "ideaId"=$1', [idea])).rows[0].count,
+      researchProfile.dailyLimit);
+    await assert.rejects(pool.query('SELECT * FROM public."ResearchProviderInvocation"'), { code: '42501' });
+  } finally {
+    await client.$disconnect();
+    await pool.end();
+  }
+}
+
 async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPrisma, memoryPrisma, run, credentials, trusted, startServer, startConsumer,
   testContext }) {
   const { fixture } = pools;
@@ -800,6 +926,30 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
   await fixture.query('INSERT INTO "Conversation" (id,"ideaId","updatedAt") VALUES ($1,$3,now()),($2,$3,now())', [first, second, idea]);
   const principal = { localUserId: account, clerkSubject: subject, clerkInstanceId: instance, accountStatus: 'ACTIVE',
     subjectKeys: [{ version: 1, digest }] };
+  if (trusted) {
+    const consentPool = new Pool({ host: '127.0.0.1', port: 55439, database,
+      user: 'fl_p8_conversations', password: credentials.consent, connectionTimeoutMillis: 1000, statement_timeout: 3000 });
+    const consentClient = new PrismaClient({ adapter: new PrismaPg(consentPool) });
+    try {
+      const loadDecision = trusted.decision('founders-lens:local-workspace:update-research-consent', consentPool);
+      const approved = await loadDecision();
+      const access = localConversationOperations(consentClient, trusted.ledger.authority, randomBytes(32), {
+        read: async () => (await loadDecision()).expiresAt,
+        consent: { target: approved.primaryTarget, verify: async () => (await loadDecision()).expiresAt }
+      });
+      assert.equal((await access.conversation(principal, second)).proactiveResearch, false);
+      const optedIn = await access.consent(principal, second, '"v1"', true);
+      assert.equal(optedIn.proactiveResearch, true);
+      assert.equal(optedIn.version, 2);
+      await assert.rejects(access.consent(principal, second, '"v1"', false), { status: 412 });
+      const optedOut = await access.consent(principal, second, '"v2"', false);
+      assert.equal(optedOut.version, 3);
+      assert.equal((await access.conversation(principal, second)).proactiveResearch, false);
+    } finally {
+      await consentClient.$disconnect();
+      await consentPool.end();
+    }
+  }
   const accountScope = JSON.stringify(['ACCOUNT', instance, 1, digest, 'ALL']);
   const ideaScope = JSON.stringify(['IDEA', instance, account, idea]);
   const evidence = (scope, { nonce }) => {
@@ -972,6 +1122,8 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
   assert.deepEqual((await history(first)).items, []);
   useTrusted = Boolean(trusted);
   const admitted = await submit(first, 202, key, body);
+  if (trusted) await verifyResearchAdmission({ trusted, fixture, principal, idea, first, messageId: admitted.messageId,
+    password: credentials.researchAdmission });
   const id = admitted.generationId;
   assert.deepEqual(await submit(first, 202, key, body), admitted);
   if (trusted) {
@@ -2307,7 +2459,7 @@ test('isolated HTTP submission through outbox, BullMQ and the fake generation wo
   const network = 'm05-e2e-' + run;
   const credentials = Object.fromEntries([...Object.keys(roles), 'bootstrap', 'redis', 'context', 'contextVerifier',
     'authorityAdmin', 'authorityReader', 'authorityWriter', 'memoryReview', 'standaloneSubmit', 'standaloneDispatch',
-    'standaloneWorker'].map(name => [name, secret()]));
+    'standaloneWorker', 'researchWorker', 'consent', 'researchAdmission'].map(name => [name, secret()]));
   const redisUrl = new URL('redis://:' + credentials.redis + '@127.0.0.1:56382/0');
   const pools = {}, containers = [];
   let networkId, redis, queue, consumer, prisma, submissionPrisma, memoryPrisma, server;
