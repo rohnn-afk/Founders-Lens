@@ -45,7 +45,7 @@ flowchart TD
   C --> D["M03 Idea and conversation journey"]
   D --> E["M04 Durable message acceptance and outbox"]
   E --> F["M05 Queue dispatch and generation lifecycle"]
-  F --> G["M06 AI context, structured response and SSE"]
+  F --> G["M06 approved synthetic core"]
   G --> H["M07 Memory and controlled research"]
   H --> I["M08 Assumptions, experiments, evidence and learning"]
   I --> J["M09 Snapshots, export and private grants"]
@@ -53,6 +53,10 @@ flowchart TD
   F --> K
   J --> L["M11 End-to-end hardening and release evaluation"]
   K --> L
+  G --> P["Controlled provider integration and evaluation"]
+  I --> Q["Focused internal MVP candidate"]
+  P --> Q
+  P --> L
   G --> L
 ```
 
@@ -130,7 +134,7 @@ All proposed test statuses are `NOT_RUN`. No duration estimates or numeric perfo
 
 ### M06 — Approved AI context, response validation and live observation
 
-**Founder-visible outcome:** An authorized, context-aware fake AI reply streams and is then confirmed in the saved transcript.
+**Founder-visible outcome:** Observe an authorized context-aware synthetic reply through status-only SSE and confirm it through authorized generation and transcript GETs.
 
 **Deliverables:** Approved transcript/context assembly, active approved memory selection, provenance/lineage and context-epoch fencing; versioned primary strategy and optional singleton card, at most two prominent actions; one canonical transcript with optional validated assistant enrichment. Untrusted retrieved text is data only; no tool authority. SSE emits live-only progress, while authorized GET reconciles terminal results. Add bounded provider adapter and cost-deny gate **without enabling paid calls**.
 
@@ -344,3 +348,9 @@ Actual directory: Docs/lld/09-implementation-strategy/. Phase7D section14 owns c
 ## Formal documentation approval - current status
 
 FL-P7-0.2-approved - Approved, Documentation Only under IMP7D-A01. Evidence is the owner''s explicit Phase7 formal documentation sign-off instruction in this conversation, subject to successful static verification. No approval timestamp, signature or Git commit is inferred. Phase7D section15 and approved-revision-0.2.json govern current status. Earlier draft/pending/unapproved labels are preserved historical review stages, not current package status. Approval covers the plan only; all24 task cards and36 behavior scenarios remain unexecuted. M02 suppression-aware access remains prerequisite; M10 independent deletion/restore proof remains a release gate. Exact tools, future code allowlists, provider choices, runtime evidence and AI-D14 remain deferred as documented. No M00,coding,scaffolding,installation,migration,runtime tests,provider calls,spending,provisioning ordeployment authorized.
+
+## Activated M06 core predecessor and retained release dependencies
+
+M06 CORE ACCEPTED at the synthetic runtime baseline in [M06 core acceptance](m06-core-acceptance.md). This satisfies M07’s engineering predecessor. A separate owner instruction is required to implement M07. M08 remains after M07. The internal candidate requires M08 and separately authorized evaluation. M09 remains after M08 and outside the internal candidate. Full M11 retains M09, M10 and full relevant M06 product/evaluation proof. M10 independent deletion/restoration remains mandatory before public access.
+
+[Controlled approval and fingerprints](../../planning/rd-01-05-controlled-amendment-activation.json)

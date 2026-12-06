@@ -156,3 +156,9 @@ API section 18 records the IMP7B-20 canonical transcript amendment to P3-P01. On
 ## Phase 4 controlled contract closure (P4-AM01/02)
 
 P4-AM02 explicitly adopts the unchanged full OpenAPI Generation on cancel200/202 and regenerate202: required id,conversationId,triggerMessageId,status,selected,createdAt; optional outputMessageId,startedAt,finishedAt,error. Earlier compact examples are historical only; no generationId alias replaces Generation.id. Cancel202=CANCEL_REQUESTED, regenerate202=PENDING; same-key replay returns original accepted full snapshot even after terminal, GET returns current. No status, event, terminal guard, logical ordering or browser-disconnect behavior changes. P4-AM01 lookup GET /api/v1/conversations/{conversationId}/submissions/{clientSubmissionId} returns only original-attempt correlation after fresh authorization;404 is inconclusive. It never starts work or resumes/replays missed tokens. New read uses existing session Bearer/no-store/owner/lifecycle limits. [API§19](../02-api-security/api-contracts.md#19-phase-4-controlled-api-amendments--approved-design-not-package-sign-off) owns exact DTOs. Approved principles/amendments do not sign off Phase4 or execute tests; [change register](../06-frontend/controlled-amendments-0.3.json) preserves old/new fingerprints.
+
+## Approved AT-008 sequencing
+
+The accepted synthetic core covers status-only SSE and authoritative GET recovery. Preserve disconnect, expiry, no implicit cancel or restart, and terminal reconciliation. Progressive content and partial-content interruption remain planned for controlled provider integration. Keep REL-002 and PERF-001 first visible assistant content. See [M06 core acceptance](../09-implementation-strategy/m06-core-acceptance.md).
+
+[Controlled approval and fingerprints](../../planning/rd-01-05-controlled-amendment-activation.json)

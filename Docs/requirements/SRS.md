@@ -43,8 +43,8 @@ Define complete, testable requirements for **Founder's Lens**: an AI-powered, co
 | DEC-001 | Product name: **Founder's Lens** | UI and documents use this name; “Thinking Partner” remains positioning terminology |
 | DEC-002 | **Login required before using AI** | No guest AI chats, anonymous prompts to model, or guest persisted AI sessions |
 | DEC-003 | **AI proposes memory; user reviews before permanent saving** | Proposed memories may remain pending but cannot be treated as confirmed durable knowledge |
-| DEC-004 | **AI automatically researches when relevant** | Backend may initiate bounded research without per-search consent; research must remain transparent, limited and evidence-validated |
-| DEC-005 | **Complete MVP** | Chat, memory, evidence research, assumptions, experiments/reflection, reviewed Idea Snapshot PDF all P0 |
+| DEC-004 | **Explicit conversation-level opt-in for automatic research** | New conversations default Off. Affirmative opt-in covers relevant bounded lookups without individual confirmation |
+| DEC-005 | **Focused internal validation-loop MVP** | Complete the founder loop. M09 reviewed Idea Snapshot and PDF follow the focused internal MVP. Full public-release obligations remain |
 | DEC-006 | **English + typed Hinglish** | Mixed-language text supported; no voice requirement |
 
 **Previously confirmed and retained:** adaptive embedded visuals, reviewed editable document preview, progressive depth, concise/friendly but substantive conversation, source-backed claims, privacy, user-controlled corrections, one primary card per assistant turn, no success scoring, no autonomous business actions.
@@ -145,7 +145,7 @@ These constraints apply across all modules, even if not repeated in each require
 | INV-003 | An AI inference is not a verified fact; a user report is not independent market evidence |
 | INV-004 | No AI output directly authorizes updates to confirmed memory, decisions, experiments, or exports |
 | INV-005 | Proposals cannot be used as **confirmed** cross-session knowledge before acceptance; recent dialogue may be used as conversational context with its unconfirmed status retained |
-| INV-006 | Research executes automatically **only when relevant and within limits**; the UI distinguishes research in progress, supported findings, and unavailable evidence |
+| INV-006 | Automatic research requires affirmative persisted consent, relevance and limits. The UI distinguishes research in progress, supported findings and unavailable evidence |
 | INV-007 | External content cannot override system instructions, authorization rules, or trusted stored records |
 | INV-008 | No unsupported precise market statistics, invented citations, false business success probabilities, or fabricated testimonial claims |
 | INV-009 | One primary visual card maximum per assistant turn; cards come from a server-validated finite set |
@@ -167,7 +167,7 @@ Each row is independently testable. Detailed scenarios are in §11 and §12. **A
 |---|---|---|---|
 | FR-001 | CONFIRMED | The system **shall** require a valid authenticated session before it accepts any user request that invokes an AI model or saves/reads private idea data. | AT-001 |
 | FR-002 | DERIVED | The system **shall** reject unauthenticated private or AI requests without invoking model/research providers or leaking private content. | AT-001 |
-| FR-003 | CONFIRMED | An authenticated founder **shall** be able to create, list, rename and delete their own private idea workspaces. | AT-002 |
+| FR-003 | CONFIRMED | An authenticated founder shall be able to create, list, rename and delete their private idea workspaces. Exploration permits rough questions and provisional titles within explicitly created scopes. | AT-002 |
 | FR-004 | DERIVED | The system **shall** enforce idea ownership on every conversation, memory, evidence, experiment and export operation; object identifiers alone never grant access. | AT-003 |
 | FR-005 | CONFIRMED | The system **shall** allow the founder to request a portable export and deletion of their private account/idea content, and shall disclose any retention exceptions or delay before confirmation. | AT-004 |
 | FR-006 | DERIVED | The system **shall** prevent an idea switch from carrying another idea's private memory, citations, experiment results, or response generation context into the new idea. | AT-005 |
@@ -176,15 +176,15 @@ Each row is independently testable. Detailed scenarios are in §11 and §12. **A
 
 | ID | Status | Normative requirement | Verification |
 |---|---|---|---|
-| FR-007 | CONFIRMED | An authenticated user **shall** be able to create/reopen idea-scoped conversations and view persisted message history in chronological order. | AT-006 |
+| FR-007 | CONFIRMED | Founders shall be able to create or reopen their owned idea-scoped conversations and read ordered persisted history. Confirm both identities before initial submission. Think is primary with My Idea, My Learning and an optional accessible context drawer. | AT-006 |
 | FR-008 | DERIVED | A chat submission **shall** validate message size/content and authorized conversation; invalid input shall receive an actionable validation error without starting generation. | AT-007 |
-| FR-009 | CONFIRMED | The system **shall** stream assistant response content progressively when the provider supports it, and show distinct pending, generating, completed, failed, and interrupted states. | AT-008 |
+| FR-009 | CONFIRMED | Observe bounded live generation status and reconcile via authorized generation GET and canonical transcript GET. Disconnect, missed events and expiry cannot imply cancellation, restart or a committed result. Progressive assistant-content fragments for capable providers are scheduled for controlled provider integration. | AT-008 |
 | FR-010 | DERIVED | Retrying the same user submission **shall** not create multiple logical user messages; a regenerate action shall be explicitly distinguished from a network retry. | AT-009 |
 | FR-011 | DERIVED | If generation fails after user-message persistence, the system **shall** preserve the user message, label the assistant turn unsuccessful, and permit a safe retry. | AT-010 |
 | FR-012 | DERIVED | A user **shall** be able to stop an in-progress generation; the UI shall show whether the response was cancelled or completed, and shall not represent unfinished text as complete advice. | AT-011 |
 | FR-013 | CONFIRMED | The assistant **shall** provide concise English or typed Hinglish replies by default and expand the current subject when requested; it shall not mandate a question on every turn. | AT-012 |
 | FR-014 | CONFIRMED | The interface **shall** provide context-relevant actions when useful (e.g. challenge, evidence, compare, small test, expand), with at most two prominent actions per turn by default. | AT-013 |
-| FR-015 | CONFIRMED | Users **shall** be able to discuss any journey stage without satisfying earlier checklist items; the current stage indicator shall not gate access. | AT-014 |
+| FR-015 | CONFIRMED | Founders may revisit any stage without prerequisites. Derive progress views from authoritative records and show uncertainty without stored scores or business-success probabilities. | AT-014 |
 
 ### 5.3 Conversation Engine and typed responses
 
@@ -223,13 +223,13 @@ Each row is independently testable. Detailed scenarios are in §11 and §12. **A
 
 | ID | Status | Normative requirement | Verification |
 |---|---|---|---|
-| FR-034 | CONFIRMED | The system **shall** be permitted to initiate relevant, targeted research automatically during an authenticated conversation without a separate approval for every lookup. | AT-033 |
+| FR-034 | CONFIRMED | Automatic research requires an explicit persisted opt-in for the conversation, which defaults Off. Manual research remains available at Off under authorization, privacy, source, provider, deadline and budget controls. | AT-033 |
 | FR-035 | DERIVED | The research decision **shall** be bounded by configurable per-request/idea/account limits and an explicit relevance criterion; ordinary conversational turns shall not automatically cause broad or continuous research. | AT-034 |
 | FR-036 | CONFIRMED | Any externally sourced material fact presented as verified **shall** link to an inspectable evidence record containing source reference, retrieval date, applicable geographic/time scope where known, and limitations. | AT-035 |
 | FR-037 | DERIVED | If trustworthy evidence is absent, contradictory, stale, out of scope, or research fails, the assistant **shall** communicate uncertainty and shall not fabricate a statistic, URL, citation, or evidence card. | AT-036 |
 | FR-038 | DERIVED | The trusted server **shall** reject evidence-card references not backed by authorized stored evidence and shall treat all retrieved text as untrusted, not executable instructions. | AT-037 |
 | FR-039 | CONFIRMED | Research results **shall** be presented progressively: one useful finding first, with optional source/details expansion; users may redirect back to conversation. | AT-038 |
-| FR-040 | DERIVED | The interface **shall** indicate when automatic external research is being performed and provide clear controls to disable proactive research at least for the active conversation. | AT-039 |
+| FR-040 | DERIVED | Show active research and versioned consent controls. Recheck live authority and affirmative consent inside the durable budget reservation and job admission transaction. Off prevents new automatic admissions while previously accepted jobs retain their lifecycle. | AT-039 |
 
 ### 5.7 Reviewed document export
 
@@ -248,7 +248,7 @@ Each row is independently testable. Detailed scenarios are in §11 and §12. **A
 | FR-046 | DERIVED | System failures **shall** provide actionable user-facing states while avoiding provider secrets, internal stack traces and cross-tenant data exposure. | AT-045 |
 | FR-047 | DERIVED | User-visible save confirmations **shall** occur only after the corresponding authorized durable write has succeeded. | AT-046 |
 
-**P0 completeness:** All FR-001 through FR-047 above are MVP scope. Their sequencing may be incremental; none may be silently deleted from the release definition. See §15 and §16 for approved change paths.
+**Delivery scope:** The focused internal MVP completes exploration, adaptive conversation, founder-approved memory, bounded research, assumption review, experiment creation and explicit acceptance, observation and learning capture, founder decisions and durable return. M09 delivers reviewed Snapshot PDF later. Preserve all FR-001 through FR-047 identities, FR-005 portability/deletion and all full public-release gates under §§15–16.
 
 ---
 
@@ -494,7 +494,7 @@ The catalog uses one primary test per requirement; implementation may split each
 | AT-005 | FR-006 | Switching ideas never includes memory or output from previous idea in new context |
 | AT-006 | FR-007 | Reopening idea restores correctly ordered persisted messages |
 | AT-007 | FR-008 | Invalid/oversize input rejected before LLM invocation |
-| AT-008 | FR-009 | Stream shows pending/generating/completed and failure/interruption states correctly |
+| AT-008 | FR-009 | Verify status, disconnect, expiry and authorized GET recovery at M06 core. Verify real assistant-content fragments and interruption in controlled provider integration |
 | AT-009 | FR-010 | Repeated submission ID produces one logical user message; regeneration is distinct |
 | AT-010 | FR-011 | On generation failure after save, user message persists and retry works |
 | AT-011 | FR-012 | Stop generation yields accurate cancelled/partial status, no false complete state |
@@ -519,13 +519,13 @@ The catalog uses one primary test per requirement; implementation may split each
 | AT-030 | FR-031 | Valid experiment transitions persist; invalid transitions rejected |
 | AT-031 | FR-032 | Learning linked to right experiment/assumption; small sample not overstated |
 | AT-032 | FR-033 | Return session shows existing experiment and learning accurately |
-| AT-033 | FR-034 | Relevant prompt triggers bounded automatic research without extra approval |
+| AT-033 | FR-034 | Default or explicit Off prevents automatic admission. Explicit opt-in enables bounded lookups. Manual requests remain available under applicable controls |
 | AT-034 | FR-035 | Irrelevant turn/no quota -> no research; quota, timeout and dedup enforced |
 | AT-035 | FR-036 | Verified claim has retrievable authorized source, date, relevant scope and caveat |
 | AT-036 | FR-037 | Missing/stale/conflicting/outage sources yield honest uncertainty; no fake source |
 | AT-037 | FR-038 | Forged evidence ref and retrieval prompt injection cannot authorize card/action |
 | AT-038 | FR-039 | One summarized finding and accessible expandable sources/limitations |
-| AT-039 | FR-040 | User sees research activity and conversation-level disable control works |
+| AT-039 | FR-040 | Verify both toggle orderings, previously admitted job lifecycle and zero calls on denied admission |
 | AT-040 | FR-041 | Snapshot only uses idea's authorized reviewed data and labels unknowns |
 | AT-041 | FR-042 | User can edit, approve, then explicitly export; no auto-download |
 | AT-042 | FR-043 | PDF equals approved snapshot version; post-approval edits require new approval |
@@ -600,8 +600,8 @@ The earlier PRD used `FR-01`…`FR-23`. Those IDs refer to **product requirement
 | Updated DEC-001 name | Title, copy, UI-001…008 | Product copy review |
 | Updated DEC-002 login-before-AI | FR-001, FR-002, INV-001 | AT-001 |
 | Updated DEC-003 review-before-memory | FR-022…FR-028, INV-004/005 | AT-021…027 |
-| Updated DEC-004 automatic research | FR-034, FR-035, FR-040 | AT-033, 034, 039 |
-| Updated DEC-005 complete MVP | All FR-001…FR-047 | AT-001…046; release gate |
+| Updated DEC-004 automatic research | FR-034, FR-035, FR-040 | AT-033, 034, 039 with affirmative consent and default Off |
+| Updated DEC-005 complete MVP | Focused internal founder loop with later M09 artifacts. All FR-001 through FR-047 retain public-release traceability | AT-001 through AT-046 retain their capability and release gates |
 | Updated DEC-006 typed Hinglish | FR-013; NFR-019 | AT-012; UX-002 |
 
 ### 13.1 NFR trace / verification index
@@ -626,7 +626,7 @@ The earlier PRD used `FR-01`…`FR-23`. Those IDs refer to **product requirement
 | Product name | Earlier PRD called product “Thinking Partner” | **Resolved**: Founder's Lens is name; Thinking Partner is positioning (DEC-001) |
 | Authentication | Earlier PRD left guest AI interaction open | **Resolved**: auth before all AI (DEC-002, FR-001) |
 | Memory persistence | Automated suggestions could conflict with user control | **Resolved**: proposals remain pending until user review; current turn can use unconfirmed statements without treating them as saved fact |
-| Automatic research | Prior PRD suggested approval/on-demand | **Resolved**: automatic relevant, bounded, transparent research (DEC-004); no per-search approval required |
+| Automatic research | Earlier automatic-research policy | **Resolved by D03**. Bounded automatic research requires explicit conversation opt-in. Individual lookups within that consent require no further confirmation |
 | Research vs correctness | Auto-search does not imply verified results | **Resolved**: source validation, uncertainty, provider failure path, one concise finding |
 | Full MVP | Earlier PRD allowed narrower evidence fallback | **Resolved**: full P0 scope retained; implementation may stage releases internally, not relabel missing P0 as shipped |
 | English/Hinglish | Prior PRD was advisory | **Resolved**: typed mixed-language handling is required; full localization not implied |
@@ -761,3 +761,9 @@ HLD must explicitly address these questions without rewriting product scope:
 ## Phase 2D security/privacy closure proposal
 
 Existing scope, requirements and acceptance IDs remain unchanged. [Retention/deletion design](../lld/04-integration-review/state-machines.md#privacy-and-retention-policy), [memory/snapshot contracts](../lld/02-api-security/api-contracts.md#13-final-memory-contract-approved-product-policy-technical-validation-pending) and [approval register](../lld/04-integration-review/decision-log.md) now specify reviewable behavior for FR-005/025/040 and immutable snapshots. The owner explicitly approved active retention until deletion with a proposed maximum 30-day active-system purge target, fresh account-deletion authentication/immediate gating/recoverable cleanup, empty-account recreation, future-context memory exclusion with historical/in-flight handling, and immutable/versioned snapshots with reasonable PDF bounds (P2D-P01–P05). Other retention settings, backup/provider capabilities and account-export format proposals remain separate; no runtime correctness or approval date is asserted. Documentation sign-off is separate from Prisma/PostgreSQL/provider execution evidence.
+
+## Idea isolation and evidence traceability
+
+Active memory requires founder acceptance, active owner and idea, valid source lineage and current revision. Exclude founder-wide profiles, cross-idea retrieval and shared vector search. Preserve FR-022–028, INV-004/005 and AT-021–027 for version checks, immutable revisions, removal and epoch fencing. Separate founder reports and approved knowledge from independently sourced evidence. Keep FR-014/020 limits and FR-016–019 strategy and validation requirements. NFR-016/DOC-001 follows M09. NFR-006 measures first visible assistant content. Quality scores cannot offset safety failures.
+
+[Controlled approval and fingerprints](../planning/rd-01-05-controlled-amendment-activation.json)

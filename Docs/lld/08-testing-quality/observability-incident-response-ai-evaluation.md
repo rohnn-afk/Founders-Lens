@@ -382,3 +382,9 @@ The owner explicitly approved the six Phase6 operational directions in this conv
 ## Formal documentation approval - current status
 
 FL-P6-0.3-approved - Approved, Documentation Only. Owner evidence is the explicit Phase6 formal documentation sign-off instruction in this conversation. No date/timestamp, signature or Git commit is inferred. Phase6D section18 and approved-revision-0.3.json govern current package status. Earlier pending/draft/review labels remain historical; no runtime finding is closed by approval. All database/migration/security/SDK/worker/restore/browser/accessibility/AI/performance/provider/cost-control verification remains Not Executed. Exact numerical targets remain provisional; AI-D14 remains accepted pending controlled HLD editorial amendment. No implementation, installation, spending, migration, test execution, monitoring provisioning, deployment or Phase7 authorization.
+
+## Approved provider evaluation and release sequencing
+
+Keep synthetic lifecycle evidence separate from authorized real-provider evaluation. Test assistant fragments and interruption, all six strategies, citation support, source scope, uncertainty, comparative usefulness, autonomy, spend and first-content latency. Treat monetization as a hypothesis. Safety gates are independent. Track M09 PDF parity, M10 independent deletion/restore and M11 operational, hosted and public release evidence separately. See [M06 core acceptance](../09-implementation-strategy/m06-core-acceptance.md).
+
+[Controlled approval and fingerprints](../../planning/rd-01-05-controlled-amendment-activation.json)

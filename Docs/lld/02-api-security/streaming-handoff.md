@@ -27,3 +27,9 @@
 ## Phase 2D disposition
 
 Browser disconnect continuation and no durable token replay are accepted owner decisions. Other recommendations remain proposed unless explicitly approved. Draft OpenAPI corrections are applied; physical Phase 1B now exists as an unvalidated draft. See [register](../04-integration-review/discrepancy-register.md) for remaining blockers; this historical checklist is not the current approval ledger.
+
+## M06 status observation and controlled provider integration
+
+The core stream provides bounded status and terminal observations. On a disconnect, expiry or missed event, reconcile with authorized generation GET and canonical transcript GET. Preserve cancellation and committed selection. Assistant-content fragments belong to controlled provider integration. See [SRS requirements](../../requirements/SRS.md).
+
+[Controlled approval and fingerprints](../../planning/rd-01-05-controlled-amendment-activation.json)

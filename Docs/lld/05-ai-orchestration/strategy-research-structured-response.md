@@ -359,3 +359,9 @@ Current status: P3-P01–P3-P05 are explicitly owner-approved principles in [3D 
 Current transcript delivery follows the IMP7B-20 amendment in API section 18. Committed assistant replies expose readable content and optional validated enrichment. Storage format and assistant-content schema versions remain independent. SSE delivers safe text and terminal observations.
 
 [Physical §15](../01-database/physical-design.md#15-phase-3-approved-principle-design-amendments) declares nullable GenerationAttempt.orchestrationMetadata for minimal version references/counts. It is a design amendment, not an executed migration. Existing provider/model/strategy/contextEpoch fields are reused. Raw prompts, hidden reasoning and duplicated private context are prohibited. P3-P03 stronger linked-history filtering follows 3B §5; semantic removal is imperfect. P3-P04 approves bounded spending and honest failure, while exact one-call/no-repair/research caps remain provisional. P3-P05 approves repeatable datasets/review, while calibrated thresholds and measured results remain pending validation. Phase 2D authority, ownership, cancellation, epochs, fencing, privacy and user-only memory approval remain in force.
+
+## Approved proactive research sequencing (D03)
+
+IMP7B-24 requires conversation opt-in, default Off and in-transaction verification with reservation and job admission. Off stops new automatic work and preserves previously accepted jobs. Allow manual requests under live authority, budget and source safety. Evidence cards follow research integration. See [SRS requirements](../../requirements/SRS.md).
+
+[Controlled approval and fingerprints](../../planning/rd-01-05-controlled-amendment-activation.json)

@@ -44,12 +44,16 @@ flowchart TD
   D --> E[M03: idea and conversation journey]
   E --> F[M04: durable idempotent message acceptance]
   F --> G[M05: outbox, queue and fake worker]
-  G --> H[M06: AI context, validation and ephemeral SSE]
+  G --> H[M06: accepted synthetic core]
   H --> I[M07: memory and bounded research]
   I --> J[M08: assumptions, experiment and learning]
   J --> K[M09: immutable snapshots and PDF]
   K --> L[M10: deletion suppression and old-backup restore proof]
   L --> M[M11: release evidence and quality evaluation]
+  H --> P[Controlled provider integration and evaluation]
+  J --> Q[Focused internal MVP candidate]
+  P --> Q
+  P --> M
 ```
 
 This is an **overall sequencing outline**, not a claim that security begins at M10. The P5-AM01 fail-closed access boundary, authorization and no-paid-call policy must be present from the earliest applicable implementation tasks. The complete independent restore fault proof is M10 and remains a release blocker until actually executed.
@@ -149,7 +153,7 @@ The scoped M06 evidence covers owned context selection, guarded structured persi
 
 The preceding record describes the IMP7B-19 review point. PR #28 (`3aa19bb`) merged at `dd9678d`. PR #29 (`ffad623`) merged at `c58a84298f6142981a6cf831361889782e3a85c8` on staging. The [PR live integration job](https://github.com/rohnn-afk/Founders-Lens/actions/runs/47635763663/job/146038437791) and [exact merged staging job](https://github.com/rohnn-afk/Founders-Lens/actions/runs/47637168165/job/146042929092) each ran and passed settlement/publication rollback, database-lock clearance expiry with overlapping recovery, and lost-delivery offline retry exhaustion. Required build/test, security and image gates passed. Local Docker execution was **BLOCKED**. The original pinned T02 fixture remains **BLOCKED** and retained.
 
-The [controlled amendment candidate](../../planning/rd-01-05-controlled-amendment-candidate.md) recommends **M06 CORE ACCEPTANCE READY** for the synthetic engineering profile. Owner acceptance and the Phase 7 predecessor amendment are pending. Historical table statuses below remain evidence of the original design review. Current status-only SSE, authorized GET recovery and mandatory safety guarantees are retained. Progressive assistant content, comprehensive real-provider evaluation, broader structured features and new hosted acceptance remain outstanding under their proposed destinations. M10 independent restore and full public-release gates remain required.
+The [M06 core acceptance record](m06-core-acceptance.md) records **M06 CORE ACCEPTED** for the synthetic profile and activates the Phase 7 predecessor amendment. Preserve status-only SSE and authoritative GET recovery. Real-provider, hosted and full public-release evidence remains outstanding. Historical table statuses describe their original review point.
 
 | Milestone | Dependency / founder result | Phase 7C task coverage | Mandatory proof emphasis | Gate / exception |
 |---|---|---|---|---|
@@ -318,7 +322,7 @@ Original section5 severity/source evidence remains. Current resolution and verif
 
 ### Dependency and authorization contract
 
-M00 has no prerequisite. Each M01-M11 requires its immediate predecessor accepted and a separate owner task instruction; cumulative order is conservative, acyclic. M02 establishes suppression-aware authorization on every applicable read/admission/finalization; isolated synthetic fake adapters must never be labelled independently durable. M10 completes real independent authority/purge/restore proof before public use. M06 may consume synthetic approved memory fixtures without waiting for M07 UI; M07 implements explicit mutation workflows; M08 records experiments/learning; M09 snapshots/export; M10 privacy/account export; M11 aggregates release evidence without deploying. Do not enable deletion acceptance before the actual independent-intent prerequisite is met. Stubbed status must not falsely claim durable202 or production readiness.
+M00 has no prerequisite. Each M01–M11 requires its specified predecessors and a separate owner task instruction. Owner-accepted M06 core satisfies the M07 engineering predecessor. Full M11 retains M09, M10 and full relevant M06 product/evaluation evidence. M02 establishes suppression-aware authorization on every applicable read/admission/finalization; isolated synthetic fake adapters must never be labelled independently durable. M10 completes real independent authority/purge/restore proof before public use. M06 may consume synthetic approved memory fixtures without waiting for M07 UI; M07 implements explicit mutation workflows; M08 records experiments/learning; M09 snapshots/export; M10 privacy/account export; M11 aggregates release evidence without deploying. Do not enable deletion acceptance before the actual independent-intent prerequisite is met. Stubbed status must not falsely claim durable202 or production readiness.
 
 For every milestone the section4 scope remains the expected deliverable; its two parent tasks and mapped evidence below are mandatory. Definition of Done: reviewed allowed-path diff, exact contract fixtures and actual relevant unit/DB/API/queue/browser negative evidence, redacted commands/results, no unresolved security/privacy/spend failure, owner checkpoint accepting that milestone. Missing feasible test evidence is BLOCKED/NOT_RUN, never PASS. Code allowlists must be concretely named in the future instruction after inspecting existing code; documentation paths alone are not permission to create arbitrary files.
 
@@ -360,9 +364,9 @@ Each row is a planning obligation,NOT_RUN. Task references are parent IDs; each 
 | IMP7B-19 | M06 / M05 | IMP7C-M06-T01/T02 (original card Maps selects exact owner) | AI06 context/structured/SSE/budget; assert durable result and prohibited effects using original7B proof description | Q6D09/12-15/29 | NOT_RUN |
 | IMP7B-20 | M06 / M05 | IMP7C-M06-T01/T02 (original card Maps selects exact owner) | AI06 context/structured/SSE/budget; assert durable result and prohibited effects using original7B proof description | Q6D09/12-15/29 | NOT_RUN |
 | IMP7B-21 | M06 / M05 | IMP7C-M06-T01/T02 (original card Maps selects exact owner) | AI06 context/structured/SSE/budget; assert durable result and prohibited effects using original7B proof description | Q6D09/12-15/29 | NOT_RUN |
-| IMP7B-22 | M07 / M06 | IMP7C-M07-T01/T02 (original card Maps selects exact owner) | MEM07 proposal/version/research; assert durable result and prohibited effects using original7B proof description | Q6D10-15 | NOT_RUN |
-| IMP7B-23 | M07 / M06 | IMP7C-M07-T01/T02 (original card Maps selects exact owner) | MEM07 proposal/version/research; assert durable result and prohibited effects using original7B proof description | Q6D10-15 | NOT_RUN |
-| IMP7B-24 | M07 / M06 | IMP7C-M07-T01/T02 (original card Maps selects exact owner) | MEM07 proposal/version/research; assert durable result and prohibited effects using original7B proof description | Q6D10-15 | NOT_RUN |
+| IMP7B-22 | M07 / accepted M06 core | IMP7C-M07-T01 | Owned proposal inspection, versioned decision, atomic revision/epoch, replay and reader eligibility | Q6D10-15 | Ready for separate authorization. NOT_RUN |
+| IMP7B-23 | M07 / accepted M06 core | IMP7C-M07-T01 | Expanded provenance, correction/removal and context races | Q6D10-15 | NOT_RUN |
+| IMP7B-24 | M07 / accepted M06 core | IMP7C-M07-T02 | Default-Off consent, durable bounded research admission and evidence | Q6D10-15 | NOT_RUN |
 | IMP7B-25 | M08 / M07 | IMP7C-M08-T01/T02 (original card Maps selects exact owner) | DB02 hypothesis/evidence/learning; assert durable result and prohibited effects using original7B proof description | Q6D23-24 | NOT_RUN |
 | IMP7B-26 | M08 / M07 | IMP7C-M08-T01/T02 (original card Maps selects exact owner) | DB02 hypothesis/evidence/learning; assert durable result and prohibited effects using original7B proof description | Q6D23-24 | NOT_RUN |
 | IMP7B-27 | M08 / M07 | IMP7C-M08-T01/T02 (original card Maps selects exact owner) | DB02 hypothesis/evidence/learning; assert durable result and prohibited effects using original7B proof description | Q6D23-24 | NOT_RUN |
@@ -517,3 +521,9 @@ Current approval supersedes earlier package-pending wording in section14 and his
 Static verification checks local Markdown/anchors, OpenAPI references/unique operations, all founder route/header mappings, exact requirement references, preserved catalogs, ordered acyclic predecessor dependencies, M02/M10 privacy boundaries and owner checkpoints. Five historical manifest aggregates and current approved dependencies' hashes/byte lengths verify; authorized historical drift is not mistaken for unchanged original member hashes. Exact final counts and recording scope are in the new manifest. Git whitespace checks pass with informational LF/CRLF notices. These are custom structural/source checks, not full OpenAPI conformance or execution of milestone M00.
 
 No M00 or application implementation,scaffolding,dependency installation,migrations,runtime tests,deployment,provisioning,paid calls orspending is authorized or performed. Each future task still requires separate explicit owner instruction and acceptance checkpoint. Documentation approval cannot waive privacy/security/deletion/spending release gates.
+
+## Controlled activation and IMP7B-22 readiness
+
+The owner approved D01–D09 at PR #30 head 66830a2. IMP7B-22 is ready for a separate implementation instruction under the [approved future memory contract](../02-api-security/api-contracts.md#approved-future-imp7b-22-memory-review-contract). IMP7B-23 and IMP7B-24 remain separately tracked. Historical route inventory and reviewed candidate artifacts remain preserved.
+
+[Controlled approval and fingerprints](../../planning/rd-01-05-controlled-amendment-activation.json)

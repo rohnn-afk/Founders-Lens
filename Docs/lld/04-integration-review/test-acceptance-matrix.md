@@ -53,3 +53,9 @@ No FSEC result is “passed” merely because an expected outcome is written her
 ## Approved-decision checks (not executed runtime tests)
 
 P2D-P01: derive p2d-privacy-v2 activePurgeTargetAt=requestedAt+30 days; retries never reset it, overdue work alerts without restoring access, and backupResidualUntil is independent. P2D-P02/P03: verify fresh account deletion, immediate deny, replay/recovery and new empty account without old data. P2D-P04: retain context-epoch race, historical conversation/snapshot and in-flight fixtures. P2D-P05: test 1 MiB canonical content, 10 MiB PDF, 60-second deadline, two active PDF-export admissions per account concurrently, and five-minute grants; approved content/hash must never be truncated/rewritten to meet a bound. Account-export ZIP/20 MiB capture is a separate A08 proposal.
+
+## Approved R&D acceptance sequencing
+
+AT-001–003/006–007 retain explicit scoped creation and recovery. AT-008 has verified core status and outstanding content evidence. AT-014 retains ungated navigation and derived evidence views. AT-021–027 retain versioned memory review and provenance across IMP7B-22/23. AT-033–039 require default Off, opt-in, manual access, toggle ordering, zero calls on denied admission and evidence integrity. AT-040–043 remain M09. AT-004 portability/deletion and M10/M11 release gates remain independent. See [SRS requirements](../../requirements/SRS.md).
+
+[Controlled approval and fingerprints](../../planning/rd-01-05-controlled-amendment-activation.json)
