@@ -164,6 +164,8 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
     let memoryListReads = 0;
     let browserMemoryId;
     const browserCorrection = 'Confirmed through browser correction';
+    const competingCorrection = 'Concurrent founder correction';
+    let competeWithBrowser = Boolean(memoryReviewCase);
     const observedStreams = new Set();
     const ideaPath = '/ideas/' + idea;
     const assistantText = 'Identify the assumption that would change your decision.';
@@ -248,8 +250,17 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
           chunks.push(chunk);
         }
         if (memoryDecision && Buffer.concat(chunks).toString() !== '{}') return json(res, 400, {});
-        if (memoryChange && ![JSON.stringify({ text: browserCorrection }), '{"status":"REMOVED"}'].includes(Buffer.concat(chunks).toString())) {
+        const memoryBody = memoryChange ? Buffer.concat(chunks).toString() : undefined;
+        if (memoryChange && ![JSON.stringify({ text: browserCorrection }), '{"status":"REMOVED"}'].includes(memoryBody)) {
           return json(res, 400, {});
+        }
+        if (memoryChange && competeWithBrowser) {
+          competeWithBrowser = false;
+          const competing = await fetch(url + path, { method: 'PATCH', headers: { Authorization: 'Bearer ' + token,
+            'If-Match': req.headers['if-match'], 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: competingCorrection }), redirect: 'error' });
+          assert.equal(competing.status, 200);
+          await competing.body?.cancel();
         }
         const reply = await fetch(url + path + target.search, { method,
           headers: { Authorization: 'Bearer ' + token,
@@ -259,6 +270,9 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
           body: length ? Buffer.concat(chunks) : undefined, redirect: 'error' });
         const data = await reply.json();
         if (memoryDecision && reply.status === 200) browserMemoryId = data.id;
+        if (memoryChange && memoryBody === '{"status":"REMOVED"}' && reply.status === 200) {
+          return json(res, 503, { error: { code: 'DEPENDENCY_UNAVAILABLE' } });
+        }
         if (create && reply.status === 201) {
           assert.equal(data.ideaId, idea);
           first = data.id;
@@ -355,13 +369,19 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       await text(memoryReviewCase.remainingText);
       assert.equal(await evaluate(targetGone), true);
       await text(memoryReviewCase.text);
-      await press('Correct memory');
-      await evaluate(`(() => {
-        const field = document.querySelector('[aria-label="Approved memory"] textarea');
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, ${JSON.stringify(browserCorrection)});
-        field.dispatchEvent(new Event('input', { bubbles: true }));
-      })()`);
-      await press('Save correction');
+      async function correctFromBrowser() {
+        await press('Correct memory');
+        await evaluate(`(() => {
+          const field = document.querySelector('[aria-label="Approved memory"] textarea');
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, ${JSON.stringify(browserCorrection)});
+          field.dispatchEvent(new Event('input', { bubbles: true }));
+        })()`);
+        await press('Save correction');
+      }
+      await correctFromBrowser();
+      await text('The memory could not be changed. Review the current version.');
+      await text(competingCorrection);
+      await correctFromBrowser();
       await text('Memory correction saved.');
       await text(browserCorrection);
       await press('View revisions');
@@ -369,7 +389,9 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       await press('Close revisions');
       await press('Remove memory');
       await press('Confirm removal');
-      await text('Removed from approved memory.');
+      await text('The change could not be confirmed.');
+      await press('View last changed memory history');
+      await text('Removed by founder');
       await cdp('Page.reload');
       await text('Approved memory');
       await browserWait(() => evaluate(`(() => {
