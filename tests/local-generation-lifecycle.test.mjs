@@ -618,6 +618,28 @@ async function postgres(id, run, credentials) {
         await admin.query(`GRANT USAGE ON SCHEMA p9_context TO fl_p9_other_context;
           GRANT EXECUTE ON FUNCTION p9_context.read_attempt(uuid,integer,integer) TO fl_p9_other_context`);
       }
+      const consentAccount = randomUUID(), consentIdea = randomUUID();
+      const inheritedConsent = randomUUID(), existingOptOut = randomUUID(), freshConversation = randomUUID();
+      await admin.query(`INSERT INTO public."UserAccount" (id,"clerkSubject","clerkInstanceId","subjectKey","updatedAt")
+        VALUES ($1,$2,'consent-migration-fixture',$3,now())`, [
+        consentAccount, 'consent-' + consentAccount, createHash('sha256').update(consentAccount).digest('hex')
+      ]);
+      await admin.query(`INSERT INTO public."Idea" (id,"ownerId",title,"updatedAt")
+        VALUES ($1,$2,'Synthetic consent migration',now())`, [consentIdea, consentAccount]);
+      await admin.query(`INSERT INTO public."Conversation" (id,"ideaId","updatedAt","metadataVersion")
+        VALUES ($1,$2,now(),4)`, [inheritedConsent, consentIdea]);
+      await admin.query(`INSERT INTO public."Conversation" (id,"ideaId","updatedAt","metadataVersion","proactiveResearch")
+        VALUES ($1,$2,now(),4,false)`, [existingOptOut, consentIdea]);
+      await admin.query(await readFile('apps/api/prisma/migrations/0007_m07_research_consent/migration.sql', 'utf8'));
+      await admin.query(`INSERT INTO public."Conversation" (id,"ideaId","updatedAt") VALUES ($1,$2,now())`,
+        [freshConversation, consentIdea]);
+      const { rows: consentRows } = await admin.query(`SELECT id,"proactiveResearch","metadataVersion"
+        FROM public."Conversation" WHERE "ideaId"=$1 ORDER BY "metadataVersion"`, [consentIdea]);
+      assert.deepEqual(consentRows, [
+        { id: freshConversation, proactiveResearch: false, metadataVersion: 1 },
+        { id: existingOptOut, proactiveResearch: false, metadataVersion: 4 },
+        { id: inheritedConsent, proactiveResearch: false, metadataVersion: 5 }
+      ]);
       await admin.query('COMMIT');
     } catch (error) {
       await admin.query('ROLLBACK');

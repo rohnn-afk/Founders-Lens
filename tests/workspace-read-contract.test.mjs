@@ -61,6 +61,12 @@ test('titles use Unicode code points and reject text PostgreSQL cannot store', (
   }
 });
 
+test('conversation creation cannot opt in to proactive research', () => {
+  assert.deepEqual(input(conversationCreate, {}), {});
+  assert.deepEqual(input(conversationCreate, { proactiveResearch: false }), { proactiveResearch: false });
+  assert.throws(() => input(conversationCreate, { proactiveResearch: true }), { status: 400, code: 'VALIDATION_ERROR' });
+});
+
 test('summary validation limits only creation and rejects storage-unsafe input', () => {
   const atLimit = '\u{1F680}'.repeat(5000);
   const overLimit = atLimit + 'a';

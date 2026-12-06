@@ -33,7 +33,7 @@ export const ideaPatch = z.strictObject({ title: title.optional(), summary: stor
 export const ideaDetailsPatch = z.strictObject({
   title: ideaTitle.optional(), summary: ideaSummary.nullable().optional()
 }).refine(value => value.title !== undefined || value.summary !== undefined).meta({ minProperties: 1 });
-export const conversationCreate = z.strictObject({ title: title.optional(), proactiveResearch: z.boolean().optional() });
+export const conversationCreate = z.strictObject({ title: title.optional(), proactiveResearch: z.literal(false).optional() });
 export const preferencesPatch = z.strictObject({ language: z.enum(['en', 'hinglish']).optional(), researchEnabled: z.boolean().optional() });
 export const idempotencyKey = z.string().min(8).max(128);
 export const emptyQuery = z.strictObject({});

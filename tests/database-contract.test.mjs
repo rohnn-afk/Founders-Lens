@@ -187,7 +187,7 @@ test('real PostgreSQL database foundation', { skip: !live, timeout: 90_000 }, as
     const expectedMigrations = [
       ['0001_approved_baseline', checksum],
       ...await Promise.all(['0002_p9_context', '0003_p9_provider_receipt', '0004_m06_selected_context',
-        '0005_m06_approved_memory', '0006_m07_memory_lifecycle'].map(async name => [
+        '0005_m06_approved_memory', '0006_m07_memory_lifecycle', '0007_m07_research_consent'].map(async name => [
         name, sha256(await readFile(path.join(root, 'apps/api/prisma/migrations', name, 'migration.sql')))
       ]))
     ];

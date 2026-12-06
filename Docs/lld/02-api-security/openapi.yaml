@@ -3756,6 +3756,8 @@ components:
           maxLength: 200
         proactiveResearch:
           type: boolean
+          const: false
+          default: false
     ConversationPatch:
       type: object
       additionalProperties: false

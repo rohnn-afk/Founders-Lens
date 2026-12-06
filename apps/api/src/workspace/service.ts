@@ -212,7 +212,7 @@ export class WorkspaceService {
       await tx.idea(principal, id, 'write', localGuard);
       localGuard?.();
       const row = await tx.createConversation({ ideaId: id, title: body.title ?? null,
-        ...(body.proactiveResearch === undefined ? {} : { proactiveResearch: body.proactiveResearch }) });
+        proactiveResearch: false });
       localGuard?.();
       return projectConversation(row);
     });

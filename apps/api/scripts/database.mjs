@@ -20,7 +20,8 @@ const approvedMigrations = [
   ['0003_p9_provider_receipt', 'f13342b7740293bae2467669abb63462bf4ac49e40f6ff43c3bba95f63286053'],
   ['0004_m06_selected_context', '88c4a464f0f0f7fb27e028781ee2666334adffaf151f4a927cee535fa56a215e'],
   ['0005_m06_approved_memory', '3cf987d87099a9f31bcb55b55f9766701af19482a7cd7bd4929744619e907b1d'],
-  ['0006_m07_memory_lifecycle', 'e8cc6eec388900d1f98677b41f5e6064265965682d9c3ffc869293385b461dbe']
+  ['0006_m07_memory_lifecycle', 'e8cc6eec388900d1f98677b41f5e6064265965682d9c3ffc869293385b461dbe'],
+  ['0007_m07_research_consent', '8b77ac925649c63bbdb75774cabf4985ba9f96148e859a6565ca1f306558d3ae']
 ];
 // These exact historical byte variants are valid only in local database history.
 const historicalLocalChecksums = new Map([
@@ -67,6 +68,7 @@ export async function reviewedMigration() {
   const sql = await readFile(path.join(root, migrationPath), 'utf8');
   // Project the reviewed additions out of the runtime schema for the baseline comparison.
   const baselineDomain = schema.slice(schema.indexOf('enum AccountStatus'))
+    .replace('  proactiveResearch Boolean @default(false)\n', '  proactiveResearch Boolean @default(true)\n')
     .replace('  providerReceipt GenerationProviderReceipt?\n', '')
     .replace('  leaseClaimant        String? @db.VarChar(63)\n', '')
     .replace(`model GenerationProviderReceipt {

@@ -17,7 +17,7 @@ export type Page<T> = { items: T[]; page: { nextCursor: string | null; hasMore: 
 export type ConversationPage = Page<Conversation> & { canCreate?: boolean };
 export type IdeaCreate = { title: string; summary?: string };
 export type IdeaEdit = { title?: string; summary?: string | null };
-export type ConversationCreate = { title?: string; proactiveResearch?: boolean };
+export type ConversationCreate = { title?: string; proactiveResearch?: false };
 
 // An adapter supplies decoded DTOs and HTTP failures. No credentials belong
 // in view state or in the session snapshot used to scope this client.
