@@ -21,6 +21,10 @@ const missing = () => new SecurityError('RESOURCE_NOT_FOUND');
 const stale = (code = 'PRECONDITION_FAILED') => new WorkspaceError(412, code);
 const content = z.object({ text: z.string() });
 const pending = 'PROPOSED';
+type Receipt = {
+  requestFingerprint: string; algorithmVersion: number; status: string; responseStatus: number | null;
+  responseRef: unknown; expiresAt: Date;
+};
 
 async function sourceFor(tx: Prisma.TransactionClient, row: ProposalRow): Promise<z.infer<typeof proposal>['source']> {
   const message = row.sourceMessageId === null ? null : await tx.message.findFirst({
@@ -124,8 +128,10 @@ export function memoryReviewService(client: PrismaClient, authority: Suppression
         const receiptKey = { accountId: principal.localUserId, operationType: 'memory-review', targetScope: id, key: decision.key };
         const requestFingerprint = createHash('sha256')
           .update(JSON.stringify([decision.action, decision.match, decision.approvedText ?? null])).digest('hex');
-        const receipt = await tx.idempotencyRecord.findUnique({ where: { accountId_operationType_targetScope_key: receiptKey },
-          select: { requestFingerprint: true, algorithmVersion: true, status: true, responseStatus: true, responseRef: true, expiresAt: true } });
+        const [receipt] = await tx.$queryRaw<Receipt[]>`
+          SELECT "requestFingerprint","algorithmVersion",status,"responseStatus","responseRef","expiresAt"
+          FROM "IdempotencyRecord" WHERE "accountId"=${receiptKey.accountId}::uuid
+          AND "operationType"=${receiptKey.operationType} AND "targetScope"=${receiptKey.targetScope} AND key=${receiptKey.key}`;
         if (receipt) {
           if (receipt.requestFingerprint !== requestFingerprint) throw new WorkspaceError(409, 'IDEMPOTENCY_KEY_REUSED');
           if (receipt.algorithmVersion !== 1 || receipt.status !== 'SUCCEEDED' ||
@@ -185,9 +191,12 @@ export function memoryReviewService(client: PrismaClient, authority: Suppression
           responseRef = { revisionId };
           body = output(confirmed, { id: memoryId, ideaId: row.ideaId, kind, text, status: 'ACTIVE', version });
         }
-        await tx.idempotencyRecord.createMany({ data: { ...receiptKey, requestFingerprint, algorithmVersion: 1,
-          status: 'SUCCEEDED', responseStatus: 200, responseRef, createdAt: reviewedAt,
-          expiresAt: new Date(reviewedAt.getTime() + 24 * 60 * 60_000) } });
+        await tx.$executeRaw`INSERT INTO "IdempotencyRecord"
+          (id,"accountId","operationType","targetScope",key,"requestFingerprint","algorithmVersion",status,
+            "responseStatus","responseRef","createdAt","expiresAt")
+          VALUES (${randomUUID()}::uuid,${receiptKey.accountId}::uuid,${receiptKey.operationType},${receiptKey.targetScope},
+            ${receiptKey.key},${requestFingerprint},1,'SUCCEEDED',200,${responseRef}::jsonb,${reviewedAt},
+            ${new Date(reviewedAt.getTime() + 24 * 60 * 60_000)})`;
         return body;
       });
     }

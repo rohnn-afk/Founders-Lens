@@ -126,7 +126,7 @@ async function unusedPort() {
   return port;
 }
 
-async function browserJourney({ account, idea, url, token, allowed, delivered, setFake, verifyUsage }) {
+async function browserJourney({ account, idea, url, token, allowed, delivered, setFake, verifyUsage, memoryReviewCase }) {
   const temp = await realpath(tmpdir());
   const root = await mkdtemp(join(temp, 'fl-m05-browser-'));
   const children = [];
@@ -160,7 +160,7 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
     });
     child(process.execPath, [next, 'start', '--hostname', '127.0.0.1', '--port', String(nextPort)], web);
     let loseSubmission = true, pauseStatus = false, archived = false, deny = false, dispatchFailure;
-    let nextGeneration, first;
+    let nextGeneration, first = memoryReviewCase?.conversation;
     const observedStreams = new Set();
     const ideaPath = '/ideas/' + idea;
     const assistantText = 'Identify the assumption that would change your decision.';
@@ -204,6 +204,10 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
         }
         const conversationPath = '/conversations/' + first;
         const { idea: fixtureIdea, conversation } = metadata();
+        if (memoryReviewCase && method === 'GET' && !target.search) {
+          if (path === ideaPath) return json(res, 200, fixtureIdea);
+          if (path === conversationPath) return json(res, 200, { ...conversation, canReviewMemory: true });
+        }
         if (method === 'GET' && !target.search) {
           if (archived && path === ideaPath) return json(res, 200, fixtureIdea);
           if (archived && first && path === conversationPath) return json(res, 200, conversation);
@@ -218,8 +222,11 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
         const collection = path === ideaPath + '/conversations';
         const create = collection && !first && method === 'POST';
         const workspaceRead = method === 'GET' && (path === ideaPath || collection || (first && path === conversationPath));
+        const memoryList = memoryReviewCase && method === 'GET' && path === ideaPath + '/memory-proposals';
+        const memoryDecision = memoryReviewCase && method === 'POST' &&
+          path === '/memory-proposals/' + memoryReviewCase.proposal + '/accept';
         if (!(workspaceRead || create || generationRead || cancellation || (messages && ['GET', 'POST'].includes(method)) ||
-          (correlation && method === 'GET') || regeneration) ||
+          (correlation && method === 'GET') || regeneration || memoryList || memoryDecision) ||
           [...target.searchParams.keys()].some(key => !messages || method !== 'GET' || key !== 'cursor')) return json(res, 404, {});
         if (deny) return json(res, 404, { error: { code: 'NOT_FOUND' } });
         if (pauseStatus && generationRead) {
@@ -233,9 +240,11 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
           if (length > 128 * 1024) return json(res, 413, {});
           chunks.push(chunk);
         }
+        if (memoryDecision && Buffer.concat(chunks).toString() !== '{}') return json(res, 400, {});
         const reply = await fetch(url + path + target.search, { method,
           headers: { Authorization: 'Bearer ' + token,
             ...(req.headers['idempotency-key'] && { 'Idempotency-Key': req.headers['idempotency-key'] }),
+            ...(memoryDecision && { 'If-Match': req.headers['if-match'] }),
             ...(length && { 'Content-Type': 'application/json' }) },
           body: length ? Buffer.concat(chunks) : undefined, redirect: 'error' });
         const data = await reply.json();
@@ -264,7 +273,9 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
     const port = await loopback(proxy);
     const origin = 'http://127.0.0.1:' + port;
     await until(async () => (await fetch('http://127.0.0.1:' + nextPort).catch(() => null))?.ok);
-    child(edge, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+    const executable = memoryReviewCase ? (await import('playwright')).chromium.executablePath() : edge;
+    child(executable, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+      ...(memoryReviewCase ? ['--no-sandbox'] : []),
       '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=' + edgePort,
       '--user-data-dir=' + join(root, 'profile'), 'about:blank']);
     const endpoint = await until(async () => {
@@ -316,6 +327,17 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
     await cdp('Page.bringToFront');
     await cdp('Emulation.setFocusEmulationEnabled', { enabled: true });
     await cdp('Emulation.setDeviceMetricsOverride', { width: 375, height: 720, deviceScaleFactor: 1, mobile: true });
+    if (memoryReviewCase) {
+      await cdp('Page.navigate', { url: origin + '/app/ideas/' + idea + '/conversations/' + first });
+      await text(memoryReviewCase.text);
+      await text('Source conversation');
+      await press('Approve');
+      await text('Memory approved.');
+      await cdp('Page.reload');
+      await text('No pending memory proposals.');
+      assert.equal(await evaluate('document.body.innerText.includes(' + JSON.stringify(memoryReviewCase.text) + ')'), false);
+      return;
+    }
     await cdp('Page.navigate', { url: origin + '/app/ideas/' + idea + '/think' });
     await text('Synthetic idea');
     await press('Create conversation');
@@ -1912,11 +1934,20 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
     const projection = await verifyContextProjection(credentials, scope.id, lease.epoch, scope.contextEpoch, undefined, accepted.id);
     assert.equal(projection.memory[0].text, update.text);
     assert.equal(projection.memory[0].version, update.version);
+
+    await requestReview(path(staleTarget, 'dismiss'), 200, dismiss);
+    if (process.env.CI === 'true') {
+      const browserProposal = await seed();
+      await browserJourney({ account, idea, url, token: fixtureToken, allowed, memoryReviewCase: {
+        proposal: browserProposal, conversation: first, text: 'Synthetic proposal awaiting review'
+      } });
+      assert.equal((await requestReview(listPath, 200)).items.length, 0);
+    }
   });
 }
 
 test('isolated HTTP submission through outbox, BullMQ and the fake generation worker', {
-  skip: !process.argv.includes('--live'), timeout: browserMode ? 240_000 : 120_000
+  skip: !process.argv.includes('--live'), timeout: browserMode || process.env.CI === 'true' ? 240_000 : 120_000
 }, async t => {
   if (browserMode && !await access(edge).then(() => true, () => false)) {
     t.skip('Edge executable is unavailable');
