@@ -1143,69 +1143,6 @@ paths:
           required: false
           schema:
             type: string
-  "/api/v1/memory-proposals/{proposalId}":
-    patch:
-      tags:
-        - Memory
-      summary: Edit pending proposal
-      operationId: patchMemoryProposalsProposalId
-      responses:
-        "200":
-          description: Successful operation
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/MemoryProposal"
-          headers:
-            ETag:
-              description: Strong entity-version ETag
-              schema:
-                type: string
-        "400":
-          $ref: "#/components/responses/400"
-        "401":
-          $ref: "#/components/responses/401"
-        "403":
-          $ref: "#/components/responses/403"
-        "404":
-          $ref: "#/components/responses/404"
-        "409":
-          $ref: "#/components/responses/409"
-        "412":
-          $ref: "#/components/responses/412"
-        "413":
-          $ref: "#/components/responses/413"
-        "415":
-          $ref: "#/components/responses/415"
-        "428":
-          $ref: "#/components/responses/428"
-        "429":
-          $ref: "#/components/responses/429"
-        "500":
-          $ref: "#/components/responses/500"
-        "503":
-          $ref: "#/components/responses/503"
-      description: Requires valid Clerk session and resource-level authorization. Other-owner resource IDs yield privacy-preserving 404. Provider and database failures must not produce partial authorization bypasses.
-      parameters:
-        - in: path
-          name: proposalId
-          required: true
-          schema:
-            type: string
-            format: uuid
-        - in: header
-          name: If-Match
-          required: true
-          description: Strong entity-version ETag previously received; stale is 412
-          schema:
-            type: string
-            pattern: "^\"v[0-9]+\"$"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/ProposalPatch"
   "/api/v1/memory-proposals/{proposalId}/accept":
     post:
       tags:
@@ -1233,7 +1170,11 @@ paths:
         "404":
           $ref: "#/components/responses/404"
         "409":
-          $ref: "#/components/responses/409"
+          description: Memory removed or conflicting decision or lineage
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "412":
           $ref: "#/components/responses/412"
         "413":
@@ -1375,7 +1316,11 @@ paths:
         "404":
           $ref: "#/components/responses/404"
         "409":
-          $ref: "#/components/responses/409"
+          description: Memory removed or conflicting decision or lineage
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "412":
           $ref: "#/components/responses/412"
         "413":
@@ -3244,6 +3189,41 @@ components:
         - text
         - version
         - status
+    MemoryProvenance:
+      type: object
+      additionalProperties: false
+      properties:
+        origin:
+          type: string
+          enum: [PROPOSAL, FOUNDER_CORRECTION, REMOVAL, UNKNOWN]
+        source:
+          $ref: "#/components/schemas/ProposalSource"
+      required: [origin, source]
+    ActiveMemory:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        ideaId:
+          type: string
+          format: uuid
+        kind:
+          type: string
+          enum: [FACT, HYPOTHESIS, DECISION, LEARNING]
+        text:
+          type: string
+          minLength: 1
+          maxLength: 5000
+        status:
+          const: ACTIVE
+        version:
+          type: integer
+          minimum: 1
+        provenance:
+          $ref: "#/components/schemas/MemoryProvenance"
+      required: [id, ideaId, kind, text, status, version, provenance]
     MemoryRevision:
       type: object
       additionalProperties: false
@@ -3259,14 +3239,14 @@ components:
           minimum: 1
         text:
           type: string
+          maxLength: 5000
+          description: Empty for a removal tombstone.
         createdAt:
           type: string
           format: date-time
-      required:
-        - id
-        - memoryId
-        - version
-        - text
+        provenance:
+          $ref: "#/components/schemas/MemoryProvenance"
+      required: [id, memoryId, version, text, createdAt, provenance]
     Assumption:
       type: object
       additionalProperties: false
@@ -3813,16 +3793,6 @@ components:
           format: uuid
       required:
         - triggerMessageId
-    ProposalPatch:
-      type: object
-      additionalProperties: false
-      properties:
-        proposedText:
-          type: string
-          minLength: 1
-          maxLength: 5000
-      required:
-        - proposedText
     ProposalDecision:
       type: object
       additionalProperties: false
@@ -4047,7 +4017,7 @@ components:
         items:
           type: array
           items:
-            $ref: "#/components/schemas/ConfirmedMemory"
+            $ref: "#/components/schemas/ActiveMemory"
         page:
           $ref: "#/components/schemas/Pagination"
       required:

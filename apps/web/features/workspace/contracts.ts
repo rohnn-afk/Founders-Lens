@@ -59,8 +59,20 @@ export type MemoryProposal = {
   status: 'PROPOSED' | 'DISMISSED'; source: { availability: 'AVAILABLE' | 'UNKNOWN' | 'UNAVAILABLE';
     messageId: string | null; conversationId: string | null; messageRole: 'USER' | 'ASSISTANT' | null };
 };
+export type MemoryProvenance = { origin: 'PROPOSAL' | 'FOUNDER_CORRECTION' | 'REMOVAL' | 'UNKNOWN';
+  source: MemoryProposal['source'] };
+export type ConfirmedMemory = { id: string; ideaId: string; kind: string; text: string;
+  version: number; status: 'ACTIVE' | 'REMOVED' };
+export type ActiveMemory = ConfirmedMemory & { status: 'ACTIVE'; provenance: MemoryProvenance };
+export type MemoryRevision = { id: string; memoryId: string; version: number; text: string;
+  createdAt: string; provenance: MemoryProvenance };
+export type MemoryPatch = { text: string } | { status: 'REMOVED' };
 export type MemoryDecision = { action: 'accept' | 'dismiss'; id: string; version: number; key: string; approvedText?: string };
 export interface WorkspaceApi {
+  memories?(id: string, cursor: string | null, signal: AbortSignal): Promise<Reply<Page<ActiveMemory>>>;
+  memoryRevisions?(id: string, cursor: string | null, signal: AbortSignal): Promise<Reply<Page<MemoryRevision>>>;
+  patchMemory?(ideaId: string, id: string, version: number, body: MemoryPatch,
+    signal: AbortSignal): Promise<Reply<ConfirmedMemory>>;
   memoryProposals?(id: string, cursor: string | null, signal: AbortSignal): Promise<Reply<Page<MemoryProposal>>>;
   reviewMemory?(ideaId: string, decision: MemoryDecision, signal: AbortSignal): Promise<Reply<{ id: string; version: number }>>;
   ideas(cursor: string | null, signal: AbortSignal): Promise<Reply<Page<Idea>>>;

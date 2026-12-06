@@ -415,3 +415,18 @@ column grants do not enforce tenant row scope. The review transaction rechecks
 ownership, persisted deletion and clearance expiry under locks. Independent
 clearance is obtained outside the transaction. Generation, accounting, outbox,
 proposal creation, memory removal and revision mutation remain outside this role.
+
+## IMP7B-23 local memory lifecycle extension
+
+After isolated migration 0006, reapply the authoritative local memory-review
+grant script as the operator. No hosted role is changed. The review role can
+read current content and scoped revision metadata, append revisions with a
+reason, and set memory status for explicit removal. The database rejects
+changes by that role to a removed identity. Revision UPDATE and DELETE remain
+denied. The worker can use the same fenced reader without private table access.
+
+Direct corrections record a previous revision and a stable approval root. The
+root and predecessor are verified with bounded lookups. Removal stores a
+tombstone and suppresses acceptance replay text without erasing the revision
+history. The disposable lifecycle harness tests a fresh migration sequence
+through 0005 and verifies that 0006 replaces the same reader identity.

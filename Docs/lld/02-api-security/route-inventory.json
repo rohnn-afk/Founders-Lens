@@ -193,15 +193,6 @@
     "versionPrecondition": false
   },
   {
-    "method": "PATCH",
-    "path": "/api/v1/memory-proposals/{proposalId}",
-    "tag": "Memory",
-    "body": "ProposalPatch",
-    "response": "MemoryProposal",
-    "idempotency": false,
-    "versionPrecondition": true
-  },
-  {
     "method": "POST",
     "path": "/api/v1/memory-proposals/{proposalId}/accept",
     "tag": "Memory",

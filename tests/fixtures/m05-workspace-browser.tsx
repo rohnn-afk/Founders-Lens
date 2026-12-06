@@ -52,6 +52,15 @@ const workspace: WorkspaceApi = {
   conversation: (conversation, signal) => read('/conversations/' + conversation, signal),
   memoryProposals: (idea, cursor, signal) =>
     read('/ideas/' + idea + '/memory-proposals' + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''), signal),
+  memories: (idea, cursor, signal) =>
+    read('/ideas/' + idea + '/memory' + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''), signal),
+  memoryRevisions: (memory, cursor, signal) =>
+    read('/memory/' + memory + '/revisions' + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''), signal),
+  async patchMemory(_idea, memory, version, body, signal) {
+    const result = await request('/memory/' + memory, signal, 'PATCH', undefined, body, version);
+    return (result.status === 200 ? result : { status: result.status }) as
+      Awaited<ReturnType<NonNullable<WorkspaceApi['patchMemory']>>>;
+  },
   async reviewMemory(_idea, decision, signal) {
     return await request('/memory-proposals/' + decision.id + '/' + decision.action, signal, 'POST', decision.key,
       decision.action === 'accept' ? { approvedText: decision.approvedText } : undefined, decision.version) as

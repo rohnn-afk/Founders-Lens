@@ -9,7 +9,7 @@ import { conversationCreate, emptyQuery, etag, ideaCreate, ideaDetailsPatch, ide
 import type { WorkspaceService } from './service.js';
 import { messageCreate, SubmissionError, transcriptQuery, type MessageCreate, type TranscriptQuery } from '../submission/contracts.js';
 import type { z } from 'zod';
-import { decisionBody } from '../memory-review/contracts.js';
+import { decisionBody, memoryPatch } from '../memory-review/contracts.js';
 import type { MemoryReviewService } from '../memory-review/service.js';
 
 type Authenticate = (request: Request) => Promise<Principal>;
@@ -73,6 +73,24 @@ export type LocalConversationOperations = {
 export function memoryReviewRoutes(service: MemoryReviewService, authenticate: Authenticate): Router {
   const router = Router();
   router.use(attachRequestContext);
+  documentedRoute(router, 'get', '/ideas/:ideaId/memory', authenticatedRequest(authenticate,
+    async (request, response, principal) => {
+      sendReadDto(response, await service.memories(principal, input(uuid, request.params['ideaId']), input(listQuery, request.query)));
+    }));
+  documentedRoute(router, 'get', '/memory/:memoryId/revisions', authenticatedRequest(authenticate,
+    async (request, response, principal) => {
+      sendReadDto(response, await service.revisions(principal, input(uuid, request.params['memoryId']), input(listQuery, request.query)));
+    }));
+  documentedRoute(router, 'patch', '/memory/:memoryId', authenticatedRequest(authenticate,
+    async (request, response, principal) => {
+      input(emptyQuery, request.query);
+      const id = input(uuid, request.params['memoryId']);
+      const match = ifMatch(readSingleHeader(request, 'if-match'));
+      await parseRequestBody(request, response);
+      const result = await service.patch(principal, id, match, input(memoryPatch, request.body));
+      response.set('ETag', etag(result.version));
+      sendReadDto(response, result);
+    }));
   documentedRoute(router, 'get', '/ideas/:ideaId/memory-proposals', authenticatedRequest(authenticate,
     async (request, response, principal) => {
       sendReadDto(response, await service.list(principal, input(uuid, request.params['ideaId']), input(listQuery, request.query)));
