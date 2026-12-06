@@ -630,7 +630,8 @@ async function independentAuthority(credentials, primary, reader, admin) {
   } };
 }
 
-async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPrisma, run, credentials, trusted, startServer, startConsumer }) {
+async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPrisma, run, credentials, trusted, startServer, startConsumer,
+  testContext }) {
   const { fixture } = pools;
   const account = randomUUID(), idea = randomUUID(), first = randomUUID(), second = randomUUID();
   const subject = 'fixture-' + account, instance = 'm05-t02-fixture';
@@ -1562,6 +1563,184 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
       assert.deepEqual(await ledger(cancelled.generationId), { reservationState: 'RELEASED', measuredUnits: '0.00000' });
     } finally { quotaRedis.disconnect(); await pool.end(); }
   }
+
+  if (!browserMode) {
+    const commands = createGenerationService(createGenerationRepository(prisma, { ...policy, quotaUnits: 8 }), apiAuthority);
+    const original = await status(followUp.generationId);
+    const originalHistory = await history(first);
+    const sequence = async () => (await pools.api.query('SELECT "nextSequence" FROM "Conversation" WHERE id=$1', [first]))
+      .rows[0].nextSequence;
+    const storedError = async id => (await fixture.query('SELECT "errorCode" FROM "GenerationAttempt" WHERE id=$1', [id]))
+      .rows[0].errorCode;
+    const nextSequence = await sequence();
+    const expiry = () => Date.now() + 2000;
+    const reserve = { reservationState: 'RESERVED', measuredUnits: '0.00000' };
+    const settled = { reservationState: 'SETTLED', measuredUnits: '1.00000' };
+    const regenerate = async () => {
+      const accepted = await commands.command(principal, { kind: 'regenerate', key: randomUUID(),
+        target: first, triggerMessageId: followUp.messageId });
+      assert.equal(accepted.status, 202);
+      allowed.add(accepted.body.id);
+      assert.equal(await queue.getJob(accepted.body.id), undefined);
+      return work.scope(accepted.body.id);
+    };
+    const assertUnpublished = async id => {
+      assert.deepEqual(await status(followUp.generationId), original);
+      assert.deepEqual((await history(first)).items, originalHistory.items);
+      assert.equal(await sequence(), nextSequence);
+      const attempt = await status(id);
+      assert.equal(attempt.selected, false);
+      assert.equal(attempt.outputMessageId, undefined);
+      assert.equal((await fixture.query('SELECT id FROM "Message" WHERE "generationAttemptId"=$1', [id])).rowCount, 0);
+    };
+    const recordKnownOutput = async (scope, epoch) => {
+      assert.equal(await work.markInvocation(scope, epoch, expiry()), true);
+      assert.equal(await work.recordUsage(scope, epoch), true);
+      return { id: randomUUID(), text: 'Synthetic unpublished candidate' };
+    };
+    const blockedWorkers = async () => (await pools.worker.query(`SELECT count(*)::int AS count
+      FROM pg_stat_activity WHERE usename=current_user AND cardinality(pg_blocking_pids(pid)) > 0`)).rows[0].count;
+
+    await testContext.test('T02-A: settlement failure rolls back publication and preserves a recoverable receipt', async () => {
+      const scope = await regenerate();
+      const { epoch } = await work.claim(scope, false, expiry());
+      const output = await recordKnownOutput(scope, epoch);
+      // Settlement reads this hold after inserting the candidate and clearing selection.
+      await fixture.query('UPDATE "UsageLedger" SET "reservedUnits"=2 WHERE "reservationId"=$1', [scope.id]);
+      try {
+        await assert.rejects(work.finish(scope, epoch, output, expiry()), /Generation transaction unavailable/);
+        assert.equal((await status(scope.id)).status, 'RUNNING');
+        assert.deepEqual(await ledger(scope.id), reserve);
+        await assertUnpublished(scope.id);
+      } finally {
+        await fixture.query('UPDATE "UsageLedger" SET "reservedUnits"=1 WHERE "reservationId"=$1', [scope.id]);
+      }
+      const calls = executions;
+      await expireLease(scope.id);
+      await worker.recover([scope.id]);
+      assert.deepEqual((await status(scope.id)).error, { code: 'GENERATION_FAILED', retryable: false });
+      assert.equal(await storedError(scope.id), 'GENERATION_EXHAUSTED');
+      assert.deepEqual(await ledger(scope.id), settled);
+      assert.equal(executions, calls);
+      await assertUnpublished(scope.id);
+    });
+
+    await testContext.test('T02-B: clearance expires under lock and competing recovery preserves the receipt', async () => {
+      const scope = await regenerate();
+      const sibling = async (owner, seed) => (await fixture.query('SELECT t02_receipts.fixture_sibling($1,$2,$3) AS intact',
+        [scope.id, owner, seed])).rows[0].intact;
+      assert.equal(await sibling(randomUUID(), true), false);
+      assert.equal(await sibling(account, true), true);
+      assert.equal(await sibling(account, true), false);
+      for (const pool of [pools.worker, pools.api]) {
+        await assert.rejects(pool.query('SELECT t02_receipts.fixture_sibling($1,$2,false)', [scope.id, account]),
+          { code: '42501' });
+      }
+      const firstClaim = await work.claim(scope, false, expiry());
+      await expireLease(scope.id);
+      const { epoch } = await work.claim(scope, true, expiry());
+      assert.equal(epoch, firstClaim.epoch + 1);
+      const output = await recordKnownOutput(scope, epoch);
+      const readReceipt = async () => (await pools.worker.query('SELECT t02_receipts.read_usage($1) AS receipt', [scope.id]))
+        .rows[0].receipt;
+      const receipt = await readReceipt();
+      assert.deepEqual(receipt, { version: 1, generationId: scope.id, leaseEpoch: epoch, measuredUnits: 1, completion: 'SUCCEEDED' });
+      assert.equal(await work.recordUsage(scope, firstClaim.epoch), false);
+      assert.equal(await work.recordUsage(scope, epoch), true);
+      assert.equal(await sibling(account, false), true);
+      await assert.rejects(pools.worker.query('SELECT t02_receipts.record_usage($1,$2,$3::jsonb)',
+        [scope.id, epoch, '{}']), { code: '42883' });
+      await assert.rejects(pools.worker.query('UPDATE "GenerationAttempt" SET "orchestrationMetadata"=NULL WHERE id=$1', [scope.id]),
+        { code: '42501' });
+      await assert.rejects(pools.fixture.query('SELECT t02_receipts.read_usage($1)', [scope.id]), { code: '42501' });
+      const receiptWriter = await pools.worker.connect();
+      try {
+        await receiptWriter.query('BEGIN');
+        await receiptWriter.query('UPDATE "GenerationAttempt" SET "leaseEpoch"=$2 WHERE id=$1', [scope.id, epoch + 1]);
+        const { rows: [historical] } = await receiptWriter.query('SELECT t02_receipts.read_usage($1) AS receipt', [scope.id]);
+        assert.deepEqual(historical.receipt, receipt);
+        await assert.rejects(receiptWriter.query('SELECT t02_receipts.record_usage($1,$2)', [scope.id, epoch + 1]),
+          { code: '22023' });
+      } finally {
+        await receiptWriter.query('ROLLBACK');
+        receiptWriter.release();
+      }
+      const blocker = await fixture.connect();
+      let finalization;
+      try {
+        await blocker.query('BEGIN');
+        await blocker.query('SELECT id FROM "Idea" WHERE id=$1 FOR UPDATE', [scope.ideaId]);
+        const { rows: [{ pid, cutoff }] } = await blocker.query(`SELECT pg_backend_pid() AS pid,
+          floor(extract(epoch FROM clock_timestamp())*1000)::float8 + 1200 AS cutoff`);
+        finalization = work.finish(scope, epoch, output, cutoff);
+        void finalization.catch(() => {});
+        await until(async () => (await pools.worker.query(`SELECT EXISTS (
+          SELECT 1 FROM pg_stat_activity WHERE usename=current_user AND $1=ANY(pg_blocking_pids(pid))) AS blocked`, [pid])).rows[0].blocked);
+        const { rows: [{ current }] } = await blocker.query('SELECT clock_timestamp()<to_timestamp($1::float8/1000) AS current', [cutoff]);
+        assert.equal(current, true);
+        await blocker.query('SELECT pg_sleep(greatest(0,$1::float8/1000-extract(epoch FROM clock_timestamp())) + 0.01)', [cutoff]);
+      } finally {
+        await blocker.query('ROLLBACK');
+        blocker.release();
+        if (finalization) assert.equal(await finalization, false);
+      }
+      assert.equal((await status(scope.id)).status, 'RUNNING');
+      assert.deepEqual(await ledger(scope.id), reserve);
+      await assertUnpublished(scope.id);
+      const calls = executions;
+      await expireLease(scope.id);
+      const recoveryBarrier = await fixture.connect();
+      let recovery;
+      try {
+        await recoveryBarrier.query('BEGIN');
+        await recoveryBarrier.query('SELECT id FROM "Idea" WHERE id=$1 FOR UPDATE', [scope.ideaId]);
+        recovery = Promise.all([worker.recover([scope.id]), work.claim(scope, true, expiry())]);
+        void recovery.catch(() => {});
+        await until(async () => await blockedWorkers() === 2);
+      } finally {
+        await recoveryBarrier.query('ROLLBACK');
+        recoveryBarrier.release();
+        await recovery;
+      }
+      const recovered = await status(scope.id);
+      assert.equal(recovered.status, 'FAILED');
+      assert.deepEqual(recovered.error, { code: 'GENERATION_FAILED', retryable: false });
+      assert.equal(await storedError(scope.id), 'GENERATION_EXHAUSTED');
+      assert.equal(await work.finish(scope, epoch, output, expiry()), false);
+      await worker.recover([scope.id]);
+      assert.deepEqual(await status(scope.id), recovered);
+      assert.deepEqual(await readReceipt(), receipt);
+      assert.deepEqual(await ledger(scope.id), settled);
+      assert.equal(executions, calls);
+      await assertUnpublished(scope.id);
+    });
+
+    await testContext.test('T02-C: lost delivery uses at most two offline claims and never restarts terminal work', async () => {
+      const scope = await regenerate();
+      const offline = generationRepository(pools.worker);
+      let calls = 0;
+      const retryWorker = generationWorker(offline, async (key, query) => evidence(key, query),
+        id => id === scope.id, async () => { calls++; throw new Error('Synthetic execution failure'); });
+      const claims = async () => (await fixture.query('SELECT "executionAttempts" FROM "GenerationAttempt" WHERE id=$1', [scope.id]))
+        .rows[0].executionAttempts;
+      await retryWorker.recover([scope.id]);
+      assert.equal(await claims(), 1);
+      assert.equal((await status(scope.id)).status, 'RUNNING');
+      await expireLease(scope.id);
+      await retryWorker.recover([scope.id]);
+      const exhausted = await status(scope.id);
+      assert.equal(exhausted.status, 'FAILED');
+      assert.deepEqual(exhausted.error, { code: 'GENERATION_FAILED', retryable: false });
+      assert.equal(await storedError(scope.id), 'FAKE_EXECUTION_FAILED');
+      await retryWorker.recover([scope.id]);
+      assert.equal(await claims(), 2);
+      assert.equal(calls, 2);
+      assert.deepEqual(await ledger(scope.id), reserve);
+      assert.deepEqual(await status(scope.id), exhausted);
+      assert.equal(await queue.getJob(scope.id), undefined);
+      await assertUnpublished(scope.id);
+    });
+  }
 }
 
 test('isolated HTTP submission through outbox, BullMQ and the fake generation worker', {
@@ -1647,7 +1826,8 @@ test('isolated HTTP submission through outbox, BullMQ and the fake generation wo
     if (trusted) submissionPrisma = new PrismaClient({ adapter: new PrismaPg({
       connectionString: `postgresql://fl_p9_submit:${credentials.standaloneSubmit}@127.0.0.1:55439/${database}`
     }) });
-    await exercise({ pools, redisUrl, prefix, queue, prisma, submissionPrisma, run, credentials, trusted, startServer: value => { server = value; },
+    await exercise({ pools, redisUrl, prefix, queue, prisma, submissionPrisma, run, credentials, trusted, testContext: t,
+      startServer: value => { server = value; },
       startConsumer: value => { consumer = value; } });
     assert.equal((await redis.info('server')).match(/^run_id:(\w+)/m)?.[1], liveBroker);
   } finally {
