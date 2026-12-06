@@ -8,7 +8,7 @@ import { SecurityError } from '../security/errors.js';
 import type { Principal } from '../security/principal.js';
 import { suppressionWindow, type SuppressionAuthority } from '../security/suppression-authority.js';
 import { etag, output, WorkspaceCursor, WorkspaceError } from '../workspace/contracts.js';
-import { activeMemory, confirmed, memoryList, memoryPatch, memorySource, proposal, proposalList, removed,
+import { confirmed, memoryList, memoryPatch, memorySource, proposal, proposalList, removed,
   revision, revisionList, type ReviewDecision } from './contracts.js';
 
 const proposalFields = { id: true, ideaId: true, sourceMessageId: true, targetMemoryId: true,

@@ -25,7 +25,7 @@ export function MemoryWorkspace({ ideaId }: { ideaId: string }) {
   const [confirm, setConfirm] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [history, setHistory] = useState<{ id: string; page?: Page<MemoryRevision>; notice?: string }>();
-  const [removedId, setRemovedId] = useState<string>();
+  const [lastChangedId, setLastChangedId] = useState<string>();
   const activeRequest = useRef<AbortController | null>(null);
   const historyRequest = useRef<AbortController | null>(null);
   const busy = useRef(false);
@@ -92,7 +92,7 @@ export function MemoryWorkspace({ ideaId }: { ideaId: string }) {
       if ('data' in reply) {
         const removed = reply.data.status === 'REMOVED';
         if (removed) {
-          setRemovedId(item.id);
+          setLastChangedId(item.id);
           setPage(current => current && { ...current, items: current.items.filter(row => row.id !== item.id) });
         }
         setNotice(removed ? 'Removed from approved memory.' : 'Memory correction saved.');
@@ -100,13 +100,16 @@ export function MemoryWorkspace({ ideaId }: { ideaId: string }) {
         if (reply.status === 401) invalidateSession();
         if (reply.status === 403 || reply.status === 404) {
           setPage(undefined);
-          setRemovedId(undefined);
-        }
+          setLastChangedId(undefined);
+        } else setLastChangedId(item.id);
         setNotice(reply.status === 412 || reply.status === 409 ? 'The memory could not be changed. Review the current version.' :
           'The change could not be confirmed. Check the current version and revision history before trying again.');
       }
     } catch {
-      if (!scope.signal.aborted) setNotice('The change could not be confirmed. Check the current version and revision history.');
+      if (!scope.signal.aborted) {
+        setLastChangedId(item.id);
+        setNotice('The change could not be confirmed. Check the current version and revision history.');
+      }
     } finally {
       if (!scope.signal.aborted) {
         setDraft(undefined);
@@ -149,8 +152,8 @@ export function MemoryWorkspace({ ideaId }: { ideaId: string }) {
       </article>)}
       {page?.page.nextCursor && <button type="button" disabled={saving}
         onClick={() => void load(page.page.nextCursor)}>Next approved memories</button>}
-      {removedId && <button type="button" disabled={saving} onClick={() => void loadHistory(removedId, null)}>
-        View removed memory history
+      {lastChangedId && <button type="button" disabled={saving} onClick={() => void loadHistory(lastChangedId, null)}>
+        View last changed memory history
       </button>}
       {history && <section aria-label="Memory revision history">
         <h3>Revision history</h3>

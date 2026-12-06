@@ -1836,7 +1836,7 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
     });
   }
 
-  if (review) await testContext.test('IMP7B-22: restricted founder decisions, replay, clearance and approved context', async () => {
+  if (review) await testContext.test('IMP7B-22: restricted founder decisions, replay, clearance and approved context', async memoryTest => {
     const pool = pools.memoryReview;
     const { rows: [identity] } = await pool.query(`SELECT session_user AS login,
       has_database_privilege(session_user,'postgres','CONNECT') AS cross_database,
@@ -2026,7 +2026,7 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
       } });
       assert.deepEqual((await requestReview(listPath, 200)).items, pendingBeforeBrowser);
     }
-    await testContext.test('IMP7B-23: correction lineage, version races, removal and generation fencing', async () => {
+    await memoryTest.test('IMP7B-23: correction lineage, version races, removal and generation fencing', async () => {
       const id = accepted.id;
       const memoryPath = '/memory/' + id;
       const historyPath = memoryPath + '/revisions';
@@ -2109,6 +2109,26 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
         VALUES ($1,$2,2,$3,$4,$5)`, [randomUUID(), corrupt, corruptText, account,
         { origin: 'FOUNDER_CORRECTION', previousRevisionId: root.id, rootRevisionId: root.id }]);
       await requestReview('/memory/' + corrupt, 409, { method: 'PATCH', match: '"v2"', body: { text: 'No false lineage' } });
+      const expiryLock = await fixture.connect();
+      let expiresDuringPatch;
+      try {
+        await expiryLock.query('BEGIN');
+        await expiryLock.query('SELECT id FROM "Idea" WHERE id=$1 FOR UPDATE', [idea]);
+        const { rows: [{ deadline }] } = await expiryLock.query(
+          `SELECT floor(extract(epoch FROM clock_timestamp())*1000)::float8 + 1500 AS deadline`);
+        verifyReview = trusted.decision(reviewPurpose, pool, { expiresAt: deadline });
+        expiresDuringPatch = assert.rejects(review.patch(principal, id, '"v4"', { text: 'Expired correction' }),
+          { code: 'DEPENDENCY_UNAVAILABLE' });
+        void expiresDuringPatch.catch(() => {});
+        await until(() => waiting(1));
+        await expiryLock.query('SELECT pg_sleep(greatest(0,$1::float8/1000-extract(epoch FROM clock_timestamp())) + 0.01)', [deadline]);
+      } finally {
+        await expiryLock.query('ROLLBACK');
+        expiryLock.release();
+        verifyReview = verifiedReview;
+        await expiresDuringPatch;
+      }
+      assert.equal((await current()).version, 4);
       const repeatedAttempt = await nextAttempt();
       const repeatedProjection = await verifyContextProjection(credentials, repeatedAttempt.scope.id,
         repeatedAttempt.lease.epoch, repeatedAttempt.scope.contextEpoch, undefined, id);
@@ -2134,15 +2154,16 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
         const remove = review.patch(principal, id, '"v4"', { status: 'REMOVED' });
         void remove.catch(() => {});
         await until(() => waiting(1));
-        concurrentRemoval = Promise.allSettled([remove,
+        concurrentRemoval = Promise.allSettled([remove, review.patch(principal, id, '"v4"', { text: 'Stale removal race' }),
           review.decide(principal, pendingTarget, { ...accept, key: randomUUID() })]);
-        await until(() => waiting(2));
+        await until(() => waiting(3));
       } finally {
         await removeLock.query('ROLLBACK');
         removeLock.release();
       }
-      const [removal, blockedApproval] = await concurrentRemoval;
+      const [removal, blockedCorrection, blockedApproval] = await concurrentRemoval;
       assert.deepEqual(removal.value, { ...accepted, version: 5, text: '', status: 'REMOVED' });
+      assert.equal(blockedCorrection.reason.status, 412);
       assert.equal(blockedApproval.reason.status, 412);
       assert.equal(await epoch(), beforeRemoval + 1);
       assert.equal(await current(), undefined);
@@ -2153,6 +2174,7 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
       assert.equal(removedHistory.items[1].text, 'Second founder correction');
       assert.deepEqual((await pool.query('SELECT status,version FROM "MemoryProposal" WHERE id=$1', [pendingTarget])).rows[0],
         { status: 'INVALIDATED', version: 2 });
+      await requestReview(path(pendingTarget, 'accept'), 409, { ...accept, key: randomUUID(), match: '"v2"' });
       const removedReplay = await requestReview(path(firstProposal, 'accept'), 409, replay);
       assert.equal(removedReplay.error.code, 'MEMORY_REMOVED');
       assert.deepEqual(Object.keys(removedReplay), ['error']);
@@ -2167,6 +2189,22 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
         afterRemoval.scope.contextEpoch, undefined, []);
       assert.deepEqual(latest.memory, []);
       assert.equal((await status(followUp.generationId)).selected, true);
+      assert.equal((await cancel(afterRemoval.scope.id)).status, 'CANCEL_REQUESTED');
+      await expireLease(afterRemoval.scope.id);
+      await work.claim(await work.scope(afterRemoval.scope.id), true, cutoff());
+      const preDispatchProposal = await seed();
+      const preDispatchMemory = await review.decide(principal, preDispatchProposal, { ...accept, key: randomUUID() });
+      const preDispatch = await nextAttempt();
+      await verifyContextProjection(credentials, preDispatch.scope.id, preDispatch.lease.epoch,
+        preDispatch.scope.contextEpoch, undefined, preDispatchMemory.id);
+      await requestReview('/memory/' + preDispatchMemory.id, 200, { method: 'PATCH', match: '"v1"', body: { status: 'REMOVED' } });
+      assert.notEqual(await work.markInvocation(preDispatch.scope, preDispatch.lease.epoch, cutoff()), true);
+      const refreshed = await work.refreshContext(preDispatch.scope, preDispatch.lease.epoch, cutoff());
+      assert.ok(refreshed);
+      await verifyContextProjection(credentials, refreshed.id, preDispatch.lease.epoch, refreshed.contextEpoch, undefined, [], true);
+      await work.finish(refreshed, preDispatch.lease.epoch, null, cutoff(), { kind: 'rebuild-unavailable' });
+      assert.deepEqual((await status(refreshed.id)).error, { code: 'CONTEXT_CHANGED', retryable: false });
+      assert.deepEqual(await ledger(refreshed.id), { reservationState: 'RELEASED', measuredUnits: '0.00000' });
     });
     await trusted.suppressIdea({ kind: 'IDEA', instanceId: instance, accountId: account, ideaId: idea }, subject);
     const { inventoryDigest } = await trusted.ledger.runtimeSnapshot();
