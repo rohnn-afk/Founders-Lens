@@ -32,6 +32,8 @@ SSE is UTF-8; event frame consists of `event: <name>`, one `data: <single-line c
 
 **Terminal handling:** Exactly one terminal **database state** per attempt. Terminal SSE events are best-effort, may be missed or duplicated across reconnection/races. Clients should not assert completion from stream close or from having received tokens. If client subscribed after final state, return one terminal event (after owner check) then close. Streaming can terminate without any event if network fails.
 
+**Mounted local observation profile (IMP7B-19):** The stream observes authorized database status every two seconds and closes within a 60-second window, even when a status read is still pending. A read that finishes after closure cannot emit. The browser treats terminal frames as hints, falls back to bounded status GET polling, honors Retry-After when supplied, and offers explicit recovery when the observation window expires. While a status dependency is unavailable the transcript stays hidden until access is checked again. Completion refreshes the canonical transcript. Closing a stream does not issue a worker or mutation command.
+
 **Redaction:** Never include Clerk token, raw prompts, other ideas, internal reasoning, provider access keys, research raw HTML, audit fields, and private URLs in SSE. Stream only user-appropriate assistant text, not structured cards until validated; final cards read from canonical message.
 
 ## 2.3 Handshake & fanout race discipline

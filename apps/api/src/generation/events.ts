@@ -19,10 +19,15 @@ function notification(value: Generation) {
 }
 
 /** Observe committed local state without subscribing to or cancelling provider work. */
-export async function streamGeneration(response: Response, initial: Generation, read: () => Promise<Generation>) {
+export async function streamGeneration(response: Response, initial: Generation, read: () => Promise<Generation>,
+  { windowMs = 60_000, pollMs = 2_000 } = {}) {
   const disconnected = new AbortController();
   const close = () => disconnected.abort();
+  const expired = setTimeout(close, windowMs);
   response.once('close', close);
+  // Race each pending status read against closure. A late read may finish
+  // internally, but it cannot publish data or keep a subscriber slot open.
+  const closed = new Promise<undefined>(resolve => disconnected.signal.addEventListener('abort', () => resolve(undefined), { once: true }));
   const write = (frame: string) => {
     if (response.destroyed || disconnected.signal.aborted) return false;
     if (Buffer.byteLength(frame) > 16_384 || !response.write(frame)) {
@@ -42,7 +47,7 @@ export async function streamGeneration(response: Response, initial: Generation, 
       'X-Accel-Buffering': 'no'
     });
     response.flushHeaders();
-    const deadline = performance.now() + 60_000;
+    const deadline = performance.now() + windowMs;
     let lastFrame = performance.now();
     let current = initial, previous: Generation['status'] | undefined;
     while (!disconnected.signal.aborted) {
@@ -56,15 +61,19 @@ export async function streamGeneration(response: Response, initial: Generation, 
         lastFrame = performance.now();
       }
       if (performance.now() >= deadline) break;
-      await delay(2_000, undefined, { signal: disconnected.signal });
+      await delay(pollMs, undefined, { signal: disconnected.signal });
       if (performance.now() >= deadline || disconnected.signal.aborted) break;
-      current = await read();
+      const next = await Promise.race([read(), closed]);
+      if (!next || performance.now() >= deadline) break;
+      current = next;
     }
   } catch {
     if (!disconnected.signal.aborted && response.headersSent) {
       emit('stream.error', { code: 'STREAM_UNAVAILABLE', retryable: true });
     }
   } finally {
+    clearTimeout(expired);
+    close();
     response.off('close', close);
     if (!response.destroyed) response.end();
   }

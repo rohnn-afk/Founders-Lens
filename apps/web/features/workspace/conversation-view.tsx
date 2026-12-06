@@ -149,7 +149,7 @@ function MessagePanel({ api, recovery, ideaId, conversationId, archived }: {
     const next = createGenerationController(api.generation, scope, conversationId, reads.isCurrent, value => {
       setGeneration(value);
       if (value.observation === 'blocked') setDraft('');
-      if (value.observation === 'blocked' || (value.value && isTerminal(value.value.status))) controller.clearPendingAttempt();
+      if (value.value && isTerminal(value.value.status)) controller.clearPendingAttempt();
     }, reloadHistory, invalidateSession);
     observer.current = next;
     const pending = controller.pendingAttempt();
