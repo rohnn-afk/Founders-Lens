@@ -70,10 +70,10 @@ async function approvedRevision(tx: Prisma.TransactionClient, reviewed: Proposal
   const memory = await tx.confirmedMemory.findFirst({ where: { id: reviewed.resultMemoryId, ideaId: reviewed.ideaId },
     select: { id: true, kind: true, status: true } });
   if (!memory) throw unavailable();
-  if (memory.status === 'REMOVED') throw memoryRemoved();
   const row = await tx.memoryRevision.findFirst({ where: { id: revisionId, memoryId: memory.id, actorId: owner },
-    select: { version: true, content: true, provenance: true } });
+    select: { version: true, content: memory.status === 'ACTIVE', provenance: true } });
   if (!row || output(proposalOrigin, row.provenance).proposalId !== reviewed.id) throw unavailable();
+  if (memory.status === 'REMOVED') throw memoryRemoved();
   return output(confirmed, { id: memory.id, ideaId: reviewed.ideaId, kind: memory.kind, status: 'ACTIVE',
     version: row.version, text: output(content, row.content).text });
 }
