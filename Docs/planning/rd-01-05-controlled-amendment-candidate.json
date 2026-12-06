@@ -1,0 +1,61 @@
+{
+  "formatVersion": 1,
+  "registerId": "FL-RD-01-05-CONTROLLED-AMENDMENT-CANDIDATE-1",
+  "status": "PENDING_OWNER_APPROVAL",
+  "isApprovedPackageManifest": false,
+  "baseCommit": "c58a84298f6142981a6cf831361889782e3a85c8",
+  "proposedDecisionIds": [
+    "D01",
+    "D02",
+    "D03",
+    "D04",
+    "D05",
+    "D06",
+    "D07",
+    "D08",
+    "D09"
+  ],
+  "approvedDecisionIds": [],
+  "approvalEvidence": null,
+  "scope": "Coordinated future design text and evidence for the synthetic M06 core checkpoint. No current runtime contract, migration, or formal acceptance is changed.",
+  "hashAlgorithm": "SHA-256 over UTF-8 bytes with LF line endings.",
+  "candidateArtifacts": [
+    {
+      "path": "Docs/planning/rd-01-05-controlled-amendment-candidate.md",
+      "sha256": "611ad75d78ce6701fb69ecd457858a8c4882f336bb0b0bbf108c71095e3481c6",
+      "bytes": 16425
+    },
+    {
+      "path": "Docs/planning/rd-01-05-controlled-product-design-proposal.md",
+      "sha256": "443d1db810fd2dc1d4174e4814a9db8d78b95a6c588241a9b635f3d6b7831fe8",
+      "bytes": 44327
+    },
+    {
+      "path": "Docs/lld/09-implementation-strategy/implementation-readiness-integration-review.md",
+      "sha256": "b33c3f19beddbc2d60cb792037fbe880b351f202a3aeb3e16179e26d44c245d3",
+      "bytes": 70633
+    }
+  ],
+  "normativeApplicationTargets": [
+    "Docs/requirements/PRD.md",
+    "Docs/requirements/SRS.md",
+    "Docs/architecture/HLD.md",
+    "Docs/lld/01-database/physical-design.md",
+    "Docs/lld/02-api-security/api-contracts.md",
+    "Docs/lld/02-api-security/openapi.yaml",
+    "Docs/lld/02-api-security/route-inventory.json",
+    "Docs/lld/02-api-security/streaming-handoff.md",
+    "Docs/lld/03-streaming-reliability/streaming-contract.md",
+    "Docs/lld/04-integration-review/test-acceptance-matrix.md",
+    "Docs/lld/05-ai-orchestration/context-and-prompt-architecture.md",
+    "Docs/lld/05-ai-orchestration/strategy-research-structured-response.md",
+    "Docs/lld/05-ai-orchestration/ai-integration-evaluation-review.md",
+    "Docs/lld/06-frontend/frontend-fundamentals-journeys-architecture.md",
+    "Docs/lld/06-frontend/frontend-state-api-integration.md",
+    "Docs/lld/06-frontend/wireframes-and-design-system.md",
+    "Docs/lld/08-testing-quality/observability-incident-response-ai-evaluation.md",
+    "Docs/lld/09-implementation-strategy/codex-task-specifications-quality-gates.md",
+    "Docs/lld/09-implementation-strategy/implementation-milestones-vertical-slices.md"
+  ],
+  "activation": "Record explicit owner approval and fingerprint the applied normative changes under the owning phase procedures. Future HTTP and database targets require separate implementation authorization and coordinated activation."
+}

@@ -145,6 +145,12 @@ account-scoped procedure in the deployment guide.
 
 The scoped M06 evidence covers owned context selection, guarded structured persistence, live-only status observation, canonical recovery and budget refusal. The mounted stream reports status and terminal observations; provider token deltas and live research are outside this observed profile. The full strategy and response-quality evaluation with a real provider, new hosted acceptance and broader approved card and action flows are unverified in this pass. The historical T02 maintenance task remains open for reproducible parity on settlement and publication rollback, overlapping claim/recovery and retry exhaustion.
 
+#### 2026-12-06 merged-candidate evidence update
+
+The preceding record describes the IMP7B-19 review point. PR #28 (`3aa19bb`) merged at `dd9678d`. PR #29 (`ffad623`) merged at `c58a84298f6142981a6cf831361889782e3a85c8` on staging. The [PR live integration job](https://github.com/rohnn-afk/Founders-Lens/actions/runs/47635763663/job/146038437791) and [exact merged staging job](https://github.com/rohnn-afk/Founders-Lens/actions/runs/47637168165/job/146042929092) each ran and passed settlement/publication rollback, database-lock clearance expiry with overlapping recovery, and lost-delivery offline retry exhaustion. Required build/test, security and image gates passed. Local Docker execution was **BLOCKED**. The original pinned T02 fixture remains **BLOCKED** and retained.
+
+The [controlled amendment candidate](../../planning/rd-01-05-controlled-amendment-candidate.md) recommends **M06 CORE ACCEPTANCE READY** for the synthetic engineering profile. Owner acceptance and the Phase 7 predecessor amendment are pending. Historical table statuses below remain evidence of the original design review. Current status-only SSE, authorized GET recovery and mandatory safety guarantees are retained. Progressive assistant content, comprehensive real-provider evaluation, broader structured features and new hosted acceptance remain outstanding under their proposed destinations. M10 independent restore and full public-release gates remain required.
+
 | Milestone | Dependency / founder result | Phase 7C task coverage | Mandatory proof emphasis | Gate / exception |
 |---|---|---|---|---|
 | M00 | Actual repository and baseline inventory | `IMP7C-M00-T01/T02` | Verified manifests, current 53/50 *reported* API mapping, exact DTO/DB links | No scaffold until verified |
