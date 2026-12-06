@@ -188,10 +188,9 @@
     "path": "/api/v1/ideas/{ideaId}/memory-proposals",
     "tag": "Memory",
     "body": null,
-    "response": "ProposalList (default/1) or ProposalListV2 (opt-in/2)",
+    "response": "ProposalList",
     "idempotency": false,
-    "versionPrecondition": false,
-    "projectionVersion": "optional1|2 default1; only explicit2 selects v2; cursor/fingerprint scoped"
+    "versionPrecondition": false
   },
   {
     "method": "PATCH",

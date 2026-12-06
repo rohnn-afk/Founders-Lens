@@ -12,6 +12,7 @@ const purposeRole: Partial<Record<RuntimeRecoveryDecision['purpose'], string>> =
   'founders-lens:local-workspace:read-only': 'fl_p6_workspace',
   'founders-lens:local-workspace:create-idea': 'fl_p7_idea_create',
   'founders-lens:local-workspace:edit-idea': 'fl_idea_edit',
+  'founders-lens:local-workspace:memory-review': 'fl_memory_review',
   'founders-lens:local-workspace:read-conversations': 'fl_p8_conversations',
   'founders-lens:local-workspace:create-conversation': 'fl_p8_conversations',
   'founders-lens:local-workspace:save-user-message': 'fl_p8_conversations',

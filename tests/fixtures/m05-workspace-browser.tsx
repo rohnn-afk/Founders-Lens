@@ -14,9 +14,10 @@ const session = { getSnapshot: () => snapshot, subscribe: () => () => {},
 const statuses = ['PENDING', 'RUNNING', 'CANCEL_REQUESTED', 'COMPLETED', 'FAILED', 'CANCELLED'];
 const id = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-async function request(path: string, signal: AbortSignal, method = 'GET', key?: string, body?: unknown) {
+async function request(path: string, signal: AbortSignal, method = 'GET', key?: string, body?: unknown, version?: number) {
   const response = await fetch('/__m05/api' + path, { method, signal, cache: 'no-store',
     headers: { ...(key ? { 'Idempotency-Key': key } : {}),
+      ...(version === undefined ? {} : { 'If-Match': `"v${version}"` }),
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
   const data: unknown = await response.json();
@@ -49,6 +50,13 @@ const workspace: WorkspaceApi = {
   idea: (idea, signal) => read('/ideas/' + idea, signal),
   conversations: (idea, _cursor, signal) => read('/ideas/' + idea + '/conversations', signal),
   conversation: (conversation, signal) => read('/conversations/' + conversation, signal),
+  memoryProposals: (idea, cursor, signal) =>
+    read('/ideas/' + idea + '/memory-proposals' + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''), signal),
+  async reviewMemory(_idea, decision, signal) {
+    return await request('/memory-proposals/' + decision.id + '/' + decision.action, signal, 'POST', decision.key,
+      decision.action === 'accept' ? { approvedText: decision.approvedText } : undefined, decision.version) as
+      Awaited<ReturnType<NonNullable<WorkspaceApi['reviewMemory']>>>;
+  },
   async createIdea() { return { status: 403 }; },
   async createConversation(idea, body, signal) {
     return await request('/ideas/' + idea + '/conversations', signal, 'POST', undefined, body) as

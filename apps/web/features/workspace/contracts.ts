@@ -11,7 +11,7 @@ export type Idea = {
 };
 export type Conversation = {
   id: string; ideaId: string; title?: string | null; status: 'ACTIVE' | 'ARCHIVED';
-  proactiveResearch: boolean; version: number; createdAt?: string;
+  proactiveResearch: boolean; version: number; createdAt?: string; canReviewMemory?: boolean;
 };
 export type Page<T> = { items: T[]; page: { nextCursor: string | null; hasMore: boolean } };
 export type ConversationPage = Page<Conversation> & { canCreate?: boolean };
@@ -54,7 +54,15 @@ export type GenerationApi = {
   cancel?(id: string, key: string, signal: AbortSignal): Promise<GenerationReply>;
   regenerate?(conversationId: string, triggerMessageId: string, key: string, signal: AbortSignal): Promise<GenerationReply>;
 };
+export type MemoryProposal = {
+  id: string; ideaId: string; kind: string; proposedText: string; version: number;
+  status: 'PROPOSED' | 'DISMISSED'; source: { availability: 'AVAILABLE' | 'UNKNOWN' | 'UNAVAILABLE';
+    messageId: string | null; conversationId: string | null; messageRole: 'USER' | 'ASSISTANT' | null };
+};
+export type MemoryDecision = { action: 'accept' | 'dismiss'; id: string; version: number; key: string; approvedText?: string };
 export interface WorkspaceApi {
+  memoryProposals?(id: string, cursor: string | null, signal: AbortSignal): Promise<Reply<Page<MemoryProposal>>>;
+  reviewMemory?(ideaId: string, decision: MemoryDecision, signal: AbortSignal): Promise<Reply<{ id: string; version: number }>>;
   ideas(cursor: string | null, signal: AbortSignal): Promise<Reply<Page<Idea>>>;
   idea(id: string, signal: AbortSignal): Promise<Reply<Idea>>;
   conversations(id: string, cursor: string | null, signal: AbortSignal): Promise<Reply<ConversationPage>>;

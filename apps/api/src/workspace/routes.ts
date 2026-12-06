@@ -9,6 +9,8 @@ import { conversationCreate, emptyQuery, etag, ideaCreate, ideaDetailsPatch, ide
 import type { WorkspaceService } from './service.js';
 import { messageCreate, SubmissionError, transcriptQuery, type MessageCreate, type TranscriptQuery } from '../submission/contracts.js';
 import type { z } from 'zod';
+import { decisionBody } from '../memory-review/contracts.js';
+import type { MemoryReviewService } from '../memory-review/service.js';
 
 type Authenticate = (request: Request) => Promise<Principal>;
 type Handler = (request: Request, response: Response, principal: Principal) => Promise<void>;
@@ -67,6 +69,33 @@ export type LocalConversationOperations = {
   create?: (principal: Principal, id: string, body: z.infer<typeof conversationCreate>) => Promise<unknown>;
   save?: (principal: Principal, id: string, key: string, body: MessageCreate) => Promise<unknown>;
 };
+
+export function memoryReviewRoutes(service: MemoryReviewService, authenticate: Authenticate): Router {
+  const router = Router();
+  router.use(attachRequestContext);
+  documentedRoute(router, 'get', '/ideas/:ideaId/memory-proposals', authenticatedRequest(authenticate,
+    async (request, response, principal) => {
+      sendReadDto(response, await service.list(principal, input(uuid, request.params['ideaId']), input(listQuery, request.query)));
+    }));
+  for (const action of ['accept', 'dismiss'] as const) {
+    documentedRoute(router, 'post', '/memory-proposals/:proposalId/' + action, authenticatedRequest(authenticate,
+      async (request, response, principal) => {
+        input(emptyQuery, request.query);
+        const id = input(uuid, request.params['proposalId']);
+        const match = ifMatch(readSingleHeader(request, 'if-match'));
+        const key = input(idempotencyKey, readSingleHeader(request, 'idempotency-key'));
+        const hasBody = Boolean(request.get('transfer-encoding') || Number(request.get('content-length') ?? 0) > 0);
+        if (action === 'dismiss' && hasBody) throw new WorkspaceError(400, 'VALIDATION_ERROR');
+        if (hasBody) await parseRequestBody(request, response);
+        const body = hasBody ? input(decisionBody, request.body) : {};
+        const result = await service.decide(principal, id, { action, key, match,
+          ...(body.approvedText !== undefined && { approvedText: body.approvedText }) });
+        response.set('ETag', etag(result.version));
+        sendReadDto(response, result);
+      }));
+  }
+  return router;
+}
 
 /** Mount the local conversation contract without mounting the generation submission router. */
 export function localConversationRoutes(operations: LocalConversationOperations, authenticate: Authenticate): Router {

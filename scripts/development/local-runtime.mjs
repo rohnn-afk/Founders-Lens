@@ -203,7 +203,7 @@ async function start() {
     FL_P9_MAX_ADMISSIONS: '100', FL_P9_REQUESTS_PER_MINUTE: '6' };
   const apiEnv = { ...base, ...config.api, ...config.clerk, ...localPolicy, FL_P6_CURSOR_KEY: cursor,
     API_PORT: '3001', FL_P6_READ_ONLY: '1', FL_P7_CREATE_IDEA: '1', FL_IDEA_EDIT: '1',
-    FL_P8_CONVERSATIONS: '1', FL_P9_SUBMIT: '1' };
+    FL_P8_CONVERSATIONS: '1', FL_P9_SUBMIT: '1', ...(config.api.FL_MEMORY_REVIEW_PASSWORD && { FL_MEMORY_REVIEW: '1' }) };
   const workerEnv = { ...base, ...config.worker, ...localPolicy, FL_P9_REDIS_RUN: redisRun };
   backend = watchBackend(['api', 'dispatcher', 'worker'].map(name => ({
     config: `apps/${name}/tsconfig.json`, entry: `apps/${name}/dist/main.js`,
