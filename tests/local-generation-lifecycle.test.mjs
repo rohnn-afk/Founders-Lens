@@ -25,6 +25,7 @@ import { memoryReviewService } from '../apps/api/dist/memory-review/service.js';
 import { memoryReviewRoutes } from '../apps/api/dist/workspace/routes.js';
 import { localGenerationPolicy } from '../apps/api/dist/generation/local-policy.js';
 import { submissionRoutes } from '../apps/api/dist/submission/routes.js';
+import { submissionOperation } from '../apps/api/dist/submission/contracts.js';
 import { createGenerationRepository } from '../apps/api/dist/generation/repository.js';
 import { createGenerationService } from '../apps/api/dist/generation/service.js';
 import { generationRoutes } from '../apps/api/dist/generation/routes.js';
@@ -899,6 +900,8 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
     assert.equal(accepted.status, 'QUEUED');
     assert.deepEqual(await admit(principal, idea, 'manual-first', manual), accepted);
     assert.deepEqual(await admit(principal, idea, 'manual-equivalent', { ...manual, request: { question: ' ' + question + '  ' } }), accepted);
+    assert.equal((await fixture.query('SELECT id FROM public."UsageLedger" WHERE "reservationId"=$1', [accepted.id])).rowCount, 1);
+    assert.equal((await fixture.query('SELECT id FROM public."OutboxEvent" WHERE "aggregateId"=$1', [accepted.id])).rowCount, 1);
     await assert.rejects(admit(principal, idea, 'manual-first', { ...manual, request: { question: 'Different synthetic question' } }),
       { code: 'IDEMPOTENCY_KEY_REUSED' });
     const attempts = Array.from({ length: researchProfile.dailyLimit }, (_, i) => admit(principal, idea, 'capacity-' + i,
@@ -1157,7 +1160,8 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
   assert.equal((await status(id)).status, 'PENDING');
   assert.equal((await outbox(id)).status, 'PENDING');
   assert.equal((await ledger(id)).reservationState, 'RESERVED');
-  assert.equal((await fixture.query('SELECT id FROM "IdempotencyRecord" WHERE "accountId"=$1', [account])).rowCount, 1);
+  assert.equal((await fixture.query('SELECT id FROM "IdempotencyRecord" WHERE "accountId"=$1 AND "operationType"=$2',
+    [account, submissionOperation])).rowCount, 1);
   assert.equal((await fixture.query('SELECT id FROM "Message" WHERE "conversationId"=$1', [first])).rowCount, 1);
   if (trusted) {
     const authorize = decision => createExecutionAuthorizer(pools.contextVerifier, trusted.ledger.authority, decision, 'dispatch')(id);

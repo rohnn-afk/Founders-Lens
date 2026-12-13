@@ -116,7 +116,7 @@ async function createJob(tx: Prisma.TransactionClient, ideaId: string, accountId
   const [job] = await tx.$queryRaw<Prisma.ResearchJobGetPayload<{ select: typeof researchJobSelect }>[]>(Prisma.sql`
     INSERT INTO public."ResearchJob" (id,"ideaId","triggerMessageId",query,"dedupeKey",budget,"deadlineAt","createdAt")
     VALUES (${id}::uuid,${ideaId}::uuid,${trigger}::uuid,${question},${equivalent + ':' + id},${budget}::jsonb,${deadline},${now})
-    RETURNING id,"ideaId",status,"createdAt"`);
+    RETURNING id,"ideaId",status::text AS status,"createdAt"`);
   if (!job) throw new SecurityError('DEPENDENCY_UNAVAILABLE');
   await tx.$executeRaw`
     INSERT INTO public."UsageLedger"
