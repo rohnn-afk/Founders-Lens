@@ -11,6 +11,7 @@ import { readConversation, type ReadResult } from './read-controller';
 import type { RecoveryStorage } from './submission-recovery-storage';
 import { readNotice, useWorkspace, useWorkspaceRead } from './workspace-provider';
 import { MemoryWorkspace } from './memory-management';
+import { ResearchPanel } from './research-panel';
 import { Transcript } from './transcript';
 import styles from './workspace.module.css';
 
@@ -41,6 +42,7 @@ export function ConversationView({ ideaId, conversationId }: { ideaId: string; c
     {archived && <p className={styles['feedback']} role="status">Archived (read only)</p>}
     {conversation.canUpdateResearchConsent && !archived && !readOnly &&
       <ResearchConsent key={conversationId} conversation={conversation} />}
+    {conversation.canResearch && !archived && !readOnly && <ResearchPanel key={ideaId} ideaId={ideaId} />}
     {conversation.canReviewMemory && !archived && !readOnly && <MemoryWorkspace key={conversationId} ideaId={ideaId} />}
     <ConversationMessages ideaId={ideaId} conversationId={conversationId} archived={readOnly || archived} />
   </>;

@@ -21,7 +21,8 @@ const idea = { id, title: 'Synthetic study planner', status: 'ACTIVE', version: 
 const conversation = { id: otherId, ideaId: id, status: 'ACTIVE', proactiveResearch: false, version: 1, createdAt: time };
 const message = { id, conversationId: otherId, sequence: 1, role: 'USER', content: 'Compare two study schedules.', createdAt: time };
 const page = { hasMore: false, nextCursor: null };
-const researchJob = { id: otherId, ideaId: id, status: 'QUEUED', createdAt: time };
+const researchJob = { id: otherId, ideaId: id, status: 'QUEUED', createdAt: time,
+  question: 'Compare synthetic examples.', geography: null, failure: null };
 const listIdeaDto = ideaDto.extend({ status: ideaDto.shape.status.extract(['ACTIVE', 'ARCHIVED']) });
 const activeIdeaDto = ideaDto.extend({ status: z.literal('ACTIVE') });
 const activeConversationDto = conversationDto.extend({ status: z.literal('ACTIVE') });

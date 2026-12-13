@@ -1,6 +1,6 @@
 // Browser transport for the opted-in local workspace. Clerk credentials exist
 // only in the request, and uncertain saves retain their original in-memory intent.
-import type { Acceptance, ActiveMemory, ConfirmedMemory, Conversation, Generation, Idea, IdeaEdit, MemoryProposal, MemoryProvenance, MemoryRevision, Message, MessageApi, MessageBody, Page, Reply, SavedMessageApi, WorkspaceApi } from './contracts';
+import type { Acceptance, ActiveMemory, ConfirmedMemory, Conversation, Generation, Idea, IdeaEdit, MemoryProposal, MemoryProvenance, MemoryRevision, Message, MessageApi, MessageBody, Page, Reply, ResearchEvidence, ResearchJob, SavedMessageApi, WorkspaceApi } from './contracts';
 
 import { messageDto } from '@founders-lens/transcript-contract';
 import { workspaceEndpoints } from './endpoints';
@@ -10,6 +10,23 @@ const { origin, api: endpoint } = workspaceEndpoints();
 const ideaPath = (id: string) => '/ideas/' + encodeURIComponent(id);
 const conversationPath = (id: string) => '/conversations/' + encodeURIComponent(id);
 const withCursor = (path: string, cursor: string | null) => cursor ? path + '?cursor=' + encodeURIComponent(cursor) : path;
+
+const nullableText = (value: unknown) => value === null || typeof value === 'string';
+function researchJob(row: ResearchJob, ideaId: string) {
+  return row?.ideaId === ideaId && typeof row.id === 'string' && typeof row.question === 'string' &&
+    timestamp(row.createdAt) && nullableText(row.geography) && nullableText(row.failure) &&
+    ['QUEUED', 'RUNNING', 'SUCCEEDED', 'INSUFFICIENT_EVIDENCE', 'FAILED', 'LIMIT_REACHED', 'CANCELLED'].includes(row.status);
+}
+function evidence(row: ResearchEvidence, ideaId: string) {
+  if (row?.ideaId !== ideaId || typeof row.id !== 'string' || typeof row.finding !== 'string' ||
+    !['SYNTHETIC', 'EXTERNAL_SOURCE', 'USER_REPORT', 'MODEL_INFERENCE'].includes(row.origin) ||
+    !['UNASSESSED', 'SOURCE_CHECKED', 'CONTESTED', 'STALE', 'OUT_OF_SCOPE', 'UNVERIFIABLE'].includes(row.trust) ||
+    ![row.researchJobId, row.sourceTitle, row.sourcePublisher, row.sourceObservedAt, row.retrievedAt,
+      row.geography, row.periodStart, row.periodEnd, row.limitations].every(nullableText)) return false;
+  if (row.sourceUrl === null) return true;
+  const url = typeof row.sourceUrl === 'string' ? URL.parse(row.sourceUrl) : null;
+  return Boolean(url && ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password);
+}
 
 function retryAfter(response: Response) {
   if (response.status !== 429 && response.status !== 503) return {};
@@ -118,6 +135,14 @@ export function createLocalConversationApi(getToken: (options?: { skipCache?: bo
     };
   }
   const api: WorkspaceApi = {
+    research: {
+      submit: (id, body, key, signal) => request<ResearchJob>(ideaPath(id) + '/research-jobs', signal,
+        verify(value => researchJob(value, id)), { body, key, accepted: true }),
+      jobs: (id, cursor, signal) => request<Page<ResearchJob>>(withCursor(ideaPath(id) + '/research-jobs', cursor),
+        signal, value => page(value, row => researchJob(row, id))),
+      evidence: (id, cursor, signal) => request<Page<ResearchEvidence>>(withCursor(ideaPath(id) + '/evidence', cursor),
+        signal, value => page(value, row => evidence(row, id)))
+    },
     ideas: (cursor, signal) => request<Page<Idea>>(withCursor('/ideas', cursor), signal, v => page(v, projectedIdea)),
     idea: (id, signal) => request<Idea>(ideaPath(id), signal, verify(v => projectedIdea(v) && v.id === id)),
     async conversations(id, cursor, signal) {
@@ -128,11 +153,12 @@ export function createLocalConversationApi(getToken: (options?: { skipCache?: bo
       return 'data' in reply ? { ...reply, data: { ...reply.data, canCreate } } : reply;
     },
     async conversation(id, signal) {
-      const capabilities: Pick<Conversation, 'canReviewMemory' | 'canUpdateResearchConsent'> = {};
+      const capabilities: Pick<Conversation, 'canReviewMemory' | 'canUpdateResearchConsent' | 'canResearch'> = {};
       const reply = await request<Conversation>(conversationPath(id), signal, verify(v => conversation(v) && v.id === id),
         undefined, headers => {
           if (headers.get('X-Workspace-Memory-Review') === 'enabled') capabilities.canReviewMemory = true;
           if (headers.get('X-Workspace-Research-Consent') === 'enabled') capabilities.canUpdateResearchConsent = true;
+          if (headers.get('X-Workspace-Research') === 'enabled') capabilities.canResearch = true;
         });
       return 'data' in reply ? { ...reply, data: { ...reply.data, ...capabilities } } : reply;
     },

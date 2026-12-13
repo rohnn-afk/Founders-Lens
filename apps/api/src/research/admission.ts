@@ -43,7 +43,7 @@ async function enforceCapacity(tx: Prisma.TransactionClient, accountId: string, 
 }
 
 export function createResearchAdmission(client: PrismaClient, authority: SuppressionAuthority,
-  verifyDecision: () => Promise<AdmissionDecision>) {
+  verifyDecision: () => Promise<AdmissionDecision>, requireRuntime = false) {
   return async (principal: Principal, ideaId: string, key: string, intent: ResearchIntent) => {
     const request = input(researchRequest, intent.request);
     const question = normalize(request.question);
@@ -79,6 +79,13 @@ export function createResearchAdmission(client: PrismaClient, authority: Suppres
         if (intent.kind === 'automatic') await requireAutomaticConsent(tx, ideaId, intent);
         const duplicate = await tx.researchJob.findFirst({ where: { ideaId, status: { in: [...active] },
           dedupeKey: { startsWith: equivalent + ':' } }, select: researchJobSelect });
+        if (!duplicate && requireRuntime) {
+          const [row] = await tx.$queryRaw<{ ready: boolean }[]>`SELECT EXISTS (
+            SELECT 1 FROM pg_catalog.pg_locks l JOIN pg_catalog.pg_stat_activity a USING (pid)
+            WHERE l.locktype='advisory' AND l.classid=74024 AND l.objid=1 AND l.objsubid=2 AND l.granted
+              AND a.datname=current_database() AND a.usename='fl_research_worker') AS ready`;
+          if (!row?.ready) throw new SecurityError('DEPENDENCY_UNAVAILABLE');
+        }
         const accepted = duplicate ?? await createJob(tx, ideaId, principal.localUserId, intent, question, geography, equivalent, now);
         const receipt = { algorithmVersion: 1, requestFingerprint: fingerprint, status: 'SUCCEEDED', responseStatus: 202,
           responseRef: { jobId: accepted.id, version: 1 }, expiresAt: new Date(now.getTime() + researchProfile.keyLifetimeMs) };
@@ -116,7 +123,7 @@ async function createJob(tx: Prisma.TransactionClient, ideaId: string, accountId
   const [job] = await tx.$queryRaw<Prisma.ResearchJobGetPayload<{ select: typeof researchJobSelect }>[]>(Prisma.sql`
     INSERT INTO public."ResearchJob" (id,"ideaId","triggerMessageId",query,"dedupeKey",budget,"deadlineAt","createdAt")
     VALUES (${id}::uuid,${ideaId}::uuid,${trigger}::uuid,${question},${equivalent + ':' + id},${budget}::jsonb,${deadline},${now})
-    RETURNING id,"ideaId",status::text AS status,"createdAt"`);
+    RETURNING id,"ideaId",status::text AS status,"createdAt",query,budget,"errorCode"`);
   if (!job) throw new SecurityError('DEPENDENCY_UNAVAILABLE');
   await tx.$executeRaw`
     INSERT INTO public."UsageLedger"

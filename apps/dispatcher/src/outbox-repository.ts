@@ -18,29 +18,39 @@ const due = `(("status" = 'PENDING' AND "nextAttemptAt" <= statement_timestamp()
  OR ("status" = 'CLAIMED' AND "leaseUntil" <= statement_timestamp()))`;
 const fenced = `id = $1 AND status = 'CLAIMED' AND "claimEpoch" = $2 AND "leaseUntil" > clock_timestamp()`;
 const deadline = (alias: string) => `${alias}."createdAt" + interval '${policy.windowMs} milliseconds' > clock_timestamp()`;
-const lifecycle = `FROM "GenerationAttempt" g JOIN "Conversation" c ON c.id=g."conversationId"
-  JOIN "Idea" i ON i.id=c."ideaId" JOIN "UserAccount" a ON a.id=i."ownerId"
-  WHERE g.id=e."aggregateId" AND g.status='PENDING' AND c.status='ACTIVE' AND i.status='ACTIVE' AND a.status='ACTIVE'
-  AND g."deadlineAt">clock_timestamp()
+const lifecycleGuard = `AND i.status='ACTIVE' AND a.status='ACTIVE'
   AND NOT EXISTS (SELECT 1 FROM "IdentityTombstone" t WHERE t."clerkInstanceId"=a."clerkInstanceId"
     AND t."subjectKey"=a."subjectKey" AND t."subjectKeyVersion"=a."subjectKeyVersion")
   AND NOT EXISTS (SELECT 1 FROM "DataOperation" d WHERE d."clerkInstanceId"=a."clerkInstanceId"
     AND d.kind='DELETE_ACCOUNT' AND d."ownerSubjectKey"=a."subjectKey" AND d."subjectKeyVersion"=a."subjectKeyVersion")
   AND NOT EXISTS (SELECT 1 FROM "DataOperation" d WHERE d.kind='DELETE_IDEA' AND d."ideaId"=i.id)`;
+const generationLifecycle = `FROM "GenerationAttempt" g JOIN "Conversation" c ON c.id=g."conversationId"
+  JOIN "Idea" i ON i.id=c."ideaId" JOIN "UserAccount" a ON a.id=i."ownerId"
+  WHERE g.id=e."aggregateId" AND g.status='PENDING' AND c.status='ACTIVE'
+  AND g."deadlineAt">clock_timestamp() ${lifecycleGuard}`;
+const researchLifecycle = `FROM "ResearchJob" g JOIN "Idea" i ON i.id=g."ideaId"
+  JOIN "UserAccount" a ON a.id=i."ownerId"
+  WHERE g.id=e."aggregateId" AND g.status IN ('QUEUED','RUNNING') AND g."deadlineAt">clock_timestamp()
+  AND g.budget->>'profile'='synthetic-search-v1' ${lifecycleGuard}`;
 
 type Selection = readonly string[] | { accountId: string; conversationId?: string };
 const isFixtureSelection = (value: Selection): value is readonly string[] => Array.isArray(value);
 
 /** Restrict local discovery before taking any outbox leases. */
-export function outboxRepository(pool: Pool, selection: Selection) {
+export function outboxRepository(pool: Pool, selection: Selection, domain: 'generation' | 'research' = 'generation') {
+  const research = domain === 'research';
+  const lifecycle = research ? researchLifecycle : generationLifecycle;
+  const aggregateTable = research ? '"ResearchJob"' : '"GenerationAttempt"';
   const fixture = isFixtureSelection(selection);
   const ids = fixture ? [...selection] : [];
   if (fixture ? !ids.length || !ids.every(isUuid) || new Set(ids).size !== ids.length :
     !isUuid(selection.accountId) || (selection.conversationId !== undefined && !isUuid(selection.conversationId))) {
     throw new Error('Invalid outbox selection');
   }
-  const filters = fixture ? [ids] : [selection.accountId, selection.conversationId ?? null];
-  const selectScope = fixture ? 'e.id=ANY($1::uuid[])' : `e.kind='p9.generation.requested'
+  const filters = fixture ? [ids] : research ? [selection.accountId] : [selection.accountId, selection.conversationId ?? null];
+  const selectScope = fixture ? 'e.id=ANY($1::uuid[])' : research ? `e.kind='research.requested'
+    AND e."aggregateType"='research-job' AND EXISTS (SELECT 1 FROM "ResearchJob" j
+      JOIN "Idea" i ON i.id=j."ideaId" WHERE j.id=e."aggregateId" AND i."ownerId"=$1::uuid)` : `e.kind='p9.generation.requested'
     AND e."aggregateType"='GenerationAttempt' AND EXISTS (
       SELECT 1 FROM "GenerationAttempt" g JOIN "Conversation" c ON c.id=g."conversationId"
       JOIN "Idea" i ON i.id=c."ideaId"
@@ -72,7 +82,7 @@ export function outboxRepository(pool: Pool, selection: Selection) {
         const exhausted = await client.query<{ id: string }>(`UPDATE "OutboxEvent" e
           SET status='FAILED', "leaseUntil"=NULL, "lastErrorCode"='DISPATCH_EXHAUSTED'
           WHERE id=ANY($1::uuid[]) AND ("dispatchAttempts">=$2 OR NOT (${deadline('e')})
-            OR EXISTS (SELECT 1 FROM "GenerationAttempt" g WHERE g.id=e."aggregateId" AND g."deadlineAt"<=clock_timestamp()))
+            OR EXISTS (SELECT 1 FROM ${aggregateTable} g WHERE g.id=e."aggregateId" AND g."deadlineAt"<=clock_timestamp()))
           RETURNING id`, [selectedIds, policy.attempts]);
         const events = await client.query<Event>(`UPDATE "OutboxEvent"
           SET status='CLAIMED', "claimEpoch"="claimEpoch"+1, "dispatchAttempts"="dispatchAttempts"+1,
@@ -93,14 +103,14 @@ export function outboxRepository(pool: Pool, selection: Selection) {
     },
     async scope(event: Event, published = false) {
       allowed(event.id);
-      const result = await pool.query<Scope>(`SELECT a.id AS "accountId", i.id AS "ideaId", c.id AS "conversationId",
+      const result = await pool.query<Scope>(`SELECT a.id AS "accountId", i.id AS "ideaId", eligible.conversation AS "conversationId",
         a."clerkInstanceId" AS "instanceId", a."subjectKey", a."subjectKeyVersion",
         floor(extract(epoch FROM (least(eligible.deadline,
           e."createdAt"+interval '${policy.windowMs} milliseconds',
           CASE WHEN NOT $3::boolean THEN e."leaseUntil" END) - clock_timestamp())) * 1000)::int AS "remainingMs"
-        FROM "OutboxEvent" e JOIN LATERAL (SELECT g."deadlineAt" AS deadline, c.id AS conversation, i.id AS idea, a.id AS account
+        FROM "OutboxEvent" e JOIN LATERAL (SELECT g."deadlineAt" AS deadline, ${research ? "''::text" : 'c.id'} AS conversation, i.id AS idea, a.id AS account
           ${lifecycle}) eligible ON true
-        JOIN "Conversation" c ON c.id=eligible.conversation JOIN "Idea" i ON i.id=eligible.idea
+        JOIN "Idea" i ON i.id=eligible.idea
         JOIN "UserAccount" a ON a.id=eligible.account
         WHERE e.id=$1 AND e."claimEpoch"=$2 AND ${deadline('e')} AND
           CASE WHEN $3::boolean THEN e.status='PUBLISHED'
@@ -131,7 +141,7 @@ export function outboxRepository(pool: Pool, selection: Selection) {
       const result = await pool.query<{ status: 'FAILED' | 'PENDING' }>(`UPDATE "OutboxEvent" e
         SET status=CASE WHEN $3::boolean OR "dispatchAttempts">=$4
           OR "createdAt"+interval '${policy.windowMs} milliseconds'<=clock_timestamp()+$5::int*interval '1 millisecond'
-          OR EXISTS (SELECT 1 FROM "GenerationAttempt" g WHERE g.id=e."aggregateId"
+          OR EXISTS (SELECT 1 FROM ${aggregateTable} g WHERE g.id=e."aggregateId"
             AND g."deadlineAt"<=clock_timestamp()+$5::int*interval '1 millisecond')
           THEN 'FAILED'::"OutboxStatus" ELSE 'PENDING'::"OutboxStatus" END,
         "lastErrorCode"=$6, "leaseUntil"=NULL, "nextAttemptAt"=clock_timestamp()+$5::int*interval '1 millisecond'

@@ -22,8 +22,7 @@ export function researchExecutionRepository(pool: Pool, authorize: (jobId: strin
       const claimant = randomUUID();
       const { rows: [claim] } = await pool.query<{ epoch: number; expiresAt: Date }>({
         text: 'SELECT * FROM m07_research.claim_job($1,$2,$3,$4,$5,$6)',
-        values: [clearance.accountId, clearance.ideaId, jobId, claimant, clearance.target, new Date(clearance.expiresAt)],
-        query_timeout: 2500
+        values: [clearance.accountId, clearance.ideaId, jobId, claimant, clearance.target, new Date(clearance.expiresAt)]
       });
       return claim && { accountId: clearance.accountId, ideaId: clearance.ideaId, jobId, claimant,
         epoch: claim.epoch, expiresAt: claim.expiresAt.getTime() };
@@ -33,7 +32,7 @@ export function researchExecutionRepository(pool: Pool, authorize: (jobId: strin
       if (!clearance) return false;
       const { rows: [row] } = await pool.query<{ accepted: boolean }>({
         text: 'SELECT m07_research.authorize_invocation($1,$2,$3,$4,$5,$6,$7) AS accepted',
-        values: fenced(lease, clearance), query_timeout: 2500
+        values: fenced(lease, clearance)
       });
       return row?.accepted === true && Date.now() < clearance.expiresAt;
     },
@@ -42,7 +41,7 @@ export function researchExecutionRepository(pool: Pool, authorize: (jobId: strin
       if (!clearance) return false;
       const { rows: [row] } = await pool.query<{ accepted: boolean }>({
         text: 'SELECT m07_research.observe_usage($1,$2,$3,$4,$5,$6,$7,1) AS accepted',
-        values: fenced(lease, clearance), query_timeout: 2500
+        values: fenced(lease, clearance)
       });
       return row?.accepted === true;
     },
@@ -51,8 +50,7 @@ export function researchExecutionRepository(pool: Pool, authorize: (jobId: strin
       if (!clearance) return false;
       const { rows: [row] } = await pool.query<{ accepted: boolean }>({
         text: 'SELECT m07_research.publish_job($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb) AS accepted',
-        values: [...fenced(lease, clearance), outcome.kind, JSON.stringify(outcome.kind === 'succeeded' ? outcome.findings : [])],
-        query_timeout: 2500
+        values: [...fenced(lease, clearance), outcome.kind, JSON.stringify(outcome.kind === 'succeeded' ? outcome.findings : [])]
       });
       return row?.accepted === true;
     }
@@ -61,7 +59,7 @@ export function researchExecutionRepository(pool: Pool, authorize: (jobId: strin
     execution,
     async recover(accountId: string, jobId: string, target: string) {
       const { rows: [row] } = await pool.query<{ recovered: boolean }>({
-        text: 'SELECT m07_research.recover_job($1,$2,$3) AS recovered', values: [accountId, jobId, target], query_timeout: 2500
+        text: 'SELECT m07_research.recover_job($1,$2,$3) AS recovered', values: [accountId, jobId, target]
       });
       return row?.recovered === true;
     }

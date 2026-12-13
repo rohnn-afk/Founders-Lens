@@ -11,7 +11,7 @@ import { ideaScope, lockIdea } from '../workspace/repository.js';
 import { verifyResearchApiConnection } from './connection.js';
 import { projectResearchJob, researchEvidenceDto, researchJobSelect } from './contracts.js';
 
-const evidenceFields = { id: true, ideaId: true, createdAt: true, finding: true, origin: true, trust: true,
+const evidenceFields = { id: true, ideaId: true, researchJobId: true, createdAt: true, finding: true, origin: true, trust: true,
   sourceLocator: true, sourceTitle: true, sourcePublisher: true, sourceObservedAt: true, retrievedAt: true,
   geography: true, periodStart: true, periodEnd: true, limitations: true } as const;
 type Query = z.infer<typeof listQuery>;
@@ -22,7 +22,7 @@ const dateOnly = (date: Date | null) => date?.toISOString().slice(0, 10) ?? null
 function projectEvidence(row: Prisma.EvidenceRecordGetPayload<{ select: typeof evidenceFields }>) {
   const url = row.sourceLocator ? URL.parse(row.sourceLocator) : null;
   const sourceUrl = url && ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password ? url.href : null;
-  return output(researchEvidenceDto, { id: row.id, ideaId: row.ideaId, finding: row.finding, origin: row.origin,
+  return output(researchEvidenceDto, { id: row.id, ideaId: row.ideaId, researchJobId: row.researchJobId, finding: row.finding, origin: row.origin,
     trust: row.trust, sourceUrl, geography: row.geography, sourceTitle: row.sourceTitle, sourcePublisher: row.sourcePublisher,
     limitations: row.limitations, retrievedAt: timestamp(row.retrievedAt),
     sourceObservedAt: timestamp(row.sourceObservedAt), periodStart: dateOnly(row.periodStart), periodEnd: dateOnly(row.periodEnd) });

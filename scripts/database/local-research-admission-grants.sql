@@ -9,7 +9,7 @@ GRANT SELECT (id,kind,"ideaId","clerkInstanceId","ownerSubjectKey","subjectKeyVe
 GRANT SELECT (id,"clerkInstanceId","subjectKey","subjectKeyVersion") ON public."IdentityTombstone" TO fl_research_admission;
 GRANT SELECT (id,"ideaId",status,"proactiveResearch") ON public."Conversation" TO fl_research_admission;
 GRANT SELECT (id,"ideaId","conversationId",role) ON public."Message" TO fl_research_admission;
-GRANT SELECT (id,"ideaId",status,"createdAt","dedupeKey"),
+GRANT SELECT (id,"ideaId",status,"createdAt","dedupeKey",query,budget,"errorCode"),
   INSERT (id,"ideaId","triggerMessageId",query,"dedupeKey",budget,"deadlineAt","createdAt")
   ON public."ResearchJob" TO fl_research_admission;
 GRANT SELECT (id,"accountId","operationType",provider,"reservationState","reservedUnits","measuredUnits",unit,"occurredAt"),
@@ -21,6 +21,6 @@ GRANT SELECT (id,"accountId","operationType","targetScope",key,"algorithmVersion
   INSERT (id,"accountId","operationType","targetScope",key,"algorithmVersion","requestFingerprint","responseStatus","responseRef",status,"expiresAt","createdAt"),
   UPDATE ("algorithmVersion","requestFingerprint","responseStatus","responseRef",status,"expiresAt")
   ON public."IdempotencyRecord" TO fl_research_admission;
-GRANT SELECT (id,"ideaId","createdAt",finding,origin,trust,"sourceLocator","sourceTitle","sourcePublisher",
+GRANT SELECT (id,"ideaId","researchJobId","createdAt",finding,origin,trust,"sourceLocator","sourceTitle","sourcePublisher",
   "sourceObservedAt","retrievedAt",geography,"periodStart","periodEnd",limitations)
   ON public."EvidenceRecord" TO fl_research_admission;

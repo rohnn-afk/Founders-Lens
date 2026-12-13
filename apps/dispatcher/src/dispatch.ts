@@ -29,10 +29,18 @@ function generation(event: Event) {
     Object.keys(payload).length === 1 && 'generationId' in payload && payload.generationId === event.aggregateId
     ? event.aggregateId : undefined;
 }
+export function researchDispatchId(event: Event) {
+  const payload = event.payload;
+  return event.kind === 'research.requested' && event.aggregateType === 'research-job' && isUuid(event.aggregateId)
+    && payload !== null && typeof payload === 'object' && Object.keys(payload).length === 2
+    && 'jobId' in payload && payload.jobId === event.aggregateId && 'version' in payload && payload.version === 1
+    ? event.aggregateId : undefined;
+}
 
 export function dispatcher(repository: OutboxRepository, queue: GenerationQueue, authority: Authority,
   report: Report, { now = Date.now, monotonic = () => performance.now(), random = Math.random,
-    verifyExecution }: { now?: () => number; monotonic?: () => number; random?: () => number;
+    verifyExecution, eventId = generation }: { now?: () => number; monotonic?: () => number; random?: () => number;
+    eventId?: (event: Event) => string | undefined;
     verifyExecution?: (attemptId: string, scope: Scope) => Promise<number> } = {}) {
   let active: Promise<void> | undefined;
   let stopping = false;
@@ -85,7 +93,7 @@ export function dispatcher(repository: OutboxRepository, queue: GenerationQueue,
   }
 
   async function deliver(event: Event) {
-    const id = generation(event);
+    const id = eventId(event);
     if (!id) return fail(event, 'INVALID_EVENT', true);
     const initial = await authorize(event);
     if (closed) return;
@@ -152,7 +160,7 @@ export function dispatcher(repository: OutboxRepository, queue: GenerationQueue,
         for (const id of ids) {
           if (stopping) break;
           const event = await repository.published(id);
-          const job = event && generation(event);
+          const job = event && eventId(event);
           if (!event || !job) continue;
           const authorization = await authorize(event, true);
           if (closed || typeof authorization === 'string') continue;

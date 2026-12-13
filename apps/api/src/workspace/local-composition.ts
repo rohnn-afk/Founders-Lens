@@ -32,6 +32,9 @@ import { localConversationRoutes, memoryReviewRoutes, workspaceIdeaListRoutes, t
 import { localConversationOperations } from './local-conversations.js';
 import { WorkspaceService } from './service.js';
 import { workspaceCors, localWorkspaceOrigin } from './cors.js';
+import { createResearchAdmission } from '../research/admission.js';
+import { createResearchReads } from '../research/reads.js';
+import { researchRoutes } from '../research/routes.js';
 
 /** Open the fixed P6 read endpoints and validate signed clearance before mounting. */
 export async function localWorkspaceComposition(env: NodeJS.ProcessEnv) {
@@ -80,7 +83,11 @@ export async function localWorkspaceComposition(env: NodeJS.ProcessEnv) {
   let submissionClient: PrismaClient | undefined;
   let memoryPool: pg.Pool | undefined;
   let memoryClient: PrismaClient | undefined;
+  let researchPool: pg.Pool | undefined;
+  let researchClient: PrismaClient | undefined;
   const close = async () => {
+    await researchClient?.$disconnect();
+    await researchPool?.end();
     await memoryClient?.$disconnect();
     await memoryPool?.end();
     await prisma.$disconnect();
@@ -220,10 +227,23 @@ export async function localWorkspaceComposition(env: NodeJS.ProcessEnv) {
       memoryClient = new PrismaClient({ adapter: new PrismaPg(target), log: [], errorFormat: 'minimal' });
       memoryReview = memoryReviewService(memoryClient, authority.authority, cursorKey, reviewClearance.verifiedDecision);
     }
+    let research: { admit: ReturnType<typeof createResearchAdmission>; reads: ReturnType<typeof createResearchReads> } | undefined;
+    if (daily && env['FL_M07_RESEARCH'] === '1') {
+      const target = pool(primaryPort, primaryDatabase, 'fl_research_admission', required('FL_RESEARCH_ADMISSION_PASSWORD'));
+      researchPool = target;
+      target.on('error', () => {});
+      const researchClearance = permission(target, 'founders-lens:local-research:admit', 'FL_RESEARCH_ADMISSION_DECISION');
+      await researchClearance.assertClearance();
+      researchClient = new PrismaClient({ adapter: new PrismaPg(target), log: [], errorFormat: 'minimal' });
+      research = {
+        admit: createResearchAdmission(researchClient, authority.authority, researchClearance.verifiedDecision, true),
+        reads: createResearchReads(researchClient, authority.authority, cursorKey, researchClearance.verifiedDecision)
+      };
+    }
     const router = Router();
     router.use(workspaceCors(Boolean(create), conversations && { create: Boolean(conversations.create), save: Boolean(conversations.save),
       consent: Boolean(conversations.consent) },
-      generationConversation, origin, Boolean(edit), Boolean(memoryReview)));
+      generationConversation, origin, Boolean(edit), Boolean(memoryReview), Boolean(research)));
     const authenticate = async (request: Request) => {
       const verified = await clerk.authenticate(request.headers, request.rawHeaders);
       if (!config.audience && Object.hasOwn(JSON.parse(Buffer.from(request.get('Authorization')!.split('.')[1]!, 'base64url').toString()), 'aud')) {
@@ -243,6 +263,7 @@ export async function localWorkspaceComposition(env: NodeJS.ProcessEnv) {
       mountDocumentedRouter(router, generationRoutes(generation, authenticate, { statusOnly: true, events: isolated }));
     }
     if (memoryReview) mountDocumentedRouter(router, memoryReviewRoutes(memoryReview, authenticate));
+    if (research) mountDocumentedRouter(router, researchRoutes(research.admit, research.reads, authenticate));
     if (conversations) mountDocumentedRouter(router, localConversationRoutes(conversations, authenticate));
     return { router, close, ready: clearance.assertClearance };
   } catch (error) {

@@ -33,6 +33,7 @@ import { localConversationOperations } from '../apps/api/dist/workspace/local-co
 import { createResearchAdmission } from '../apps/api/dist/research/admission.js';
 import { createResearchReads } from '../apps/api/dist/research/reads.js';
 import { researchProfile } from '../apps/api/dist/research/contracts.js';
+import { startLocalResearch } from '../apps/generation/local-research-runtime.mjs';
 import { localConversationRoutes } from '../apps/api/dist/workspace/routes.js';
 import { suppressionScopeKey } from '../apps/api/dist/security/suppression-authority.js';
 import { dispatcher } from '../apps/dispatcher/dist/dispatch.js';
@@ -739,6 +740,9 @@ async function postgres(id, run, credentials) {
           GRANT CONNECT ON DATABASE ${database} TO fl_research_admission;
           GRANT SELECT (id,"ideaId") ON public."ResearchJob" TO ${roles.fixture}`);
         await admin.query(await readFile('scripts/database/local-research-admission-grants.sql', 'utf8'));
+        await admin.query(`CREATE ROLE fl_research_dispatch LOGIN NOINHERIT PASSWORD '${credentials.researchDispatch}';
+          GRANT CONNECT ON DATABASE ${database} TO fl_research_dispatch`);
+        await admin.query(await readFile('scripts/database/local-research-dispatch-grants.sql', 'utf8'));
       }
     } catch (error) {
       await admin.query('ROLLBACK');
@@ -909,9 +913,9 @@ async function independentAuthority(credentials, primary, reader, admin) {
   } };
 }
 
-async function verifyResearchAdmission({ trusted, fixture, principal, idea, first, messageId, password }) {
+async function verifyResearchAdmission({ trusted, fixture, principal, idea, first, messageId, credentials, redisUrl, prefix }) {
   const pool = new Pool({ host: '127.0.0.1', port: 55439, database, user: 'fl_research_admission',
-    password, connectionTimeoutMillis: 1000, statement_timeout: 5000 });
+    password: credentials.researchAdmission, connectionTimeoutMillis: 1000, statement_timeout: 5000 });
   const client = new PrismaClient({ adapter: new PrismaPg(pool) });
   try {
     const decision = trusted.decision('founders-lens:local-research:admit', pool);
@@ -946,6 +950,21 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
     await assert.rejects(reads.job(principal, randomUUID()), { code: 'RESOURCE_NOT_FOUND' });
     assert.deepEqual(await reads.listEvidence(principal, idea, {}), { items: [], page: { hasMore: false, nextCursor: null } });
     await assert.rejects(pool.query('SELECT * FROM public."ResearchProviderInvocation"'), { code: '42501' });
+    const runtime = await startLocalResearch({ FL_RESEARCH_WORKER_PASSWORD: credentials.researchWorker,
+      FL_RESEARCH_DISPATCH_PASSWORD: credentials.researchDispatch }, trusted.ledger, redisUrl, prefix,
+    principal.localUserId, outcome => console.log(JSON.stringify({ event: outcome })), trusted.decision);
+    try {
+      const finished = await until(async () => {
+        const job = await reads.job(principal, accepted.id);
+        return job.status !== 'QUEUED' && job.status !== 'RUNNING' ? job : undefined;
+      });
+      assert.equal(finished.status, 'SUCCEEDED');
+      const findings = (await reads.listEvidence(principal, idea, {})).items.filter(item => item.researchJobId === accepted.id);
+      assert.equal(findings.length, 1);
+      assert.equal(findings[0].origin, 'SYNTHETIC');
+      assert.deepEqual((await fixture.query(`SELECT "reservationState","measuredUnits"::int FROM "UsageLedger"
+        WHERE "reservationId"=$1`, [accepted.id])).rows, [{ reservationState: 'SETTLED', measuredUnits: 1 }]);
+    } finally { await runtime.close(); }
   } finally {
     await client.$disconnect();
     await pool.end();
@@ -1161,7 +1180,7 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
   useTrusted = Boolean(trusted);
   const admitted = await submit(first, 202, key, body);
   if (trusted) await verifyResearchAdmission({ trusted, fixture, principal, idea, first, messageId: admitted.messageId,
-    password: credentials.researchAdmission });
+    credentials, redisUrl, prefix });
   const id = admitted.generationId;
   assert.deepEqual(await submit(first, 202, key, body), admitted);
   if (trusted) {
@@ -2498,7 +2517,7 @@ test('isolated HTTP submission through outbox, BullMQ and the fake generation wo
   const network = 'm05-e2e-' + run;
   const credentials = Object.fromEntries([...Object.keys(roles), 'bootstrap', 'redis', 'context', 'contextVerifier',
     'authorityAdmin', 'authorityReader', 'authorityWriter', 'memoryReview', 'standaloneSubmit', 'standaloneDispatch',
-    'standaloneWorker', 'researchWorker', 'consent', 'researchAdmission'].map(name => [name, secret()]));
+    'standaloneWorker', 'researchWorker', 'consent', 'researchAdmission', 'researchDispatch'].map(name => [name, secret()]));
   const redisUrl = new URL('redis://:' + credentials.redis + '@127.0.0.1:56382/0');
   const pools = {}, containers = [];
   let networkId, redis, queue, consumer, prisma, submissionPrisma, memoryPrisma, server;

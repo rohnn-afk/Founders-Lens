@@ -10,6 +10,11 @@ BEGIN
 END;
 $$;
 GRANT USAGE ON SCHEMA m07_research TO fl_research_worker;
+GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO fl_research_worker;
+GRANT SELECT (id,"ideaId",status,budget,"deadlineAt","leaseUntil") ON public."ResearchJob" TO fl_research_worker;
+GRANT SELECT (id,"ownerId",status) ON public."Idea" TO fl_research_worker;
+GRANT SELECT (id,"clerkInstanceId","subjectKey","subjectKeyVersion",status)
+  ON public."UserAccount" TO fl_research_worker;
 GRANT EXECUTE ON FUNCTION m07_research.authorize_invocation(uuid, uuid, uuid, text, integer, text, timestamptz),
   m07_research.observe_usage(uuid, uuid, uuid, text, integer, text, timestamptz, integer)
   TO fl_research_worker;
