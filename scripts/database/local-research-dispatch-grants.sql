@@ -1,3 +1,4 @@
+GRANT USAGE ON SCHEMA public TO fl_research_dispatch;
 GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO fl_research_dispatch;
 GRANT SELECT (id,"ideaId",status,budget,"deadlineAt") ON public."ResearchJob" TO fl_research_dispatch;
 GRANT SELECT (id,"ownerId",status) ON public."Idea" TO fl_research_dispatch;

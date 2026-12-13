@@ -30,7 +30,7 @@ const generationLifecycle = `FROM "GenerationAttempt" g JOIN "Conversation" c ON
   AND g."deadlineAt">clock_timestamp() ${lifecycleGuard}`;
 const researchLifecycle = `FROM "ResearchJob" g JOIN "Idea" i ON i.id=g."ideaId"
   JOIN "UserAccount" a ON a.id=i."ownerId"
-  WHERE g.id=e."aggregateId" AND g.status IN ('QUEUED','RUNNING') AND g."deadlineAt">clock_timestamp()
+  WHERE g.id=e."aggregateId" AND g.status='QUEUED' AND g."deadlineAt">clock_timestamp()
   AND g.budget->>'profile'='synthetic-search-v1' ${lifecycleGuard}`;
 
 type Selection = readonly string[] | { accountId: string; conversationId?: string };

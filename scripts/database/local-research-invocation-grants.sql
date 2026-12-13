@@ -9,7 +9,7 @@ BEGIN
   EXECUTE format('GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO %I', routine_owner);
 END;
 $$;
-GRANT USAGE ON SCHEMA m07_research TO fl_research_worker;
+GRANT USAGE ON SCHEMA public,m07_research TO fl_research_worker;
 GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO fl_research_worker;
 GRANT SELECT (id,"ideaId",status,budget,"deadlineAt","leaseUntil") ON public."ResearchJob" TO fl_research_worker;
 GRANT SELECT (id,"ownerId",status) ON public."Idea" TO fl_research_worker;
@@ -142,9 +142,13 @@ BEGIN
       OR EXISTS (SELECT 1 FROM public."DataOperation" d WHERE (d.kind='DELETE_IDEA' AND d."ideaId"=i.id)
         OR (d.kind='DELETE_ACCOUNT' AND (d."accountId"=a.id OR (d."clerkInstanceId"=a."clerkInstanceId"
           AND d."ownerSubjectKey"=a."subjectKey" AND d."subjectKeyVersion"=a."subjectKeyVersion")))))) INTO v_cancelled;
-  IF NOT v_cancelled AND v_job."deadlineAt">clock_timestamp() AND
-    (v_job.status='QUEUED' OR v_job."leaseUntil">clock_timestamp()
-      OR (NOT v_invoked AND v_job."executionAttempts"<3)) THEN RETURN false; END IF;
+  IF NOT v_cancelled AND v_job."deadlineAt">clock_timestamp() THEN
+    IF v_job.status='QUEUED' OR v_job."leaseUntil">clock_timestamp() THEN RETURN false; END IF;
+    IF NOT v_invoked AND v_job."executionAttempts"<3 THEN
+      UPDATE public."ResearchJob" SET status='QUEUED',"leaseUntil"=NULL,"leaseClaimant"=NULL WHERE id=p_job;
+      RETURN true;
+    END IF;
+  END IF;
   v_settled := m07_research.settle_job(p_account,p_job,true);
   UPDATE public."ResearchJob" SET status=CASE WHEN v_cancelled THEN 'CANCELLED'::public."ResearchStatus"
       ELSE 'FAILED'::public."ResearchStatus" END,

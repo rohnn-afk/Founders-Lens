@@ -164,7 +164,10 @@ export function dispatcher(repository: OutboxRepository, queue: GenerationQueue,
           if (!event || !job) continue;
           const authorization = await authorize(event, true);
           if (closed || typeof authorization === 'string') continue;
-          try { if (await queue.lookup(job, authorization.remainingMs) !== 'missing') continue; }
+          try {
+            const observed = await queue.lookup(job, authorization.remainingMs);
+            if (observed !== 'missing' && observed !== 'finished') continue;
+          }
           catch { report('RECONCILIATION_UNAVAILABLE', id); continue; }
           if (closed || authorization.remainingMs() <= 0) continue;
           const claimed = await repository.reclaimPublished(event);

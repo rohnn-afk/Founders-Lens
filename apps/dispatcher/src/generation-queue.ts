@@ -84,7 +84,8 @@ export function generationQueue(url: URL, prefix: string, connect?: () => Connec
     const state = await job.getState();
     if (!active()) throw new Error('Broker window ended');
     if (state === 'unknown') throw new Error('Broker job state unavailable');
-    return state === 'failed' ? 'failed' : 'retained';
+    if (state === 'failed') return 'failed';
+    return domain === 'research' && state === 'completed' ? 'finished' : 'retained';
   }
   return {
     lookup(generationId: string, remainingMs: () => number) {
@@ -103,7 +104,11 @@ export function generationQueue(url: URL, prefix: string, connect?: () => Connec
         // must independently gate private reads, execution and finalization.
         const remaining = await window.recheck();
         if (!remaining || !active() || remaining() <= 0) return 'blocked' as const;
-        if (existing !== 'missing') return existing;
+        if (existing === 'finished') {
+          // A recovered QUEUED attempt may reuse its ID after the old delivery ended.
+          const completed = await queue.getJob(generationId);
+          if (completed && await completed.getState() === 'completed' && active() && remaining() > 0) await completed.remove();
+        } else if (existing !== 'missing') return existing;
         tighten(remaining());
         if (!active() || remaining() <= 0) return 'blocked' as const;
         // A stable job ID deduplicates retained jobs. PostgreSQL still owns
@@ -111,7 +116,8 @@ export function generationQueue(url: URL, prefix: string, connect?: () => Connec
         await queue.add(name, domain === 'research' ? { jobId: generationId, version: 1 } : { generationId }, {
           jobId: generationId, attempts: 1, removeOnComplete: policy.retention, removeOnFail: policy.retention
         });
-        return inspect(queue, generationId, () => active() && remaining() > 0);
+        const outcome = await inspect(queue, generationId, () => active() && remaining() > 0);
+        return outcome === 'finished' ? 'retained' : outcome;
       });
     },
     close() {

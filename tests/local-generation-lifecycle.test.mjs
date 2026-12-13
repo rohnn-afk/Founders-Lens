@@ -916,7 +916,10 @@ async function independentAuthority(credentials, primary, reader, admin) {
 async function verifyResearchAdmission({ trusted, fixture, principal, idea, first, messageId, credentials, redisUrl, prefix }) {
   const pool = new Pool({ host: '127.0.0.1', port: 55439, database, user: 'fl_research_admission',
     password: credentials.researchAdmission, connectionTimeoutMillis: 1000, statement_timeout: 5000 });
+  const consentPool = new Pool({ host: '127.0.0.1', port: 55439, database, user: 'fl_p8_conversations',
+    password: credentials.consent, connectionTimeoutMillis: 1000, statement_timeout: 5000 });
   const client = new PrismaClient({ adapter: new PrismaPg(pool) });
+  const consentClient = new PrismaClient({ adapter: new PrismaPg(consentPool) });
   try {
     const decision = trusted.decision('founders-lens:local-research:admit', pool);
     const admit = createResearchAdmission(client, trusted.ledger.authority, decision);
@@ -932,10 +935,24 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
     assert.equal((await fixture.query('SELECT id FROM public."OutboxEvent" WHERE "aggregateId"=$1', [accepted.id])).rowCount, 1);
     await assert.rejects(admit(principal, idea, 'manual-first', { ...manual, request: { question: 'Different synthetic question' } }),
       { code: 'IDEMPOTENCY_KEY_REUSED' });
-    const attempts = Array.from({ length: researchProfile.dailyLimit }, (_, i) => admit(principal, idea, 'capacity-' + i,
+    const consentDecision = trusted.decision('founders-lens:local-workspace:update-research-consent', consentPool);
+    const binding = await consentDecision();
+    const verifyConsent = async () => (await consentDecision()).expiresAt;
+    const settings = localConversationOperations(consentClient, trusted.ledger.authority, randomBytes(32), {
+      read: verifyConsent, consent: { target: binding.primaryTarget, verify: verifyConsent }
+    });
+    const on = await settings.consent(principal, first, '"v1"', true);
+    const automatic = { kind: 'automatic', request: { question: 'Automatic synthetic research' },
+      conversationId: first, triggerMessageId: messageId };
+    const automaticJob = await admit(principal, idea, 'automatic-first', automatic);
+    assert.equal(automaticJob.status, 'QUEUED');
+    await settings.consent(principal, first, '"v' + on.version + '"', false);
+    assert.deepEqual(await admit(principal, idea, 'automatic-first', automatic), automaticJob);
+    await assert.rejects(admit(principal, idea, 'automatic-after-off', automatic), { code: 'AUTOMATIC_RESEARCH_UNAVAILABLE' });
+    const attempts = Array.from({ length: researchProfile.dailyLimit - 1 }, (_, i) => admit(principal, idea, 'capacity-' + i,
       { kind: 'manual', request: { question: 'Unique synthetic question ' + i } }));
     const results = await Promise.allSettled(attempts);
-    assert.equal(results.filter(result => result.status === 'fulfilled').length, researchProfile.dailyLimit - 1);
+    assert.equal(results.filter(result => result.status === 'fulfilled').length, researchProfile.dailyLimit - 2);
     assert.deepEqual(results.filter(result => result.status === 'rejected').map(result => result.reason.code), ['RESEARCH_LIMIT_REACHED']);
     assert.equal((await fixture.query('SELECT count(*)::int AS count FROM public."ResearchJob" WHERE "ideaId"=$1', [idea])).rows[0].count,
       researchProfile.dailyLimit);
@@ -959,6 +976,11 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
         return job.status !== 'QUEUED' && job.status !== 'RUNNING' ? job : undefined;
       });
       assert.equal(finished.status, 'SUCCEEDED');
+      const finishedAutomatic = await until(async () => {
+        const job = await reads.job(principal, automaticJob.id);
+        return job.status !== 'QUEUED' && job.status !== 'RUNNING' ? job : undefined;
+      });
+      assert.equal(finishedAutomatic.status, 'SUCCEEDED');
       const findings = (await reads.listEvidence(principal, idea, {})).items.filter(item => item.researchJobId === accepted.id);
       assert.equal(findings.length, 1);
       assert.equal(findings[0].origin, 'SYNTHETIC');
@@ -968,6 +990,8 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
   } finally {
     await client.$disconnect();
     await pool.end();
+    await consentClient.$disconnect();
+    await consentPool.end();
   }
 }
 

@@ -15,8 +15,12 @@ export async function startLocalResearch(env, ledger, redisUrl, prefix, accountI
   const stop = new AbortController();
   const pools = [];
   const fixture = Boolean(fixtureDecision);
-  if (!isUuid(accountId) || (fixture ? redisUrl.port !== '56382' || !prefix.startsWith('founders-lens-m05-e2e-')
-    : env.FL_DEV_LOCAL_POLICY !== '1' || !prefix.startsWith('founders-lens-p9-local-'))) {
+  const basePrefix = fixture ? 'founders-lens-m05-e2e-' : 'founders-lens-p9-local-';
+  if (!isUuid(accountId) || redisUrl.protocol !== 'redis:' || redisUrl.hostname !== '127.0.0.1'
+    || redisUrl.pathname !== '/0' || redisUrl.username || redisUrl.search || redisUrl.hash
+    || !/^[a-f0-9]{64}$/.test(redisUrl.password) ||
+    !prefix.startsWith(basePrefix) || !isUuid(prefix.slice(basePrefix.length)) ||
+    (fixture ? redisUrl.port !== '56382' : env.FL_DEV_LOCAL_POLICY !== '1')) {
     throw new Error('Invalid isolated research runtime scope');
   }
   function primary(user, password) {
@@ -99,10 +103,12 @@ export async function startLocalResearch(env, ledger, redisUrl, prefix, accountI
       });
     loop = (async () => {
       while (!stop.signal.aborted) {
+        let stage = 'DISPATCH';
         try {
           await dispatch.poll();
           const missing = await outbox.publishedCandidates();
           if (missing.length) await dispatch.reconcile(missing);
+          stage = 'RECOVERY';
           const decision = await executionDecision();
           const { rows } = await workerPool.query(`SELECT j.id FROM public."ResearchJob" j
             JOIN public."Idea" i ON i.id=j."ideaId" WHERE i."ownerId"=$1 AND j.budget->>'profile'='synthetic-search-v1'
@@ -112,7 +118,10 @@ export async function startLocalResearch(env, ledger, redisUrl, prefix, accountI
             if (stop.signal.aborted) break;
             await repository.recover(accountId, job.id, decision.primaryTarget);
           }
-        } catch { report('RESEARCH_RECOVERY_UNAVAILABLE'); }
+        } catch (error) {
+          const sqlState = /^[0-9A-Z]{5}$/.test(error?.code ?? '') ? ':' + error.code : '';
+          report('RESEARCH_' + stage + '_UNAVAILABLE' + sqlState);
+        }
         await sleep(500, undefined, { signal: stop.signal }).catch(() => {});
       }
     })();
