@@ -2,6 +2,7 @@
 import { generation } from '../generation/contracts.js';
 import { messageDto, userMessageDto } from '@founders-lens/transcript-contract';
 import { acceptanceRef, messageCreate, transcriptQuery } from '../submission/contracts.js';
+import { researchEvidenceDto, researchJobDto, researchRequest } from '../research/contracts.js';
 import { conversationConsentPatch, conversationCreate, conversationDto, ideaCreate, ideaDetailsPatch, ideaDto, idempotencyKey, listQuery, uuid } from '../workspace/contracts.js';
 import { workspacePrefix, type RegisteredOperation } from './routes.js';
 
@@ -20,6 +21,7 @@ const idea = { id, title: 'Synthetic study planner', status: 'ACTIVE', version: 
 const conversation = { id: otherId, ideaId: id, status: 'ACTIVE', proactiveResearch: false, version: 1, createdAt: time };
 const message = { id, conversationId: otherId, sequence: 1, role: 'USER', content: 'Compare two study schedules.', createdAt: time };
 const page = { hasMore: false, nextCursor: null };
+const researchJob = { id: otherId, ideaId: id, status: 'QUEUED', createdAt: time };
 const listIdeaDto = ideaDto.extend({ status: ideaDto.shape.status.extract(['ACTIVE', 'ARCHIVED']) });
 const activeIdeaDto = ideaDto.extend({ status: z.literal('ACTIVE') });
 const activeConversationDto = conversationDto.extend({ status: z.literal('ACTIVE') });
@@ -163,6 +165,32 @@ const catalog: Record<string, Operation> = {
     extraErrors: [404, 412, 413, 415, 428],
     responses: { 200: { ...success(activeConversationDto, { ...conversation, proactiveResearch: true, version: 2 }),
       headers: { ETag: { description: 'Updated version validator.', schema: { type: 'string' }, example: '"v2"' } } } }
+  },
+  'get /ideas/:ideaId/research-jobs': {
+    operationId: 'listResearchJobs', tag: 'Research', summary: 'List research jobs',
+    description: 'Returns authorized jobs ordered by creation time and ID, newest first.',
+    parameters: workspaceQuery, extraErrors: [404],
+    responses: { 200: success(pageOf(researchJobDto), { items: [researchJob], page }) }
+  },
+  'post /ideas/:ideaId/research-jobs': {
+    operationId: 'requestResearch', tag: 'Research', summary: 'Request targeted research',
+    description: 'Accepts a manual request and returns the committed job. Retry uncertain admission with the original key.',
+    parameters: [key], requestBody: body(schema(researchRequest), { question: 'Compare synthetic examples.' }, '64 KiB'),
+    extraErrors: [404, 409, 413, 415, 429],
+    responses: { 202: { ...success(researchJobDto, researchJob), headers: {
+      Location: { description: 'Path of the committed research job.', schema: { type: 'string' } }
+    } } }
+  },
+  'get /research-jobs/:researchJobId': {
+    operationId: 'getResearchJob', tag: 'Research', summary: 'Read a research job',
+    description: 'Returns the current durable status after checking idea ownership and privacy clearance.',
+    extraErrors: [404], responses: { 200: success(researchJobDto, researchJob) }
+  },
+  'get /ideas/:ideaId/evidence': {
+    operationId: 'listEvidence', tag: 'Research', summary: 'List evidence',
+    description: 'Returns authorized evidence. Synthetic findings carry the SYNTHETIC origin.',
+    parameters: workspaceQuery, extraErrors: [404],
+    responses: { 200: success(pageOf(researchEvidenceDto), { items: [], page }) }
   },
   'get /conversations/:conversationId/messages': {
     operationId: 'listMessages', tag: 'Messages', summary: 'Read the conversation transcript',

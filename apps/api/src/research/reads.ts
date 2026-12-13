@@ -1,11 +1,12 @@
 import type { Prisma, PrismaClient } from '../generated/prisma/client.js';
+import type { z } from 'zod';
 import { lockWorkspaceAccount } from '../persistence/workspace-transaction.js';
 import type { RuntimeRecoveryDecision } from '../privacy/runtime-recovery-clearance.js';
 import { PrismaAuthorization } from '../security/authorization.js';
 import { SecurityError } from '../security/errors.js';
 import type { Principal } from '../security/principal.js';
 import { suppressionWindow, type SuppressionAuthority } from '../security/suppression-authority.js';
-import { output, WorkspaceCursor } from '../workspace/contracts.js';
+import { output, WorkspaceCursor, type listQuery } from '../workspace/contracts.js';
 import { ideaScope, lockIdea } from '../workspace/repository.js';
 import { verifyResearchApiConnection } from './connection.js';
 import { projectResearchJob, researchEvidenceDto, researchJobSelect } from './contracts.js';
@@ -13,7 +14,7 @@ import { projectResearchJob, researchEvidenceDto, researchJobSelect } from './co
 const evidenceFields = { id: true, ideaId: true, createdAt: true, finding: true, origin: true, trust: true,
   sourceLocator: true, sourceTitle: true, sourcePublisher: true, sourceObservedAt: true, retrievedAt: true,
   geography: true, periodStart: true, periodEnd: true, limitations: true } as const;
-type Query = { limit?: number; cursor?: string };
+type Query = z.infer<typeof listQuery>;
 type PageRow = { id: string; createdAt: Date };
 const orderBy = [{ createdAt: 'desc' }, { id: 'desc' }] as const;
 const timestamp = (date: Date | null) => date?.toISOString() ?? null;

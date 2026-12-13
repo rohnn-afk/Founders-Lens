@@ -20,17 +20,17 @@ type WorkspaceRouteOperations = Pick<WorkspaceService,
   'ideas' | 'createIdea' | 'idea' | 'patchIdea' | 'conversations' | 'createConversation' | 'conversation' | 'preferences'>;
 
 const parseJson = json({ limit: '64kb' });
-function sendReadDto(response: Response, dto: unknown): void {
+export function sendReadDto(response: Response, dto: unknown): void {
   // Express json() can turn a matching cache validator into 304. These no-store
   // reads require a 200 DTO, even though the version ETag is useful for writes.
   response.status(200).type('application/json').end(JSON.stringify(dto));
 }
-function readSingleHeader(request: Request, name: string) {
+export function readSingleHeader(request: Request, name: string) {
   const names = request.rawHeaders.filter((_, i) => i % 2 === 0 && request.rawHeaders[i]?.toLowerCase() === name);
   if (names.length > 1) throw new WorkspaceError(400, 'VALIDATION_ERROR');
   return request.get(name);
 }
-function parseRequestBody(request: Request, response: Response, parser = parseJson): Promise<void> {
+export function parseRequestBody(request: Request, response: Response, parser = parseJson): Promise<void> {
   if (!request.is('application/json')) throw new WorkspaceError(415, 'UNSUPPORTED_MEDIA_TYPE');
   return new Promise((resolve, reject) => parser(request, response, error => {
     if (!error) resolve();
@@ -40,7 +40,7 @@ function parseRequestBody(request: Request, response: Response, parser = parseJs
 }
 
 /** Authenticate before validation and keep private errors and responses out of caches. */
-function authenticatedRequest(authenticate: Authenticate, action: Handler) {
+export function authenticatedRequest(authenticate: Authenticate, action: Handler) {
   return async (request: Request, response: Response) => {
     response.set('Cache-Control', 'no-store');
     const requestId = requestContext(response).requestId;
