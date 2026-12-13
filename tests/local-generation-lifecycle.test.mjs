@@ -674,6 +674,8 @@ async function verifyResearchInvocationBoundary(admin, password, account, idea) 
     const publish = 'SELECT m07_research.publish_job($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb) AS accepted';
     const findings = JSON.stringify([{ finding: 'A synthetic finding.', limitations: 'Test only.' }]);
     const publication = [...args, 'succeeded', findings];
+    assert.equal((await worker.query(publish, [...args, 'succeeded', JSON.stringify([{ finding: 'Missing limitations' }])]))
+      .rows[0].accepted, false);
     assert.equal((await worker.query(publish, [...publication.slice(0, 4), 2, ...publication.slice(5)])).rows[0].accepted,
       false);
     const attempt = await worker.connect();
@@ -2752,6 +2754,23 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
     assert.equal(suppressed.error.code, 'DEPENDENCY_UNAVAILABLE');
     const historySuppressed = await requestReview('/memory/' + accepted.id + '/revisions', 503);
     assert.deepEqual(Object.keys(historySuppressed), ['error']);
+    const researchPool = new Pool({ host: '127.0.0.1', port: 55439, database, user: 'fl_research_admission',
+      password: credentials.researchAdmission, connectionTimeoutMillis: 1000, statement_timeout: 5000 });
+    const researchClient = new PrismaClient({ adapter: new PrismaPg(researchPool) });
+    try {
+      const researchDecision = trusted.decision('founders-lens:local-research:admit', researchPool, { inventoryDigest });
+      await researchDecision();
+      const reads = createResearchReads(researchClient, trusted.ledger.authority, randomBytes(32), researchDecision);
+      const admission = createResearchAdmission(researchClient, trusted.ledger.authority, researchDecision);
+      await assert.rejects(reads.listJobs(principal, idea, {}), { code: 'DEPENDENCY_UNAVAILABLE' });
+      await assert.rejects(reads.listEvidence(principal, idea, {}), { code: 'DEPENDENCY_UNAVAILABLE' });
+      await assert.rejects(admission(principal, idea, 'manual-first', {
+        kind: 'manual', request: { question: 'Synthetic research question' }
+      }), { code: 'DEPENDENCY_UNAVAILABLE' });
+    } finally {
+      await researchClient.$disconnect();
+      await researchPool.end();
+    }
   });
 }
 
