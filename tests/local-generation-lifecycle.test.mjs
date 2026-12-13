@@ -600,6 +600,30 @@ async function verifyResearchInvocationBoundary(admin, password, account, idea) 
     const { rows: [receipt] } = await admin.query(`SELECT "measuredUnits", "observedAt">="authorizedAt" AS ordered
       FROM public."ResearchProviderInvocation" WHERE "researchJobId"=$1`, [job]);
     assert.deepEqual(receipt, { measuredUnits: 1, ordered: true });
+    const publish = 'SELECT m07_research.publish_job($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb) AS accepted';
+    const findings = JSON.stringify([{ finding: 'A synthetic finding.', limitations: 'Test only.' }]);
+    const publication = [...args, 'succeeded', findings];
+    assert.equal((await worker.query(publish, [...publication.slice(0, 4), 2, ...publication.slice(5)])).rows[0].accepted,
+      false);
+    const attempt = await worker.connect();
+    try {
+      await attempt.query('BEGIN');
+      assert.equal((await attempt.query(publish, publication)).rows[0].accepted, true);
+    } finally {
+      await attempt.query('ROLLBACK');
+      attempt.release();
+    }
+    assert.equal((await admin.query('SELECT id FROM public."EvidenceRecord" WHERE "researchJobId"=$1', [job])).rowCount, 0);
+    assert.equal((await admin.query('SELECT "reservationState" AS state FROM public."UsageLedger" WHERE "reservationId"=$1',
+      [job])).rows[0].state, 'RESERVED');
+    assert.equal((await admin.query('SELECT "measuredUnits" FROM public."ResearchProviderInvocation" WHERE "researchJobId"=$1',
+      [job])).rows[0].measuredUnits, 1);
+    assert.equal((await worker.query(publish, publication)).rows[0].accepted, true);
+    assert.equal((await worker.query(publish, publication)).rows[0].accepted, false);
+    const { rows: [published] } = await admin.query(`SELECT j.status, u."reservationState", e.origin, e.trust
+      FROM public."ResearchJob" j JOIN public."UsageLedger" u ON u."reservationId"=j.id
+      JOIN public."EvidenceRecord" e ON e."researchJobId"=j.id WHERE j.id=$1`, [job]);
+    assert.deepEqual(published, { status: 'SUCCEEDED', reservationState: 'SETTLED', origin: 'SYNTHETIC', trust: 'UNASSESSED' });
   } finally {
     await worker.end();
   }

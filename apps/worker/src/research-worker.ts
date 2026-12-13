@@ -1,4 +1,4 @@
-type ResearchLease = {
+export type ResearchLease = {
   jobId: string;
   ideaId: string;
   accountId: string;
@@ -12,7 +12,7 @@ type Outcome =
   | { kind: 'succeeded'; findings: readonly SyntheticFinding[] }
   | { kind: 'insufficient' }
   | { kind: 'invalid-result' };
-type ResearchExecution = {
+export type ResearchExecution = {
   claim(jobId: string): Promise<ResearchLease | undefined>;
   authorizeInvocation(lease: ResearchLease): Promise<boolean>;
   observeUsage(lease: ResearchLease): Promise<boolean>;
