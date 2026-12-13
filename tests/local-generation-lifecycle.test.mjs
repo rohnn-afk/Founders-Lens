@@ -30,6 +30,7 @@ import { createGenerationService } from '../apps/api/dist/generation/service.js'
 import { generationRoutes } from '../apps/api/dist/generation/routes.js';
 import { localConversationOperations } from '../apps/api/dist/workspace/local-conversations.js';
 import { createResearchAdmission } from '../apps/api/dist/research/admission.js';
+import { createResearchReads } from '../apps/api/dist/research/reads.js';
 import { researchProfile } from '../apps/api/dist/research/contracts.js';
 import { localConversationRoutes } from '../apps/api/dist/workspace/routes.js';
 import { suppressionScopeKey } from '../apps/api/dist/security/suppression-authority.js';
@@ -907,6 +908,16 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
     assert.deepEqual(results.filter(result => result.status === 'rejected').map(result => result.reason.code), ['RESEARCH_LIMIT_REACHED']);
     assert.equal((await fixture.query('SELECT count(*)::int AS count FROM public."ResearchJob" WHERE "ideaId"=$1', [idea])).rows[0].count,
       researchProfile.dailyLimit);
+    const reads = createResearchReads(client, trusted.ledger.authority, randomBytes(32), decision);
+    assert.deepEqual(await reads.job(principal, accepted.id), accepted);
+    const page = await reads.listJobs(principal, idea, { limit: 1 });
+    assert.ok(page.page.nextCursor);
+    const secondPage = await reads.listJobs(principal, idea, { limit: 1, cursor: page.page.nextCursor });
+    assert.notEqual(page.items[0].id, secondPage.items[0].id);
+    await assert.rejects(reads.listEvidence(principal, idea, { limit: 1, cursor: page.page.nextCursor }),
+      { code: 'VALIDATION_ERROR' });
+    await assert.rejects(reads.job(principal, randomUUID()), { code: 'RESOURCE_NOT_FOUND' });
+    assert.deepEqual(await reads.listEvidence(principal, idea, {}), { items: [], page: { hasMore: false, nextCursor: null } });
     await assert.rejects(pool.query('SELECT * FROM public."ResearchProviderInvocation"'), { code: '42501' });
   } finally {
     await client.$disconnect();

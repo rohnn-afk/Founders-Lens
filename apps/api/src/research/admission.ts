@@ -6,30 +6,20 @@ import { PrismaAuthorization } from '../security/authorization.js';
 import { SecurityError } from '../security/errors.js';
 import type { Principal } from '../security/principal.js';
 import { suppressionWindow, type SuppressionAuthority } from '../security/suppression-authority.js';
-import { idempotencyKey, input, output, WorkspaceError } from '../workspace/contracts.js';
+import { idempotencyKey, input, WorkspaceError } from '../workspace/contracts.js';
 import { lockIdea } from '../workspace/repository.js';
-import { researchDispatch, researchJobDto, researchProfile, researchRequest, type ResearchRequest } from './contracts.js';
+import { projectResearchJob, researchDispatch, researchJobSelect, researchProfile, researchRequest, type ResearchRequest } from './contracts.js';
+import { verifyResearchApiConnection } from './connection.js';
 
 type ResearchIntent = { kind: 'manual'; request: ResearchRequest }
   | { kind: 'automatic'; request: ResearchRequest; conversationId: string; triggerMessageId: string };
 type AdmissionDecision = Pick<RuntimeRecoveryDecision, 'primaryTarget' | 'expiresAt'>;
-const jobFields = { id: true, ideaId: true, status: true, createdAt: true } as const;
 const active = ['QUEUED', 'RUNNING'] as const;
 const dayMs = 24 * 60 * 60_000;
 const hash = (value: readonly unknown[]) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 function normalize(value: string) {
   return value.normalize('NFC').trim().replace(/\s+/gu, ' ');
-}
-
-async function verifyConnection(tx: Prisma.TransactionClient, target: string, deadline: number) {
-  const [row] = await tx.$queryRaw<{ now: Date }[]>`
-    SELECT clock_timestamp() AS now FROM pg_catalog.pg_control_system() c, pg_catalog.pg_database d
-    WHERE d.datname = current_database() AND session_user = 'fl_research_admission'
-      AND (c.system_identifier::text || ':' || d.oid::text) = ${target}
-      AND clock_timestamp() < to_timestamp(${deadline}::double precision / 1000)`;
-  if (!row) throw new SecurityError('DEPENDENCY_UNAVAILABLE');
-  return row.now;
 }
 
 async function requireAutomaticConsent(tx: Prisma.TransactionClient, ideaId: string,
@@ -71,7 +61,7 @@ export function createResearchAdmission(client: PrismaClient, authority: Suppres
       const job = await client.$transaction(async tx => {
         await lockWorkspaceAccount(tx, principal);
         await lockIdea(tx, principal, ideaId, 'write');
-        const now = await verifyConnection(tx, decision.primaryTarget, deadline);
+        const now = await verifyResearchApiConnection(tx, decision.primaryTarget, deadline);
         const previous = await tx.idempotencyRecord.findUnique({ where: { accountId_operationType_targetScope_key: scope },
           select: { id: true, algorithmVersion: true, requestFingerprint: true, responseRef: true,
             responseStatus: true, status: true, expiresAt: true } });
@@ -81,25 +71,31 @@ export function createResearchAdmission(client: PrismaClient, authority: Suppres
           if (!ref.success || previous.algorithmVersion !== 1 || previous.responseStatus !== 202 || previous.status !== 'SUCCEEDED') {
             throw new SecurityError('DEPENDENCY_UNAVAILABLE');
           }
-          const existing = await tx.researchJob.findFirst({ where: { id: ref.data.jobId, ideaId }, select: jobFields });
+          const existing = await tx.researchJob.findFirst({ where: { id: ref.data.jobId, ideaId }, select: researchJobSelect });
           if (!existing) throw new SecurityError('DEPENDENCY_UNAVAILABLE');
-          await verifyConnection(tx, decision.primaryTarget, deadline);
+          await verifyResearchApiConnection(tx, decision.primaryTarget, deadline);
           return existing;
         }
         if (intent.kind === 'automatic') await requireAutomaticConsent(tx, ideaId, intent);
         const duplicate = await tx.researchJob.findFirst({ where: { ideaId, status: { in: [...active] },
-          dedupeKey: { startsWith: equivalent + ':' } }, select: jobFields });
+          dedupeKey: { startsWith: equivalent + ':' } }, select: researchJobSelect });
         const accepted = duplicate ?? await createJob(tx, ideaId, principal.localUserId, intent, question, geography, equivalent, now);
         const receipt = { algorithmVersion: 1, requestFingerprint: fingerprint, status: 'SUCCEEDED', responseStatus: 202,
           responseRef: { jobId: accepted.id, version: 1 }, expiresAt: new Date(now.getTime() + researchProfile.keyLifetimeMs) };
         if (previous) await tx.idempotencyRecord.update({ where: { id: previous.id }, data: receipt, select: { id: true } });
-        else await tx.idempotencyRecord.create({ data: { ...scope, ...receipt }, select: { id: true } });
-        await verifyConnection(tx, decision.primaryTarget, deadline);
+        else await tx.$executeRaw`
+          INSERT INTO public."IdempotencyRecord" (
+            id, "accountId", "operationType", "targetScope", key, "algorithmVersion", "requestFingerprint",
+            "responseStatus", "responseRef", status, "expiresAt", "createdAt"
+          ) VALUES (${randomUUID()}::uuid, ${scope.accountId}::uuid, ${scope.operationType}, ${scope.targetScope},
+            ${scope.key}, ${receipt.algorithmVersion}, ${fingerprint}, 202, ${JSON.stringify(receipt.responseRef)}::jsonb,
+            'SUCCEEDED', ${receipt.expiresAt}, ${now})`;
+        await verifyResearchApiConnection(tx, decision.primaryTarget, deadline);
         return accepted;
       });
       window.requireFresh();
       await verifyDecision();
-      return output(researchJobDto, { ...job, createdAt: job.createdAt.toISOString() });
+      return projectResearchJob(job);
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError || error instanceof Prisma.PrismaClientInitializationError) {
         throw new SecurityError('DEPENDENCY_UNAVAILABLE');
@@ -114,14 +110,22 @@ async function createJob(tx: Prisma.TransactionClient, ideaId: string, accountId
   await enforceCapacity(tx, accountId, now);
   const id = randomUUID();
   // The locked idea serializes prefix lookup and creation. The suffix allows a repeat after terminal completion.
-  const job = await tx.researchJob.create({ data: { id, ideaId, query: question, dedupeKey: equivalent + ':' + id,
-    triggerMessageId: intent.kind === 'automatic' ? intent.triggerMessageId : null,
-    budget: { profile: researchProfile.provider, geography }, deadlineAt: new Date(now.getTime() + researchProfile.deadlineMs)
-  }, select: jobFields });
-  await tx.usageLedger.create({ data: { accountId, reservationId: id, provider: researchProfile.provider,
-    operationType: researchProfile.operation, unit: researchProfile.unit, reservedUnits: researchProfile.reservedUnits,
-    measuredUnits: 0, reconciliationKey: 'research-v1:' + id }, select: { id: true } });
-  await tx.outboxEvent.create({ data: { kind: researchProfile.event, aggregateType: researchProfile.aggregate,
-    aggregateId: id, payload: { jobId: id, version: 1 } }, select: { id: true } });
+  const trigger = intent.kind === 'automatic' ? intent.triggerMessageId : null;
+  const budget = JSON.stringify({ profile: researchProfile.provider, geography });
+  const deadline = new Date(now.getTime() + researchProfile.deadlineMs);
+  const [job] = await tx.$queryRaw<Prisma.ResearchJobGetPayload<{ select: typeof researchJobSelect }>[]>(Prisma.sql`
+    INSERT INTO public."ResearchJob" (id,"ideaId","triggerMessageId",query,"dedupeKey",budget,"deadlineAt","createdAt")
+    VALUES (${id}::uuid,${ideaId}::uuid,${trigger}::uuid,${question},${equivalent + ':' + id},${budget}::jsonb,${deadline},${now})
+    RETURNING id,"ideaId",status,"createdAt"`);
+  if (!job) throw new SecurityError('DEPENDENCY_UNAVAILABLE');
+  await tx.$executeRaw`
+    INSERT INTO public."UsageLedger"
+      (id,"accountId","operationType",provider,"reservationId","reservedUnits","measuredUnits",unit,"reconciliationKey","occurredAt")
+    VALUES (${randomUUID()}::uuid,${accountId}::uuid,${researchProfile.operation},${researchProfile.provider},${id}::uuid,
+      ${researchProfile.reservedUnits},0,${researchProfile.unit},${'research-v1:' + id},${now})`;
+  await tx.$executeRaw`
+    INSERT INTO public."OutboxEvent" (id,kind,"aggregateType","aggregateId",payload,"createdAt","nextAttemptAt")
+    VALUES (${randomUUID()}::uuid,${researchProfile.event},${researchProfile.aggregate},${id}::uuid,
+      ${JSON.stringify({ jobId: id, version: 1 })}::jsonb,${now},${now})`;
   return job;
 }

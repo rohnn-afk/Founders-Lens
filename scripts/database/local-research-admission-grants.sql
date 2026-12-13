@@ -21,3 +21,6 @@ GRANT SELECT (id,"accountId","operationType","targetScope",key,"algorithmVersion
   INSERT (id,"accountId","operationType","targetScope",key,"algorithmVersion","requestFingerprint","responseStatus","responseRef",status,"expiresAt","createdAt"),
   UPDATE ("algorithmVersion","requestFingerprint","responseStatus","responseRef",status,"expiresAt")
   ON public."IdempotencyRecord" TO fl_research_admission;
+GRANT SELECT (id,"ideaId","createdAt",finding,origin,trust,"sourceLocator","sourceTitle","sourcePublisher",
+  "sourceObservedAt","retrievedAt",geography,"periodStart","periodEnd",limitations)
+  ON public."EvidenceRecord" TO fl_research_admission;
