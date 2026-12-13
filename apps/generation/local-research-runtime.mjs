@@ -4,6 +4,7 @@ import { Worker, createIORedisClient } from 'bullmq';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createLocalDevelopmentClearance } from '../api/dist/privacy/local-development-clearance.js';
 import { requireClearance, suppressionWindow } from '../api/dist/security/suppression-authority.js';
+import { researchDispatch, researchProfile } from '../api/dist/research/contracts.js';
 import { dispatcher, researchDispatchId } from '../dispatcher/dist/dispatch.js';
 import { outboxRepository } from '../dispatcher/dist/outbox-repository.js';
 import { generationQueue } from '../dispatcher/dist/generation-queue.js';
@@ -56,6 +57,7 @@ export async function startLocalResearch(env, ledger, redisUrl, prefix, accountI
     const dispatchDecision = verify(dispatchPool, 'founders-lens:local-research:dispatch');
     await Promise.all([executionDecision(), dispatchDecision()]);
     async function authorizeScope(scope, decision) {
+      if (scope.accountId !== accountId) throw new Error('Research account scope differs');
       const window = suppressionWindow(ledger.authority);
       await requireClearance(window.authority, { kind: 'ACCOUNT', instanceId: scope.instanceId,
         subjectKey: scope.subjectKey, subjectKeyVersion: scope.subjectKeyVersion, incarnation: 'ALL' });
@@ -66,12 +68,12 @@ export async function startLocalResearch(env, ledger, redisUrl, prefix, accountI
     }
     const repository = researchExecutionRepository(workerPool, async jobId => {
       const decision = await executionDecision();
-      const { rows: [scope] } = await workerPool.query(`SELECT j."ideaId", a."clerkInstanceId" AS "instanceId",
+      const { rows: [scope] } = await workerPool.query(`SELECT j."ideaId", a.id AS "accountId", a."clerkInstanceId" AS "instanceId",
           a."subjectKey",a."subjectKeyVersion"
         FROM public."ResearchJob" j JOIN public."Idea" i ON i.id=j."ideaId"
         JOIN public."UserAccount" a ON a.id=i."ownerId"
         WHERE j.id=$1 AND a.id=$2 AND a.status='ACTIVE' AND i.status='ACTIVE'
-          AND j.status IN ('QUEUED','RUNNING') AND j.budget->>'profile'='synthetic-search-v1'`, [jobId, accountId]);
+          AND j.status IN ('QUEUED','RUNNING') AND j.budget->>'profile'=$3`, [jobId, accountId, researchProfile.provider]);
       if (!scope) return undefined;
       const expiresAt = await authorizeScope(scope, decision);
       return { jobId, accountId, ideaId: scope.ideaId, target: decision.primaryTarget, expiresAt };
@@ -80,8 +82,10 @@ export async function startLocalResearch(env, ledger, redisUrl, prefix, accountI
     redis = new Redis(redisUrl.href, { maxRetriesPerRequest: null, connectTimeout: 1500 });
     redis.on('error', () => report('RESEARCH_BROKER_UNAVAILABLE'));
     consumer = new Worker('research', async job => {
-      if (job.name !== 'research.requested' || !isUuid(job.id) || !job.data || job.data.jobId !== job.id ||
-        job.data.version !== 1 || Object.keys(job.data).length !== 2) throw new Error('Invalid research delivery');
+      const delivery = researchDispatch.safeParse(job.data);
+      if (job.name !== researchProfile.event || !delivery.success || delivery.data.jobId !== job.id) {
+        throw new Error('Invalid research delivery');
+      }
       try { return await work(job.id, stop.signal); }
       catch { report('RESEARCH_EXECUTION_UNAVAILABLE'); return 'deferred'; }
     }, { prefix, connection: createIORedisClient(redis), concurrency: 1 });
@@ -111,9 +115,9 @@ export async function startLocalResearch(env, ledger, redisUrl, prefix, accountI
           stage = 'RECOVERY';
           const decision = await executionDecision();
           const { rows } = await workerPool.query(`SELECT j.id FROM public."ResearchJob" j
-            JOIN public."Idea" i ON i.id=j."ideaId" WHERE i."ownerId"=$1 AND j.budget->>'profile'='synthetic-search-v1'
+            JOIN public."Idea" i ON i.id=j."ideaId" WHERE i."ownerId"=$1 AND j.budget->>'profile'=$2
               AND j.status IN ('QUEUED','RUNNING') AND (j."deadlineAt"<=clock_timestamp()
-              OR j."leaseUntil"<=clock_timestamp()) ORDER BY j."deadlineAt" LIMIT 16`, [accountId]);
+              OR j."leaseUntil"<=clock_timestamp()) ORDER BY j."deadlineAt" LIMIT 16`, [accountId, researchProfile.provider]);
           for (const job of rows) {
             if (stop.signal.aborted) break;
             await repository.recover(accountId, job.id, decision.primaryTarget);

@@ -42,9 +42,9 @@ export function ConversationView({ ideaId, conversationId }: { ideaId: string; c
     {archived && <p className={styles['feedback']} role="status">Archived (read only)</p>}
     {conversation.canUpdateResearchConsent && !archived && !readOnly &&
       <ResearchConsent key={conversationId} conversation={conversation} />}
-    {conversation.canResearch && !archived && !readOnly && <ResearchPanel key={ideaId} ideaId={ideaId} />}
     {conversation.canReviewMemory && !archived && !readOnly && <MemoryWorkspace key={conversationId} ideaId={ideaId} />}
     <ConversationMessages ideaId={ideaId} conversationId={conversationId} archived={readOnly || archived} />
+    {conversation.canResearch && !archived && !readOnly && <ResearchPanel key={ideaId} ideaId={ideaId} />}
   </>;
 }
 

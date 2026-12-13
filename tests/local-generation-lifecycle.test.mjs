@@ -1150,6 +1150,25 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
       assert.equal(findings[0].origin, 'SYNTHETIC');
       assert.deepEqual((await fixture.query(`SELECT "reservationState","measuredUnits"::int FROM "UsageLedger"
         WHERE "reservationId"=$1`, [accepted.id])).rows, [{ reservationState: 'SETTLED', measuredUnits: 1 }]);
+      const broker = new Redis(redisUrl.href, { maxRetriesPerRequest: 0, connectTimeout: 1000 });
+      const researchQueue = new Queue('research', { prefix, connection: createIORedisClient(broker) });
+      try {
+        const original = await until(async () => {
+          const job = await researchQueue.getJob(accepted.id);
+          return job && await job.getState() === 'completed' ? job : undefined;
+        });
+        await original.remove();
+        await researchQueue.add(researchProfile.event, { jobId: accepted.id, version: 1 }, { jobId: accepted.id });
+        const duplicate = await until(async () => {
+          const job = await researchQueue.getJob(accepted.id);
+          return job && await job.getState() === 'completed' ? job : undefined;
+        });
+        assert.equal(duplicate.returnvalue, 'deferred');
+        assert.equal((await reads.listEvidence(principal, idea, {})).items.filter(item => item.researchJobId === accepted.id).length, 1);
+      } finally {
+        await researchQueue.close();
+        broker.disconnect();
+      }
     } finally { await runtime.close(); }
     const browserAccount = randomUUID(), browserIdea = randomUUID(), browserConversation = randomUUID();
     const browserSubject = 'fixture-' + browserAccount;

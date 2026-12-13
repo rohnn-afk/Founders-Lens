@@ -8,7 +8,7 @@ export type Event = {
   payload: unknown; claimEpoch: number; dispatchAttempts: number;
 };
 export type Scope = {
-  accountId: string; ideaId: string; conversationId: string; instanceId: string;
+  accountId: string; ideaId: string; conversationId: string | null; instanceId: string;
   subjectKey: string; subjectKeyVersion: number; remainingMs: number;
 };
 export type Failure = 'INVALID_EVENT' | 'INELIGIBLE' | 'SUPPRESSION_UNAVAILABLE' |
@@ -109,7 +109,7 @@ export function outboxRepository(pool: Pool, selection: Selection, domain: 'gene
         floor(extract(epoch FROM (least(eligible.deadline,
           e."createdAt"+interval '${policy.windowMs} milliseconds',
           CASE WHEN NOT $3::boolean THEN e."leaseUntil" END) - clock_timestamp())) * 1000)::int AS "remainingMs"
-        FROM ${outboxTable} e JOIN LATERAL (SELECT g."deadlineAt" AS deadline, ${research ? "''::text" : 'c.id'} AS conversation, i.id AS idea, a.id AS account
+        FROM ${outboxTable} e JOIN LATERAL (SELECT g."deadlineAt" AS deadline, ${research ? 'NULL::uuid' : 'c.id'} AS conversation, i.id AS idea, a.id AS account
           ${lifecycle}) eligible ON true
         JOIN "Idea" i ON i.id=eligible.idea
         JOIN "UserAccount" a ON a.id=eligible.account
