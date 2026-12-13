@@ -41,6 +41,7 @@ export function outboxRepository(pool: Pool, selection: Selection, domain: 'gene
   const research = domain === 'research';
   const lifecycle = research ? researchLifecycle : generationLifecycle;
   const aggregateTable = research ? '"ResearchJob"' : '"GenerationAttempt"';
+  const outboxTable = research ? 'm07_research.dispatch_outbox' : '"OutboxEvent"';
   const fixture = isFixtureSelection(selection);
   const ids = fixture ? [...selection] : [];
   if (fixture ? !ids.length || !ids.every(isUuid) || new Set(ids).size !== ids.length :
@@ -63,7 +64,7 @@ export function outboxRepository(pool: Pool, selection: Selection, domain: 'gene
     assertFixtures(requested: readonly string[]) { requested.forEach(allowed); },
     /** Discover only scoped published jobs still eligible for delivery. */
     async publishedCandidates() {
-      const { rows } = await pool.query<{ id: string }>(`SELECT e.id FROM "OutboxEvent" e
+      const { rows } = await pool.query<{ id: string }>(`SELECT e.id FROM ${outboxTable} e
         WHERE ${selectScope} AND e.status='PUBLISHED' AND e."dispatchAttempts"<${policy.attempts}
           AND ${deadline('e')} AND EXISTS (SELECT 1 ${lifecycle})
         ORDER BY e."createdAt", e.id LIMIT ${policy.batch}`, filters);
@@ -75,16 +76,16 @@ export function outboxRepository(pool: Pool, selection: Selection, domain: 'gene
         await client.query('BEGIN');
         // SKIP LOCKED lets other dispatchers take different rows. A lease
         // recovers claims abandoned after commit, and every claim costs an attempt.
-        const selected = await client.query<{ id: string }>(`SELECT id FROM "OutboxEvent" e
+        const selected = await client.query<{ id: string }>(`SELECT id FROM ${outboxTable} e
           WHERE ${selectScope} AND ${due}
           ORDER BY "nextAttemptAt", id LIMIT ${policy.batch} FOR UPDATE SKIP LOCKED`, filters);
         const selectedIds = selected.rows.map(row => row.id);
-        const exhausted = await client.query<{ id: string }>(`UPDATE "OutboxEvent" e
+        const exhausted = await client.query<{ id: string }>(`UPDATE ${outboxTable} e
           SET status='FAILED', "leaseUntil"=NULL, "lastErrorCode"='DISPATCH_EXHAUSTED'
           WHERE id=ANY($1::uuid[]) AND ("dispatchAttempts">=$2 OR NOT (${deadline('e')})
             OR EXISTS (SELECT 1 FROM ${aggregateTable} g WHERE g.id=e."aggregateId" AND g."deadlineAt"<=clock_timestamp()))
           RETURNING id`, [selectedIds, policy.attempts]);
-        const events = await client.query<Event>(`UPDATE "OutboxEvent"
+        const events = await client.query<Event>(`UPDATE ${outboxTable}
           SET status='CLAIMED', "claimEpoch"="claimEpoch"+1, "dispatchAttempts"="dispatchAttempts"+1,
             "leaseUntil"=clock_timestamp()+interval '${policy.leaseMs} milliseconds'
           WHERE id=ANY($1::uuid[]) AND status<>'FAILED' RETURNING ${eventFields}`, [selectedIds]);
@@ -97,7 +98,7 @@ export function outboxRepository(pool: Pool, selection: Selection, domain: 'gene
     },
     async published(id: string) {
       allowed(id);
-      const result = await pool.query<Event>(`SELECT ${eventFields} FROM "OutboxEvent"
+      const result = await pool.query<Event>(`SELECT ${eventFields} FROM ${outboxTable}
         WHERE id=$1 AND status='PUBLISHED' AND "dispatchAttempts"<$2`, [id, policy.attempts]);
       return result.rows[0];
     },
@@ -108,7 +109,7 @@ export function outboxRepository(pool: Pool, selection: Selection, domain: 'gene
         floor(extract(epoch FROM (least(eligible.deadline,
           e."createdAt"+interval '${policy.windowMs} milliseconds',
           CASE WHEN NOT $3::boolean THEN e."leaseUntil" END) - clock_timestamp())) * 1000)::int AS "remainingMs"
-        FROM "OutboxEvent" e JOIN LATERAL (SELECT g."deadlineAt" AS deadline, ${research ? "''::text" : 'c.id'} AS conversation, i.id AS idea, a.id AS account
+        FROM ${outboxTable} e JOIN LATERAL (SELECT g."deadlineAt" AS deadline, ${research ? "''::text" : 'c.id'} AS conversation, i.id AS idea, a.id AS account
           ${lifecycle}) eligible ON true
         JOIN "Idea" i ON i.id=eligible.idea
         JOIN "UserAccount" a ON a.id=eligible.account
@@ -120,7 +121,7 @@ export function outboxRepository(pool: Pool, selection: Selection, domain: 'gene
     },
     async reclaimPublished(event: Event) {
       allowed(event.id);
-      const result = await pool.query<Event>(`UPDATE "OutboxEvent" e
+      const result = await pool.query<Event>(`UPDATE ${outboxTable} e
         SET status='CLAIMED', "claimEpoch"="claimEpoch"+1, "dispatchAttempts"="dispatchAttempts"+1,
           "leaseUntil"=clock_timestamp()+interval '${policy.leaseMs} milliseconds'
         WHERE id=$1 AND "claimEpoch"=$2 AND status='PUBLISHED' AND "dispatchAttempts"<$3
@@ -131,14 +132,14 @@ export function outboxRepository(pool: Pool, selection: Selection, domain: 'gene
     async acknowledge(event: Event) {
       allowed(event.id);
       // A delayed broker acknowledgement cannot overwrite a newer claimant.
-      const result = await pool.query(`UPDATE "OutboxEvent" SET status='PUBLISHED', "publishedAt"=clock_timestamp(),
+      const result = await pool.query(`UPDATE ${outboxTable} SET status='PUBLISHED', "publishedAt"=clock_timestamp(),
         "leaseUntil"=NULL, "lastErrorCode"=NULL WHERE ${fenced}`, [event.id, event.claimEpoch]);
       return result.rowCount === 1;
     },
     async fail(event: Event, code: Failure, delayMs: number, terminal = false) {
       allowed(event.id);
       // Keep poisoned or exhausted events for inspection instead of deleting intent.
-      const result = await pool.query<{ status: 'FAILED' | 'PENDING' }>(`UPDATE "OutboxEvent" e
+      const result = await pool.query<{ status: 'FAILED' | 'PENDING' }>(`UPDATE ${outboxTable} e
         SET status=CASE WHEN $3::boolean OR "dispatchAttempts">=$4
           OR "createdAt"+interval '${policy.windowMs} milliseconds'<=clock_timestamp()+$5::int*interval '1 millisecond'
           OR EXISTS (SELECT 1 FROM ${aggregateTable} g WHERE g.id=e."aggregateId"

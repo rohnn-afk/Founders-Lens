@@ -33,6 +33,7 @@ import { localConversationOperations } from '../apps/api/dist/workspace/local-co
 import { createResearchAdmission } from '../apps/api/dist/research/admission.js';
 import { createResearchReads } from '../apps/api/dist/research/reads.js';
 import { researchProfile } from '../apps/api/dist/research/contracts.js';
+import { createResearchWorker } from '../apps/worker/dist/research-worker.js';
 import { startLocalResearch } from '../apps/generation/local-research-runtime.mjs';
 import { researchRoutes } from '../apps/api/dist/research/routes.js';
 import { attachRequestContext } from '../apps/api/dist/security/request-context.js';
@@ -160,11 +161,15 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
     }
     const source = await readFile('tests/fixtures/m05-workspace-browser.tsx', 'utf8');
     await writeFile(join(web, 'app', 'app', 'layout.tsx'), source.replace('__M05_FIXTURE_ACCOUNT__', account));
-    if (researchCase) await writeFile(join(web, 'features', 'workspace', 'endpoints.ts'), `
-      export function workspaceEndpoints() {
-        const origin = typeof window === 'undefined' ? 'http://127.0.0.1' : window.location.origin;
-        return { origin, api: origin + '/__m05/api' };
-      }`);
+    if (researchCase) {
+      const endpointPath = join(web, 'features', 'workspace', 'endpoints.ts');
+      const before = await readFile(endpointPath, 'utf8');
+      const after = before.replace("return { origin: 'http://127.0.0.1:3000', api: 'http://127.0.0.1:3001/api/v1' };",
+        "const origin = typeof window === 'undefined' ? 'http://127.0.0.1' : window.location.origin;\n" +
+        "    return { origin, api: origin + '/__m05/api' };");
+      assert.notEqual(after, before);
+      await writeFile(endpointPath, after);
+    }
     const next = require.resolve('next/dist/bin/next');
     const nextPort = await unusedPort(), edgePort = await unusedPort();
     await promisify(execFile)(process.execPath, [next, 'build', '--webpack'], {
@@ -634,6 +639,9 @@ async function verifyResearchInvocationBoundary(admin, password, account, idea) 
       (id,"accountId","operationType",provider,"reservationId","reservedUnits","measuredUnits",unit,"reconciliationKey")
       VALUES ($1,$2,'RESEARCH','synthetic-search-v1',$3,1,0,'SEARCH',$4)`,
     [randomUUID(), account, job, 'research-v1:' + job]);
+    await admin.query('UPDATE public."UsageLedger" SET "reservedUnits"=2 WHERE "reservationId"=$1', [job]);
+    assert.equal((await worker.query(authorize, args)).rows[0].accepted, false);
+    await admin.query('UPDATE public."UsageLedger" SET "reservedUnits"=1 WHERE "reservationId"=$1', [job]);
     assert.equal((await worker.query(authorize, [...args.slice(0, 6), new Date(0)])).rows[0].accepted, false);
     const first = await worker.connect();
     const second = await worker.connect();
@@ -703,7 +711,23 @@ async function verifyResearchInvocationBoundary(admin, password, account, idea) 
         VALUES ($1,$2,'RESEARCH','synthetic-search-v1',$3,1,0,'SEARCH',$4)`,
       [randomUUID(), account, expiredJob, 'research-v1:' + expiredJob]);
       const expiredArgs = [account, idea, expiredJob, ...args.slice(3)];
-      if (state !== 'unused') assert.equal((await worker.query(authorize, expiredArgs)).rows[0].accepted, true);
+      if (state === 'uncertain') {
+        let syntheticCalls = 0;
+        const lostAck = createResearchWorker({
+          claim: async () => ({ accountId: account, ideaId: idea, jobId: expiredJob, claimant: 'fixture-claimant',
+            epoch: 1, expiresAt: binding.clearance.getTime() }),
+          authorizeInvocation: async () => {
+            assert.equal((await worker.query(authorize, expiredArgs)).rows[0].accepted, true);
+            throw new Error('Lost committed dispatch acknowledgement');
+          },
+          observeUsage: async () => assert.fail('Unexpected usage observation'),
+          publish: async () => assert.fail('Unexpected evidence publication')
+        }, async () => { syntheticCalls++; return { measuredUnits: 1, result: [] }; });
+        await assert.rejects(lostAck(expiredJob, new AbortController().signal), /Lost committed dispatch acknowledgement/);
+        assert.equal(syntheticCalls, 0);
+      } else if (state === 'measured') {
+        assert.equal((await worker.query(authorize, expiredArgs)).rows[0].accepted, true);
+      }
       if (state === 'measured') assert.equal((await worker.query(observe, [...expiredArgs, 1])).rows[0].accepted, true);
       await admin.query(`UPDATE public."ResearchJob" SET "leaseUntil"=clock_timestamp()-interval '1 second',
         "deadlineAt"=clock_timestamp()-interval '1 second' WHERE id=$1`, [expiredJob]);
@@ -715,6 +739,22 @@ async function verifyResearchInvocationBoundary(admin, password, account, idea) 
         FROM public."ResearchJob" j JOIN public."UsageLedger" u ON u."reservationId"=j.id WHERE j.id=$1`, [expiredJob]);
       assert.deepEqual(recovered, { status: 'FAILED', errorCode, reservationState: reservation });
     }
+    const interruptedJob = randomUUID();
+    await admin.query(`INSERT INTO public."ResearchJob"
+      (id,"ideaId",query,"dedupeKey",budget,status,"leaseEpoch","leaseClaimant","leaseUntil","deadlineAt","executionAttempts")
+      VALUES ($1,$2,'Interrupted before invocation','interrupted','{"profile":"synthetic-search-v1"}','RUNNING',1,
+        'fixture-claimant',clock_timestamp()-interval '1 second',clock_timestamp()+interval '30 seconds',1)`,
+    [interruptedJob, idea]);
+    await admin.query(`INSERT INTO public."UsageLedger"
+      (id,"accountId","operationType",provider,"reservationId","reservedUnits","measuredUnits",unit,"reconciliationKey")
+      VALUES ($1,$2,'RESEARCH','synthetic-search-v1',$3,1,0,'SEARCH',$4)`,
+    [randomUUID(), account, interruptedJob, 'research-v1:' + interruptedJob]);
+    assert.equal((await worker.query('SELECT m07_research.recover_job($1,$2,$3) AS recovered',
+      [account, interruptedJob, binding.target])).rows[0].recovered, true);
+    const { rows: [replacement] } = await worker.query('SELECT * FROM m07_research.claim_job($1,$2,$3,$4,$5,$6)',
+      [account, idea, interruptedJob, 'replacement-claimant', binding.target, binding.clearance]);
+    assert.equal(replacement.epoch, 2);
+    assert.equal((await worker.query(authorize, [account, idea, interruptedJob, ...args.slice(3)])).rows[0].accepted, false);
   } finally {
     await worker.end();
   }
@@ -1036,7 +1076,27 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
       conversationId: first, triggerMessageId: messageId };
     const automaticJob = await admit(principal, idea, 'automatic-first', automatic);
     assert.equal(automaticJob.status, 'QUEUED');
-    await settings.consent(principal, first, '"v' + on.version + '"', false);
+    const consentLock = await consentPool.connect();
+    let optOut, racedAdmission;
+    try {
+      await consentLock.query('BEGIN');
+      await consentLock.query('SELECT id FROM public."UserAccount" WHERE id=$1 FOR UPDATE', [principal.localUserId]);
+      const waiting = async role => (await fixture.query(`SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+        WHERE usename=$1 AND cardinality(pg_blocking_pids(pid))>0) AS waiting`, [role])).rows[0].waiting;
+      optOut = settings.consent(principal, first, '"v' + on.version + '"', false);
+      void optOut.catch(() => {});
+      await until(() => waiting('fl_p8_conversations'));
+      racedAdmission = assert.rejects(admit(principal, idea, 'automatic-races-off', automatic),
+        { code: 'AUTOMATIC_RESEARCH_UNAVAILABLE' });
+      void racedAdmission.catch(() => {});
+      await until(() => waiting('fl_research_admission'));
+      await consentLock.query('COMMIT');
+      await Promise.all([optOut, racedAdmission]);
+    } finally {
+      await consentLock.query('ROLLBACK');
+      consentLock.release();
+      await Promise.allSettled([optOut, racedAdmission]);
+    }
     assert.deepEqual(await admit(principal, idea, 'automatic-first', automatic), automaticJob);
     await assert.rejects(admit(principal, idea, 'automatic-after-off', automatic), { code: 'AUTOMATIC_RESEARCH_UNAVAILABLE' });
     const attempts = Array.from({ length: researchProfile.dailyLimit - 1 }, (_, i) => admit(principal, idea, 'capacity-' + i,
@@ -1057,6 +1117,17 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
     await assert.rejects(reads.job(principal, randomUUID()), { code: 'RESOURCE_NOT_FOUND' });
     assert.deepEqual(await reads.listEvidence(principal, idea, {}), { items: [], page: { hasMore: false, nextCursor: null } });
     await assert.rejects(pool.query('SELECT * FROM public."ResearchProviderInvocation"'), { code: '42501' });
+    const { rows: [delivery] } = await fixture.query('SELECT id FROM public."OutboxEvent" WHERE "aggregateId"=$1', [accepted.id]);
+    const dispatchPool = new Pool({ host: '127.0.0.1', port: 55439, database, user: 'fl_research_dispatch',
+      password: credentials.researchDispatch, connectionTimeoutMillis: 1000, statement_timeout: 5000 });
+    try {
+      // A committed publication with no retained BullMQ entry must be found by reconciliation.
+      await assert.rejects(dispatchPool.query(`UPDATE public."OutboxEvent" SET status='FAILED' WHERE false`), { code: '42501' });
+      const outbox = outboxRepository(dispatchPool, [delivery.id], 'research');
+      const { events } = await outbox.claim();
+      assert.equal(events.length, 1);
+      assert.equal(await outbox.acknowledge(events[0]), true);
+    } finally { await dispatchPool.end(); }
     const runtime = await startLocalResearch({ FL_RESEARCH_WORKER_PASSWORD: credentials.researchWorker,
       FL_RESEARCH_DISPATCH_PASSWORD: credentials.researchDispatch }, trusted.ledger, redisUrl, prefix,
     principal.localUserId, outcome => console.log(JSON.stringify({ event: outcome })), trusted.decision);
@@ -1066,6 +1137,9 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
         return job.status !== 'QUEUED' && job.status !== 'RUNNING' ? job : undefined;
       });
       assert.equal(finished.status, 'SUCCEEDED');
+      const { rows: [redelivered] } = await fixture.query('SELECT "dispatchAttempts" FROM public."OutboxEvent" WHERE id=$1',
+        [delivery.id]);
+      assert.equal(redelivered.dispatchAttempts, 2);
       const finishedAutomatic = await until(async () => {
         const job = await reads.job(principal, automaticJob.id);
         return job.status !== 'QUEUED' && job.status !== 'RUNNING' ? job : undefined;
@@ -1113,6 +1187,8 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
       assert.equal(jobs.items.length, 1);
       assert.equal(jobs.items[0].status, 'SUCCEEDED');
       assert.equal((await browserReads.listEvidence(browserPrincipal, browserIdea, {})).items.length, 1);
+      await assert.rejects(browserReads.job(principal, jobs.items[0].id), { code: 'RESOURCE_NOT_FOUND' });
+      await assert.rejects(browserReads.listEvidence(principal, browserIdea, {}), { code: 'RESOURCE_NOT_FOUND' });
     } finally {
       await new Promise(resolve => server.close(resolve));
       await browserRuntime.close();
