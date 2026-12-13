@@ -34,6 +34,8 @@ import { createResearchAdmission } from '../apps/api/dist/research/admission.js'
 import { createResearchReads } from '../apps/api/dist/research/reads.js';
 import { researchProfile } from '../apps/api/dist/research/contracts.js';
 import { startLocalResearch } from '../apps/generation/local-research-runtime.mjs';
+import { researchRoutes } from '../apps/api/dist/research/routes.js';
+import { attachRequestContext } from '../apps/api/dist/security/request-context.js';
 import { localConversationRoutes } from '../apps/api/dist/workspace/routes.js';
 import { suppressionScopeKey } from '../apps/api/dist/security/suppression-authority.js';
 import { dispatcher } from '../apps/dispatcher/dist/dispatch.js';
@@ -131,7 +133,7 @@ async function unusedPort() {
   return port;
 }
 
-async function browserJourney({ account, idea, url, token, allowed, delivered, setFake, verifyUsage, memoryReviewCase }) {
+async function browserJourney({ account, idea, url, token, allowed, delivered, setFake, verifyUsage, memoryReviewCase, researchCase }) {
   const temp = await realpath(tmpdir());
   const root = await mkdtemp(join(temp, 'fl-m05-browser-'));
   const children = [];
@@ -158,6 +160,11 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
     }
     const source = await readFile('tests/fixtures/m05-workspace-browser.tsx', 'utf8');
     await writeFile(join(web, 'app', 'app', 'layout.tsx'), source.replace('__M05_FIXTURE_ACCOUNT__', account));
+    if (researchCase) await writeFile(join(web, 'features', 'workspace', 'endpoints.ts'), `
+      export function workspaceEndpoints() {
+        const origin = typeof window === 'undefined' ? 'http://127.0.0.1' : window.location.origin;
+        return { origin, api: origin + '/__m05/api' };
+      }`);
     const next = require.resolve('next/dist/bin/next');
     const nextPort = await unusedPort(), edgePort = await unusedPort();
     await promisify(execFile)(process.execPath, [next, 'build', '--webpack'], {
@@ -165,7 +172,9 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
     });
     child(process.execPath, [next, 'start', '--hostname', '127.0.0.1', '--port', String(nextPort)], web);
     let loseSubmission = true, pauseStatus = false, archived = false, deny = false, dispatchFailure;
-    let nextGeneration, first = memoryReviewCase?.conversation;
+    let nextGeneration, first = memoryReviewCase?.conversation ?? researchCase?.conversation;
+    let loseResearch = Boolean(researchCase), competeWithConsent = Boolean(researchCase);
+    const researchKeys = [];
     let memoryListReads = 0;
     let browserMemoryId;
     const browserCorrection = 'Confirmed through browser correction';
@@ -240,8 +249,13 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
         const memoryChange = browserMemoryId && method === 'PATCH' && path === '/memory/' + browserMemoryId;
         const memoryDecision = memoryReviewCase && method === 'POST' &&
           path === '/memory-proposals/' + memoryReviewCase.proposal + '/accept';
+        const researchSubmit = researchCase && method === 'POST' && path === ideaPath + '/research-jobs';
+        const researchRead = researchCase && method === 'GET' &&
+          [ideaPath + '/research-jobs', ideaPath + '/evidence'].includes(path);
+        const consent = researchCase && method === 'PATCH' && path === conversationPath;
         if (!(workspaceRead || create || generationRead || cancellation || (messages && ['GET', 'POST'].includes(method)) ||
-          (correlation && method === 'GET') || regeneration || memoryList || memoryDecision || approvedMemories || memoryHistory || memoryChange) ||
+          (correlation && method === 'GET') || regeneration || memoryList || memoryDecision || approvedMemories || memoryHistory ||
+          memoryChange || researchSubmit || researchRead || consent) ||
           [...target.searchParams.keys()].some(key => !messages || method !== 'GET' || key !== 'cursor')) return json(res, 404, {});
         if (deny) return json(res, 404, { error: { code: 'NOT_FOUND' } });
         if (memoryList) memoryListReads++;
@@ -271,13 +285,31 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
           assert.equal(competing.status, 200);
           await competing.body?.cancel();
         }
+        if (consent && competeWithConsent) {
+          competeWithConsent = false;
+          const competing = await fetch(url + path, { method: 'PATCH', headers: { Authorization: 'Bearer ' + token,
+            'If-Match': req.headers['if-match'], 'Content-Type': 'application/json' },
+          body: JSON.stringify({ proactiveResearch: true }), redirect: 'error' });
+          assert.equal(competing.status, 200);
+          await competing.body?.cancel();
+        }
         const reply = await fetch(url + path + target.search, { method,
           headers: { Authorization: 'Bearer ' + token,
             ...(req.headers['idempotency-key'] && { 'Idempotency-Key': req.headers['idempotency-key'] }),
-            ...((memoryDecision || memoryChange) && { 'If-Match': req.headers['if-match'] }),
+            ...((memoryDecision || memoryChange || consent) && { 'If-Match': req.headers['if-match'] }),
             ...(length && { 'Content-Type': 'application/json' }) },
           body: length ? Buffer.concat(chunks) : undefined, redirect: 'error' });
         const data = await reply.json();
+        if (researchCase && method === 'GET' && path === conversationPath && reply.status === 200) {
+          return json(res, 200, { ...data, canResearch: true, canUpdateResearchConsent: true });
+        }
+        if (researchSubmit) {
+          researchKeys.push(req.headers['idempotency-key']);
+          if (loseResearch && reply.status === 202) {
+            loseResearch = false;
+            return json(res, 503, { error: { code: 'FIXTURE_LOST_ACKNOWLEDGEMENT' } });
+          }
+        }
         if (memoryDecision && reply.status === 200) browserMemoryId = data.id;
         if (memoryChange && memoryBody === '{"status":"REMOVED"}' && reply.status === 200) {
           return json(res, 503, { error: { code: 'DEPENDENCY_UNAVAILABLE' } });
@@ -307,9 +339,10 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
     const port = await loopback(proxy);
     const origin = 'http://127.0.0.1:' + port;
     await until(async () => (await fetch('http://127.0.0.1:' + nextPort).catch(() => null))?.ok);
-    const executable = memoryReviewCase ? (await import('playwright')).chromium.executablePath() : edge;
+    const chromium = Boolean(memoryReviewCase || researchCase);
+    const executable = chromium ? (await import('playwright')).chromium.executablePath() : edge;
     child(executable, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
-      ...(memoryReviewCase ? ['--no-sandbox'] : []),
+      ...(chromium ? ['--no-sandbox'] : []),
       '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=' + edgePort,
       '--user-data-dir=' + join(root, 'profile'), 'about:blank']);
     const endpoint = await until(async () => {
@@ -361,6 +394,35 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
     await cdp('Page.bringToFront');
     await cdp('Emulation.setFocusEmulationEnabled', { enabled: true });
     await cdp('Emulation.setDeviceMetricsOverride', { width: 375, height: 720, deviceScaleFactor: 1, mobile: true });
+    if (researchCase) {
+      await cdp('Page.navigate', { url: origin + '/app/ideas/' + idea + '/conversations/' + first });
+      await text('Proactive research Off');
+      await press('Turn proactive research on');
+      await text('Consent changed.');
+      await press('Check current setting');
+      await text('Proactive research On');
+      await press('Turn proactive research off');
+      await text('Proactive research Off');
+      await evaluate(`(() => {
+        const field = document.querySelector('#research-question');
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, 'Browser synthetic research');
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      await press('Request research');
+      await text('Acceptance could not be confirmed');
+      await press('Retry same request');
+      await text('Research request accepted.');
+      await text('Synthetic test finding');
+      assert.equal(researchKeys.length, 2);
+      assert.ok(researchKeys[0] && researchKeys[0] === researchKeys[1]);
+      const documentStart = await evaluate('performance.timeOrigin');
+      await cdp('Page.reload');
+      await browserWait(async () => (await evaluate('performance.timeOrigin')) !== documentStart, 'research page reload');
+      await text('Proactive research Off');
+      await text('Browser synthetic research');
+      await text('Synthetic test finding');
+      return;
+    }
     if (memoryReviewCase) {
       const buttonExists = name => evaluate('[...document.querySelectorAll("button")].some(b=>b.textContent.trim()===' +
         JSON.stringify(name) + ')');
@@ -625,6 +687,34 @@ async function verifyResearchInvocationBoundary(admin, password, account, idea) 
       FROM public."ResearchJob" j JOIN public."UsageLedger" u ON u."reservationId"=j.id
       JOIN public."EvidenceRecord" e ON e."researchJobId"=j.id WHERE j.id=$1`, [job]);
     assert.deepEqual(published, { status: 'SUCCEEDED', reservationState: 'SETTLED', origin: 'SYNTHETIC', trust: 'UNASSESSED' });
+    for (const [state, reservation, errorCode] of [
+      ['unused', 'RELEASED', 'EXECUTION_EXHAUSTED'],
+      ['uncertain', 'RESERVED', 'PROVIDER_OUTCOME_UNKNOWN'],
+      ['measured', 'SETTLED', 'PUBLICATION_UNAVAILABLE']
+    ]) {
+      const expiredJob = randomUUID();
+      await admin.query(`INSERT INTO public."ResearchJob"
+        (id,"ideaId",query,"dedupeKey",budget,status,"leaseEpoch","leaseClaimant","leaseUntil","deadlineAt")
+        VALUES ($1,$2,'Synthetic recovery',$3,'{"profile":"synthetic-search-v1"}','RUNNING',1,
+          'fixture-claimant',clock_timestamp()+interval '30 seconds',clock_timestamp()+interval '30 seconds')`,
+      [expiredJob, idea, state]);
+      await admin.query(`INSERT INTO public."UsageLedger"
+        (id,"accountId","operationType",provider,"reservationId","reservedUnits","measuredUnits",unit,"reconciliationKey")
+        VALUES ($1,$2,'RESEARCH','synthetic-search-v1',$3,1,0,'SEARCH',$4)`,
+      [randomUUID(), account, expiredJob, 'research-v1:' + expiredJob]);
+      const expiredArgs = [account, idea, expiredJob, ...args.slice(3)];
+      if (state !== 'unused') assert.equal((await worker.query(authorize, expiredArgs)).rows[0].accepted, true);
+      if (state === 'measured') assert.equal((await worker.query(observe, [...expiredArgs, 1])).rows[0].accepted, true);
+      await admin.query(`UPDATE public."ResearchJob" SET "leaseUntil"=clock_timestamp()-interval '1 second',
+        "deadlineAt"=clock_timestamp()-interval '1 second' WHERE id=$1`, [expiredJob]);
+      const recover = 'SELECT m07_research.recover_job($1,$2,$3) AS recovered';
+      assert.equal((await worker.query(recover, [account, expiredJob, binding.target])).rows[0].recovered, true);
+      assert.equal((await worker.query(recover, [account, expiredJob, binding.target])).rows[0].recovered, false);
+      assert.equal((await worker.query(authorize, expiredArgs)).rows[0].accepted, false);
+      const { rows: [recovered] } = await admin.query(`SELECT j.status,j."errorCode",u."reservationState"
+        FROM public."ResearchJob" j JOIN public."UsageLedger" u ON u."reservationId"=j.id WHERE j.id=$1`, [expiredJob]);
+      assert.deepEqual(recovered, { status: 'FAILED', errorCode, reservationState: reservation });
+    }
   } finally {
     await worker.end();
   }
@@ -987,6 +1077,46 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
       assert.deepEqual((await fixture.query(`SELECT "reservationState","measuredUnits"::int FROM "UsageLedger"
         WHERE "reservationId"=$1`, [accepted.id])).rows, [{ reservationState: 'SETTLED', measuredUnits: 1 }]);
     } finally { await runtime.close(); }
+    const browserAccount = randomUUID(), browserIdea = randomUUID(), browserConversation = randomUUID();
+    const browserSubject = 'fixture-' + browserAccount;
+    const browserDigest = createHash('sha256').update(browserSubject).digest('hex');
+    const browserPrincipal = { ...principal, localUserId: browserAccount, clerkSubject: browserSubject,
+      subjectKeys: [{ version: 1, digest: browserDigest }] };
+    await fixture.query('INSERT INTO "UserAccount" (id,"clerkSubject","clerkInstanceId","subjectKey","updatedAt") VALUES ($1,$2,$3,$4,now())',
+      [browserAccount, browserSubject, principal.clerkInstanceId, browserDigest]);
+    await fixture.query('INSERT INTO "Idea" (id,"ownerId",title,"updatedAt") VALUES ($1,$2,$3,now())',
+      [browserIdea, browserAccount, 'Synthetic research browser workspace']);
+    await fixture.query('INSERT INTO "Conversation" (id,"ideaId","updatedAt") VALUES ($1,$2,now())', [browserConversation, browserIdea]);
+    const verifyBrowserAdmission = () => trusted.decision('founders-lens:local-research:admit', pool)();
+    const verifyBrowserConsent = async () =>
+      (await trusted.decision('founders-lens:local-workspace:update-research-consent', consentPool)()).expiresAt;
+    const browserAdmit = createResearchAdmission(client, trusted.ledger.authority, verifyBrowserAdmission, true);
+    const browserReads = createResearchReads(client, trusted.ledger.authority, randomBytes(32), verifyBrowserAdmission);
+    const browserSettings = localConversationOperations(consentClient, trusted.ledger.authority, randomBytes(32), {
+      read: verifyBrowserConsent, consent: { target: binding.primaryTarget, verify: verifyBrowserConsent }
+    });
+    const browserRuntime = await startLocalResearch({ FL_RESEARCH_WORKER_PASSWORD: credentials.researchWorker,
+      FL_RESEARCH_DISPATCH_PASSWORD: credentials.researchDispatch }, trusted.ledger, redisUrl, prefix, browserAccount,
+    outcome => console.log(JSON.stringify({ event: outcome })), (purpose, connection) => () => trusted.decision(purpose, connection)());
+    const app = express();
+    const token = secret();
+    const authenticate = async request => request.get('Authorization') === 'Bearer ' + token ? browserPrincipal : null;
+    app.use(attachRequestContext);
+    app.use('/api/v1', researchRoutes(browserAdmit, browserReads, authenticate));
+    app.use('/api/v1', localConversationRoutes(browserSettings, authenticate));
+    const server = createServer(app);
+    try {
+      const port = await loopback(server);
+      await browserJourney({ account: browserAccount, idea: browserIdea, url: 'http://127.0.0.1:' + port + '/api/v1',
+        token, allowed: new Set(), researchCase: { conversation: browserConversation } });
+      const jobs = await browserReads.listJobs(browserPrincipal, browserIdea, {});
+      assert.equal(jobs.items.length, 1);
+      assert.equal(jobs.items[0].status, 'SUCCEEDED');
+      assert.equal((await browserReads.listEvidence(browserPrincipal, browserIdea, {})).items.length, 1);
+    } finally {
+      await new Promise(resolve => server.close(resolve));
+      await browserRuntime.close();
+    }
   } finally {
     await client.$disconnect();
     await pool.end();

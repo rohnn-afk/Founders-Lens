@@ -6,6 +6,7 @@ import type { ReactNode } from 'react';
 import type { Generation, GenerationReply, MessageApi, Reply, WorkspaceApi } from '../../features/workspace/contracts';
 import { WorkspaceProvider } from '../../features/workspace/workspace-provider';
 import { waitForTerminalEvent } from '../../features/workspace/generation-events';
+import { createLocalConversationApi } from '../../features/workspace/local-conversation-api';
 
 const account = '__M05_FIXTURE_ACCOUNT__';
 const snapshot = { localAccountId: account };
@@ -45,7 +46,10 @@ async function generation(path: string, signal: AbortSignal, method?: string, ke
   return { status, retryAfterMs, error: 'error' in data ? data.error : undefined } as GenerationReply;
 }
 
+const researchApi = createLocalConversationApi(async () => 'synthetic-workspace-session').api;
 const workspace: WorkspaceApi = {
+  ...(researchApi.research && { research: researchApi.research }),
+  ...(researchApi.updateResearchConsent && { updateResearchConsent: researchApi.updateResearchConsent }),
   ideas: (_cursor, signal) => read('/ideas', signal),
   idea: (idea, signal) => read('/ideas/' + idea, signal),
   conversations: (idea, _cursor, signal) => read('/ideas/' + idea + '/conversations', signal),
