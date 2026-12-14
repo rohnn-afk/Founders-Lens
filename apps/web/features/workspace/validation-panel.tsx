@@ -1,0 +1,230 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import type { Assumption, EvidenceLink, EvidenceRelationship, Experiment, ExperimentDraft, Reply, ResearchEvidence } from './contracts';
+import { useWorkspace } from './workspace-provider';
+import styles from './workspace.module.css';
+
+type Intent = { key: string; draft: ExperimentDraft };
+type View = { assumptions: Assumption[]; experiments: Experiment[]; evidence: ResearchEvidence[]; links: EvidenceLink[] };
+type Edit = { id: string; version: number; title: string; hypothesis: string; method: string };
+const relationships: readonly EvidenceRelationship[] = ['SUPPORTS', 'CHALLENGES', 'INCONCLUSIVE'];
+
+export function ValidationPanel({ ideaId }: { ideaId: string }) {
+  const { api, scope, reads, invalidateSession } = useWorkspace();
+  const validation = api.validation;
+  const research = api.research;
+  const [view, setView] = useState<View>();
+  const [selected, setSelected] = useState('');
+  const [evidenceId, setEvidenceId] = useState('');
+  const [relationship, setRelationship] = useState<EvidenceRelationship>('SUPPORTS');
+  const [statement, setStatement] = useState('');
+  const [assumptionEdit, setAssumptionEdit] = useState<Pick<Assumption, 'id' | 'statement' | 'version'>>();
+  const [draft, setDraft] = useState<ExperimentDraft>({ title: '', hypothesis: '', method: '', successCriteria: '' });
+  const [intent, setIntent] = useState<Intent>();
+  const [edit, setEdit] = useState<Edit>();
+  const [busy, setBusy] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const [notice, setNotice] = useState('');
+  const [unavailable, setUnavailable] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
+
+  useEffect(() => {
+    if (!validation || !research) return;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, scope.signal]);
+    const links = selected ? validation.links(selected, null, signal)
+      : Promise.resolve({ status: 200 as const, data: { items: [] as EvidenceLink[] } });
+    void Promise.all([
+      validation.assumptions(ideaId, null, signal), validation.experiments(ideaId, null, signal),
+      research.evidence(ideaId, null, signal), links
+    ]).then(([assumptions, experiments, evidence, linked]) => {
+      if (signal.aborted || !reads.isCurrent(scope)) return;
+      const denied = [assumptions.status, experiments.status, evidence.status, linked.status].find(status => status === 401 || status === 403);
+      if (denied) { invalidateSession(denied === 401 ? 'signed-out' : 'blocked'); return; }
+      if (assumptions.status !== 200 || experiments.status !== 200 || evidence.status !== 200 || linked.status !== 200) {
+        throw new Error('Validation data unavailable');
+      }
+      setView({ assumptions: assumptions.data.items, experiments: experiments.data.items,
+        evidence: evidence.data.items, links: linked.data.items });
+      setUnavailable(false);
+    }).catch(() => {
+      if (!signal.aborted && reads.isCurrent(scope)) { setView(undefined); setUnavailable(true); }
+    });
+    return () => controller.abort();
+  }, [validation, research, ideaId, reads, scope, selected, revision, invalidateSession]);
+
+  async function mutate<T>(run: (signal: AbortSignal) => Promise<Reply<T>>, saved: (data: T) => void,
+    rejected?: (status: number) => void) {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    const signal = AbortSignal.any([controller.signal, scope.signal]);
+    setBusy(true);
+    setNotice('');
+    try {
+      const reply = await run(signal);
+      if (signal.aborted || !reads.isCurrent(scope)) return;
+      if (reply.status === 200 || reply.status === 201) {
+        saved(reply.data);
+        setNotice('Saved.');
+      } else if (reply.status === 401 || reply.status === 403) {
+        invalidateSession(reply.status === 401 ? 'signed-out' : 'blocked');
+      } else {
+        rejected?.(reply.status);
+        setNotice(reply.status === 412 ? 'This item changed. Review the saved version before trying again.'
+          : reply.status >= 500 ? 'The result could not be confirmed. Check saved records before retrying.'
+          : 'The request was rejected. Review the current record and try again.');
+      }
+      setRevision(value => value + 1);
+    } catch {
+      if (!signal.aborted && reads.isCurrent(scope)) {
+        setNotice('The result could not be confirmed. Check saved records before retrying.');
+        setRevision(value => value + 1);
+      }
+    } finally {
+      request.current = null;
+      if (!signal.aborted && reads.isCurrent(scope)) setBusy(false);
+    }
+  }
+
+  if (!validation || !research) return null;
+  const association = view?.assumptions.find(item => item.id === selected);
+  const evidence = new Map(view?.evidence.map(item => [item.id, item]));
+  const create = () => {
+    const current = intent ?? { key: crypto.randomUUID(), draft: { title: draft.title, hypothesis: draft.hypothesis,
+      method: draft.method, ...(draft.assumptionId && { assumptionId: draft.assumptionId }),
+      ...(draft.successCriteria && { successCriteria: draft.successCriteria }) } };
+    setIntent(current);
+    void mutate(signal => validation.createExperiment(ideaId, current.draft, current.key, signal), () => {
+      setIntent(undefined);
+      setDraft({ title: '', hypothesis: '', method: '', successCriteria: '' });
+    }, status => { if (status < 500) setIntent(undefined); });
+  };
+
+  return <section aria-label="Business validation">
+    <h2>Business validation</h2>
+    {notice && <p role="status">{notice}</p>}
+    {unavailable ? <p role="alert">Saved validation records are unavailable.</p>
+      : !view && <p role="status">Loading validation records…</p>}
+    <button type="button" disabled={busy} onClick={() => setRevision(value => value + 1)}>Refresh validation records</button>
+    {view && <>
+      <h3>Assumptions</h3>
+      <form className={styles['composer']} onSubmit={event => {
+        event.preventDefault();
+        void mutate(signal => validation.createAssumption(ideaId, statement, signal), value => {
+          setStatement(''); setSelected(value.id);
+        });
+      }}>
+        <label htmlFor="validation-assumption">Assumption</label>
+        <textarea id="validation-assumption" required maxLength={5000} value={statement} onChange={event => setStatement(event.target.value)} />
+        <button disabled={busy || !statement.trim()}>Save proposed assumption</button>
+      </form>
+      {!view.assumptions.length && <p>No assumptions recorded.</p>}
+      <ul>{view.assumptions.map(item => <li key={item.id}>
+        <strong>{item.statement}</strong> · {item.status}
+        <button type="button" disabled={busy} onClick={() => setSelected(item.id)}>Review evidence</button>
+        {['PROPOSED', 'ACTIVE', 'REVISED'].includes(item.status) && <button type="button" disabled={busy}
+          onClick={() => setAssumptionEdit(item)}>Edit assumption</button>}
+        {(item.status === 'PROPOSED' ? ['ACTIVE', 'DISMISSED'] : item.status === 'ACTIVE' ? ['REVISED', 'ARCHIVED']
+          : item.status === 'REVISED' ? ['ARCHIVED'] : []).map(status =>
+          <button key={status} type="button" disabled={busy} onClick={() => void mutate(
+            signal => validation.patchAssumption(ideaId, item.id, item.version, { status }, signal), () => {})}>
+            {{ ACTIVE: 'Activate assumption', DISMISSED: 'Dismiss assumption', REVISED: 'Mark revised', ARCHIVED: 'Archive assumption' }[status]}
+          </button>)}
+      </li>)}</ul>
+      {assumptionEdit && <form onSubmit={event => {
+        event.preventDefault();
+        void mutate(signal => validation.patchAssumption(ideaId, assumptionEdit.id, assumptionEdit.version,
+          { statement: assumptionEdit.statement }, signal), () => setAssumptionEdit(undefined),
+        status => { if (status === 412) setAssumptionEdit(undefined); });
+      }}>
+        <label>Revised assumption <textarea required maxLength={5000} value={assumptionEdit.statement}
+          onChange={event => setAssumptionEdit({ ...assumptionEdit, statement: event.target.value })} /></label>
+        <button disabled={busy}>Save assumption edit</button>
+        <button type="button" onClick={() => setAssumptionEdit(undefined)}>Discard edit</button>
+      </form>}
+      {association && <section aria-label="Assumption evidence">
+        <h3>Evidence for {association.statement}</h3>
+        <form onSubmit={event => {
+          event.preventDefault();
+          void mutate(signal => validation.attach(association.id, evidenceId, relationship, signal), () => setEvidenceId(''));
+        }}>
+          <label>Evidence <select required value={evidenceId} onChange={event => setEvidenceId(event.target.value)}>
+            <option value="">Select evidence</option>
+            {view.evidence.map(item => <option key={item.id} value={item.id}>
+              {item.origin === 'SYNTHETIC' ? 'Synthetic test finding · ' : ''}{item.finding}
+            </option>)}
+          </select></label>
+          <label>Relationship <select value={relationship} onChange={event => {
+            const next = relationships.find(value => value === event.target.value);
+            if (next) setRelationship(next);
+          }}>{relationships.map(value => <option key={value}>{value}</option>)}</select></label>
+          <button disabled={busy || !evidenceId}>Associate evidence</button>
+        </form>
+        {!view.links.some(item => item.assumptionId === association.id) && <p>No evidence associations recorded.</p>}
+        <ul>{view.links.filter(item => item.assumptionId === association.id).map(item => {
+          const record = evidence.get(item.evidenceId);
+          return <li key={item.evidenceId}>
+            {record?.origin === 'SYNTHETIC' && <strong>Synthetic test finding · </strong>}
+            {item.relationship} · {record?.finding ?? 'Evidence details unavailable'}
+            <button type="button" disabled={busy} onClick={() => void mutate(
+              signal => validation.detach(association.id, item.evidenceId, signal), () => {})}>Remove association</button>
+          </li>;
+        })}</ul>
+      </section>}
+      <h3>Experiments</h3>
+      <form className={styles['composer']} onSubmit={event => { event.preventDefault(); create(); }}>
+        <label>Assumption for this experiment <select disabled={Boolean(intent)} value={draft.assumptionId ?? ''}
+          onChange={event => setDraft({ ...draft, assumptionId: event.target.value })}>
+          <option value="">No assumption selected</option>
+          {view.assumptions.map(item => <option key={item.id} value={item.id}>{item.statement}</option>)}
+        </select></label>
+        <label>Experiment title <input required maxLength={200} value={draft.title} readOnly={Boolean(intent)}
+          onChange={event => setDraft({ ...draft, title: event.target.value })} /></label>
+        <label>Hypothesis <textarea required maxLength={5000} value={draft.hypothesis} readOnly={Boolean(intent)}
+          onChange={event => setDraft({ ...draft, hypothesis: event.target.value })} /></label>
+        <label>Method <textarea required maxLength={5000} value={draft.method} readOnly={Boolean(intent)}
+          onChange={event => setDraft({ ...draft, method: event.target.value })} /></label>
+        <label>Success criteria (optional) <textarea maxLength={2000} value={draft.successCriteria ?? ''} readOnly={Boolean(intent)}
+          onChange={event => setDraft({ ...draft, successCriteria: event.target.value })} /></label>
+        <button disabled={busy || !draft.title.trim() || !draft.hypothesis.trim() || !draft.method.trim()}>
+          {intent ? 'Retry same experiment request' : 'Save suggested experiment'}</button>
+      </form>
+      {!view.experiments.length && <p>No experiments saved.</p>}
+      {view.experiments.map(item => <article key={item.id}>
+        <h4>{item.title ?? 'Title not recorded'}</h4>
+        <p>{item.status}</p>
+        <p>Hypothesis {item.hypothesis}</p>
+        <p>Method {item.method ?? 'Unknown'}</p>
+        <p>Success criteria {item.successCriteria ?? 'Unknown'}</p>
+        {item.assumptionId && <p>Assumption {view.assumptions.find(a => a.id === item.assumptionId)?.statement ?? 'Details unavailable'}</p>}
+        {item.status !== 'COMPLETED' && item.status !== 'CANCELLED' && <>
+          <button type="button" disabled={busy} onClick={() => setEdit({ id: item.id, version: item.version,
+            title: item.title ?? '', method: item.method ?? '', hypothesis: item.hypothesis })}>Edit experiment</button>
+          {(item.status === 'SUGGESTED' ? ['PLANNED', 'CANCELLED']
+            : item.status === 'PLANNED' ? ['IN_PROGRESS', 'CANCELLED'] : ['CANCELLED']).map(status =>
+            <button key={status} type="button" disabled={busy} onClick={() => void mutate(
+              signal => validation.patchExperiment(ideaId, item.id, item.version, { status }, signal), () => {})}>
+              {status === 'PLANNED' ? 'Confirm experiment' : status === 'IN_PROGRESS' ? 'Start experiment' : 'Cancel experiment'}
+            </button>)}
+        </>}
+      </article>)}
+      {edit && <form className={styles['composer']} onSubmit={event => {
+        event.preventDefault();
+        const { id, version, title, hypothesis, method } = edit;
+        void mutate(signal => validation.patchExperiment(ideaId, id, version, { title, hypothesis, method }, signal),
+          () => setEdit(undefined), status => { if (status === 412) setEdit(undefined); });
+      }}>
+        <label>Edited title <input required value={edit.title} maxLength={200} onChange={event => setEdit({ ...edit, title: event.target.value })} /></label>
+        <label>Edited hypothesis <textarea required value={edit.hypothesis} maxLength={5000}
+          onChange={event => setEdit({ ...edit, hypothesis: event.target.value })} /></label>
+        <label>Edited method <textarea required value={edit.method} maxLength={5000}
+          onChange={event => setEdit({ ...edit, method: event.target.value })} /></label>
+        <button disabled={busy}>Save experiment edits</button>
+        <button type="button" onClick={() => setEdit(undefined)}>Discard experiment edits</button>
+      </form>}
+    </>}
+  </section>;
+}

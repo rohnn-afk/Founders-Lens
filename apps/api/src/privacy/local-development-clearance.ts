@@ -13,6 +13,7 @@ const purposeRole: Partial<Record<RuntimeRecoveryDecision['purpose'], string>> =
   'founders-lens:local-research:dispatch': 'fl_research_dispatch',
   'founders-lens:local-research:execute': 'fl_research_worker',
   'founders-lens:local-research:recover': 'fl_research_worker',
+  'founders-lens:local-workspace:validation': 'fl_validation',
   'founders-lens:local-workspace:read-only': 'fl_p6_workspace',
   'founders-lens:local-workspace:create-idea': 'fl_p7_idea_create',
   'founders-lens:local-workspace:edit-idea': 'fl_idea_edit',

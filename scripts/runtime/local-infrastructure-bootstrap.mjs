@@ -39,7 +39,7 @@ const roles = {
   fl_p9_worker: 'FL_P9_WORKER_PASSWORD'
 };
 if (offline) Object.assign(roles, { fl_p7_idea_create: 'FL_P7_IDEA_CREATE_PASSWORD', fl_idea_edit: 'FL_IDEA_EDIT_PASSWORD' });
-if (dev) Object.assign(roles, { fl_memory_review: 'FL_MEMORY_REVIEW_PASSWORD',
+if (dev) Object.assign(roles, { fl_memory_review: 'FL_MEMORY_REVIEW_PASSWORD', fl_validation: 'FL_VALIDATION_PASSWORD',
   fl_research_admission: 'FL_RESEARCH_ADMISSION_PASSWORD', fl_research_worker: 'FL_RESEARCH_WORKER_PASSWORD',
   fl_research_dispatch: 'FL_RESEARCH_DISPATCH_PASSWORD' });
 const fresh = () => randomBytes(32).toString('hex');
@@ -175,6 +175,8 @@ try {
   await primary.query(`GRANT CONNECT ON DATABASE ${target.database} TO fl_p9_submit, fl_p9_dispatch, fl_p9_worker, fl_p9_context_verifier`);
   await primary.query(await readFile('scripts/database/local-generation-grants.sql', 'utf8'));
   if (dev) {
+    await primary.query(`GRANT CONNECT ON DATABASE ${target.database} TO fl_validation`);
+    await primary.query(await readFile('scripts/database/local-validation-grants.sql', 'utf8'));
     await primary.query(await readFile('scripts/database/local-memory-review-grants.sql', 'utf8'));
     await primary.query(await readFile('scripts/database/local-research-consent-grants.sql', 'utf8'));
     await primary.query(`GRANT CONNECT ON DATABASE ${target.database} TO fl_research_admission,fl_research_worker,fl_research_dispatch`);
@@ -209,7 +211,8 @@ try {
     FL_LOCAL_PRIMARY_DATABASE: target.database, FL_P6_WORKSPACE_PASSWORD: env.FL_P6_WORKSPACE_PASSWORD, FL_P6_SUBJECT_KEY_V1: env.FL_P6_SUBJECT_KEY_V1,
     FL_SUPPRESSION_READER_PASSWORD: env.FL_SUPPRESSION_READER_PASSWORD, FL_P8_CONVERSATIONS_PASSWORD: env.FL_P8_CONVERSATIONS_PASSWORD,
     FL_P9_SUBMIT_PASSWORD: env.FL_P9_SUBMIT_PASSWORD,
-    ...(dev && { FL_MEMORY_REVIEW_PASSWORD: env.FL_MEMORY_REVIEW_PASSWORD, FL_RESEARCH_ADMISSION_PASSWORD: env.FL_RESEARCH_ADMISSION_PASSWORD }),
+    ...(dev && { FL_MEMORY_REVIEW_PASSWORD: env.FL_MEMORY_REVIEW_PASSWORD, FL_RESEARCH_ADMISSION_PASSWORD: env.FL_RESEARCH_ADMISSION_PASSWORD,
+      FL_VALIDATION_PASSWORD: env.FL_VALIDATION_PASSWORD }),
     ...(offline && { FL_P7_IDEA_CREATE_PASSWORD: env.FL_P7_IDEA_CREATE_PASSWORD, FL_IDEA_EDIT_PASSWORD: env.FL_IDEA_EDIT_PASSWORD }) };
   await save(files[1], { ...api, FL_P6_GENESIS: Buffer.from(JSON.stringify({ record,
     integrity: mac(env.FL_P6_GENESIS_KEY, ['p6-fresh-genesis-v1', record]) })).toString('base64url') });

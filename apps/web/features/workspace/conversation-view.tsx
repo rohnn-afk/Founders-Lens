@@ -12,6 +12,7 @@ import type { RecoveryStorage } from './submission-recovery-storage';
 import { readNotice, useWorkspace, useWorkspaceRead } from './workspace-provider';
 import { MemoryWorkspace } from './memory-management';
 import { ResearchPanel } from './research-panel';
+import { ValidationPanel } from './validation-panel';
 import { Transcript } from './transcript';
 import styles from './workspace.module.css';
 
@@ -45,6 +46,7 @@ export function ConversationView({ ideaId, conversationId }: { ideaId: string; c
     {conversation.canReviewMemory && !archived && !readOnly && <MemoryWorkspace key={conversationId} ideaId={ideaId} />}
     <ConversationMessages ideaId={ideaId} conversationId={conversationId} archived={readOnly || archived} />
     {conversation.canResearch && !archived && !readOnly && <ResearchPanel key={ideaId} ideaId={ideaId} />}
+    {conversation.canValidate && !archived && !readOnly && <ValidationPanel key={ideaId} ideaId={ideaId} />}
   </>;
 }
 

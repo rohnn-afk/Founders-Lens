@@ -36,6 +36,8 @@ import { researchProfile } from '../apps/api/dist/research/contracts.js';
 import { createResearchWorker } from '../apps/worker/dist/research-worker.js';
 import { startLocalResearch } from '../apps/generation/local-research-runtime.mjs';
 import { researchRoutes } from '../apps/api/dist/research/routes.js';
+import { validationRoutes } from '../apps/api/dist/validation/routes.js';
+import { createValidationService } from '../apps/api/dist/validation/service.js';
 import { attachRequestContext } from '../apps/api/dist/security/request-context.js';
 import { localConversationRoutes } from '../apps/api/dist/workspace/routes.js';
 import { suppressionScopeKey } from '../apps/api/dist/security/suppression-authority.js';
@@ -179,7 +181,9 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
     let loseSubmission = true, pauseStatus = false, archived = false, deny = false, dispatchFailure;
     let nextGeneration, first = memoryReviewCase?.conversation ?? researchCase?.conversation;
     let loseResearch = Boolean(researchCase), competeWithConsent = Boolean(researchCase);
+    let loseExperiment = Boolean(researchCase), competeWithExperiment = Boolean(researchCase);
     const researchKeys = [];
+    const experimentKeys = [];
     let memoryListReads = 0;
     let browserMemoryId;
     const browserCorrection = 'Confirmed through browser correction';
@@ -258,10 +262,13 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
         const researchRead = researchCase && method === 'GET' &&
           [ideaPath + '/research-jobs', ideaPath + '/evidence'].includes(path);
         const consent = researchCase && method === 'PATCH' && path === conversationPath;
+        const validation = researchCase && (path === ideaPath + '/assumptions' || path === ideaPath + '/experiments' ||
+          /^\/(?:assumptions|experiments)\/[a-f0-9-]{36}(?:\/evidence-links)?$/.test(path));
         if (!(workspaceRead || create || generationRead || cancellation || (messages && ['GET', 'POST'].includes(method)) ||
           (correlation && method === 'GET') || regeneration || memoryList || memoryDecision || approvedMemories || memoryHistory ||
-          memoryChange || researchSubmit || researchRead || consent) ||
-          [...target.searchParams.keys()].some(key => !messages || method !== 'GET' || key !== 'cursor')) return json(res, 404, {});
+          memoryChange || researchSubmit || researchRead || consent || validation) ||
+          [...target.searchParams.keys()].some(key => !(messages && method === 'GET' && key === 'cursor') &&
+            !(validation && key === 'projectionVersion'))) return json(res, 404, {});
         if (deny) return json(res, 404, { error: { code: 'NOT_FOUND' } });
         if (memoryList) memoryListReads++;
         if (pauseStatus && generationRead) {
@@ -298,20 +305,36 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
           assert.equal(competing.status, 200);
           await competing.body?.cancel();
         }
+        if (validation && method === 'PATCH' && path.startsWith('/experiments/') && competeWithExperiment &&
+          typeof JSON.parse(Buffer.concat(chunks).toString()).title === 'Browser stale label') {
+          competeWithExperiment = false;
+          const competing = await fetch(url + path + target.search, { method: 'PATCH', headers: {
+            Authorization: 'Bearer ' + token, 'If-Match': req.headers['if-match'], 'Content-Type': 'application/json'
+          }, body: JSON.stringify({ title: 'Browser competing label' }), redirect: 'error' });
+          assert.equal(competing.status, 200);
+          await competing.body?.cancel();
+        }
         const reply = await fetch(url + path + target.search, { method,
           headers: { Authorization: 'Bearer ' + token,
             ...(req.headers['idempotency-key'] && { 'Idempotency-Key': req.headers['idempotency-key'] }),
-            ...((memoryDecision || memoryChange || consent) && { 'If-Match': req.headers['if-match'] }),
+            ...((memoryDecision || memoryChange || consent || (validation && method === 'PATCH')) && { 'If-Match': req.headers['if-match'] }),
             ...(length && { 'Content-Type': 'application/json' }) },
           body: length ? Buffer.concat(chunks) : undefined, redirect: 'error' });
         const data = await reply.json();
         if (researchCase && method === 'GET' && path === conversationPath && reply.status === 200) {
-          return json(res, 200, { ...data, canResearch: true, canUpdateResearchConsent: true });
+          return json(res, 200, { ...data, canResearch: true, canUpdateResearchConsent: true, canValidate: true });
         }
         if (researchSubmit) {
           researchKeys.push(req.headers['idempotency-key']);
           if (loseResearch && reply.status === 202) {
             loseResearch = false;
+            return json(res, 503, { error: { code: 'FIXTURE_LOST_ACKNOWLEDGEMENT' } });
+          }
+        }
+        if (validation && method === 'POST' && path === ideaPath + '/experiments') {
+          experimentKeys.push(req.headers['idempotency-key']);
+          if (loseExperiment && reply.status === 201) {
+            loseExperiment = false;
             return json(res, 503, { error: { code: 'FIXTURE_LOST_ACKNOWLEDGEMENT' } });
           }
         }
@@ -426,6 +449,47 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       await text('Proactive research Off');
       await text('Browser synthetic research');
       await text('Synthetic test finding');
+      const fill = (label, value) => evaluate(`(() => {
+        const field = [...document.querySelectorAll('label')].find(el => el.textContent.trim() === ${JSON.stringify(label)})?.control;
+        const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        Object.getOwnPropertyDescriptor(proto, 'value').set.call(field, ${JSON.stringify(value)});
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      await fill('Assumption', 'Browser founder assumption');
+      await press('Save proposed assumption');
+      await text('Evidence for Browser founder assumption');
+      await evaluate(`(() => {
+        const field = [...document.querySelectorAll('select')].find(el => el.options[0]?.textContent === 'Select evidence');
+        field.value = field.options[1].value;
+        field.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
+      await press('Associate evidence');
+      await text('SUPPORTS ·');
+      await fill('Experiment title', 'Browser experiment label');
+      await fill('Hypothesis', 'Browser independent hypothesis');
+      await fill('Method', 'Browser experiment method');
+      await fill('Success criteria (optional)', 'Browser criteria');
+      await press('Save suggested experiment');
+      await press('Retry same experiment request');
+      await browserWait(() => evaluate('document.body.innerText.includes("Saved.")'), 'experiment replay');
+      assert.equal(experimentKeys.length, 2);
+      assert.ok(experimentKeys[0] && experimentKeys[0] === experimentKeys[1]);
+      await press('Confirm experiment');
+      await text('PLANNED');
+      await press('Edit experiment');
+      await fill('Edited title', 'Browser stale label');
+      await press('Save experiment edits');
+      await text('This item changed.');
+      await text('Browser competing label');
+      const validationDocument = await evaluate('performance.timeOrigin');
+      await cdp('Page.reload');
+      await browserWait(async () => (await evaluate('performance.timeOrigin')) !== validationDocument, 'validation page reload');
+      await text('Browser competing label');
+      await text('Browser independent hypothesis');
+      await text('Browser experiment method');
+      await text('Browser criteria');
+      await press('Review evidence');
+      await text('SUPPORTS ·');
       return;
     }
     if (memoryReviewCase) {
@@ -918,6 +982,19 @@ async function postgres(id, run, credentials) {
         await admin.query(`CREATE ROLE fl_research_dispatch LOGIN NOINHERIT PASSWORD '${credentials.researchDispatch}';
           GRANT CONNECT ON DATABASE ${database} TO fl_research_dispatch`);
         await admin.query(await readFile('scripts/database/local-research-dispatch-grants.sql', 'utf8'));
+        await admin.query(`CREATE ROLE fl_validation LOGIN NOINHERIT PASSWORD '${credentials.validation}';
+          GRANT CONNECT ON DATABASE ${database} TO fl_validation`);
+        await admin.query(await readFile('scripts/database/local-validation-grants.sql', 'utf8'));
+        await admin.query(`CREATE FUNCTION public.m08_fixture_reject_receipt() RETURNS trigger
+          LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+          BEGIN
+            IF NEW.key='fixture-force-rollback' AND NEW."operationType"='postIdeasIdeaIdExperiments' THEN
+              RAISE SQLSTATE '23514';
+            END IF;
+            RETURN NEW;
+          END $$;
+          CREATE TRIGGER m08_fixture_reject_receipt BEFORE INSERT ON public."IdempotencyRecord"
+            FOR EACH ROW EXECUTE FUNCTION public.m08_fixture_reject_receipt()`);
       }
     } catch (error) {
       await admin.query('ROLLBACK');
@@ -1095,6 +1172,11 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
     password: credentials.consent, connectionTimeoutMillis: 1000, statement_timeout: 5000 });
   const client = new PrismaClient({ adapter: new PrismaPg(pool) });
   const consentClient = new PrismaClient({ adapter: new PrismaPg(consentPool) });
+  const validationPool = new Pool({ host: '127.0.0.1', port: 55439, database, user: 'fl_validation',
+    password: credentials.validation, connectionTimeoutMillis: 1000, statement_timeout: 5000 });
+  const validationClient = new PrismaClient({ adapter: new PrismaPg(validationPool) });
+  const validation = createValidationService(validationClient, trusted.ledger.authority, randomBytes(32),
+    () => trusted.decision('founders-lens:local-workspace:validation', validationPool)());
   try {
     const decision = trusted.decision('founders-lens:local-research:admit', pool);
     const admit = createResearchAdmission(client, trusted.ledger.authority, decision);
@@ -1214,6 +1296,76 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
       const findings = (await reads.listEvidence(principal, idea, {})).items.filter(item => item.researchJobId === accepted.id);
       assert.equal(findings.length, 1);
       assert.equal(findings[0].origin, 'SYNTHETIC');
+      const assumption = await validation.createAssumption(principal, idea, 'Founder assumption');
+      assert.equal(assumption.status, 'PROPOSED');
+      const active = await validation.patchAssumption(principal, assumption.id, '"v1"', { status: 'ACTIVE' });
+      assert.equal(active.version, 2);
+      const evidenceId = findings[0].id;
+      const link = { evidenceId, relationship: 'CHALLENGES' };
+      const linked = await Promise.all([validation.attach(principal, assumption.id, link), validation.attach(principal, assumption.id, link)]);
+      assert.deepEqual(linked[0], linked[1]);
+      assert.deepEqual((await validation.links(principal, assumption.id, {})).items, [linked[0]]);
+      await assert.rejects(validation.attach(principal, assumption.id, { ...link, relationship: 'SUPPORTS' }),
+        { code: 'EVIDENCE_LINK_CONFLICT' });
+      await assert.rejects(validation.attach(principal, assumption.id, { ...link, evidenceId: randomUUID() }),
+        { code: 'RESOURCE_NOT_FOUND' });
+      const otherIdea = randomUUID();
+      await fixture.query('INSERT INTO "Idea" (id,"ownerId",title,"updatedAt") VALUES ($1,$2,$3,now())',
+        [otherIdea, principal.localUserId, 'Synthetic other validation idea']);
+      const other = await validation.createAssumption(principal, otherIdea, 'Another assumption');
+      await assert.rejects(validation.attach(principal, other.id, link), { code: 'RESOURCE_NOT_FOUND' });
+      const draft = { title: 'Trial label', method: 'Invite five founders', hypothesis: 'Three founders will return',
+        assumptionId: assumption.id, successCriteria: 'At least three return' };
+      const receipt = await validation.createExperiment(principal, idea, 'fixture-experiment-key', { projection: '3', body: draft });
+      assert.equal(receipt.status, 'SUGGESTED');
+      const planned = await validation.patchExperiment(principal, receipt.id, '"v1"', { status: 'PLANNED' }, '3');
+      assert.equal(planned.status, 'PLANNED');
+      const edited = await validation.patchExperiment(principal, receipt.id, '"v2"', { title: 'New label' }, '3');
+      assert.equal(edited.hypothesis, draft.hypothesis);
+      assert.equal(edited.method, draft.method);
+      assert.deepEqual(await validation.createExperiment(principal, idea, 'fixture-experiment-key', { projection: '3', body: draft }), receipt);
+      await assert.rejects(validation.patchExperiment(principal, receipt.id, '"v2"', { title: 'Stale edit' }, '3'),
+        { status: 412 });
+      const legacy = { title: draft.title, method: draft.method };
+      await assert.rejects(validation.createExperiment(principal, idea, 'fixture-legacy-key', { projection: '1', body: legacy }),
+        { code: 'EXPERIMENT_HYPOTHESIS_REQUIRED' });
+      await assert.rejects(validation.createExperiment(principal, idea, 'fixture-experiment-key', { projection: '1', body: legacy }),
+        { code: 'IDEMPOTENCY_KEY_REUSED' });
+      assert.deepEqual((await validation.experiments(principal, idea, {}, '3')).items, [edited]);
+      await assert.rejects(validation.createExperiment(principal, idea, 'fixture-force-rollback', { projection: '3', body: draft }),
+        { code: 'DEPENDENCY_UNAVAILABLE' });
+      assert.deepEqual((await validation.experiments(principal, idea, {}, '3')).items, [edited]);
+      const competingEdits = await Promise.allSettled([
+        validation.patchExperiment(principal, receipt.id, '"v3"', { method: 'First update' }, '3'),
+        validation.patchExperiment(principal, receipt.id, '"v3"', { method: 'Second update' }, '3')
+      ]);
+      assert.equal(competingEdits.filter(result => result.status === 'fulfilled').length, 1);
+      assert.equal(competingEdits.find(result => result.status === 'rejected').reason.status, 412);
+      const lock = await validationPool.connect();
+      let expiredWrite;
+      try {
+        await lock.query('BEGIN');
+        await lock.query('SELECT id FROM "UserAccount" WHERE id=$1 FOR UPDATE', [principal.localUserId]);
+        const { rows: [{ deadline }] } = await lock.query(`SELECT (extract(epoch FROM clock_timestamp())*1000)::bigint+1600 AS deadline`);
+        const expiresAt = Number(deadline);
+        const expiring = createValidationService(validationClient, trusted.ledger.authority, randomBytes(32),
+          trusted.decision('founders-lens:local-workspace:validation', validationPool, { expiresAt }));
+        expiredWrite = assert.rejects(expiring.patchExperiment(principal, receipt.id, '"v4"', { title: 'Expired write' }, '3'),
+          { code: 'DEPENDENCY_UNAVAILABLE' });
+        void expiredWrite.catch(() => {});
+        await until(async () => (await lock.query(`SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+          WHERE usename=current_user AND cardinality(pg_blocking_pids(pid))>0) AS waiting`)).rows[0].waiting);
+        await lock.query('SELECT pg_sleep(greatest(0,$1::float8/1000-extract(epoch FROM clock_timestamp())) + 0.01)', [expiresAt]);
+      } finally {
+        await lock.query('ROLLBACK');
+        lock.release();
+        await expiredWrite;
+      }
+      assert.equal((await validation.experiments(principal, idea, {}, '3')).items[0].version, 4);
+      await validation.detach(principal, assumption.id, evidenceId);
+      assert.deepEqual((await validation.links(principal, assumption.id, {})).items, []);
+      assert.ok((await reads.listEvidence(principal, idea, {})).items.some(item => item.id === evidenceId));
+      await assert.rejects(validationPool.query('UPDATE public."EvidenceRecord" SET finding=NULL WHERE false'), { code: '42501' });
       assert.deepEqual((await fixture.query(`SELECT "reservationState","measuredUnits"::int FROM "UsageLedger"
         WHERE "reservationId"=$1`, [accepted.id])).rows, [{ reservationState: 'SETTLED', measuredUnits: 1 }]);
       const broker = new Redis(redisUrl.href, { maxRetriesPerRequest: 0, connectTimeout: 1000 });
@@ -1263,6 +1415,7 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
     app.use(attachRequestContext);
     app.use('/api/v1', researchRoutes(browserAdmit, browserReads, authenticate));
     app.use('/api/v1', localConversationRoutes(browserSettings, authenticate));
+    app.use('/api/v1', validationRoutes(validation, authenticate));
     const server = createServer(app);
     try {
       const port = await loopback(server);
@@ -1283,6 +1436,8 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
     await pool.end();
     await consentClient.$disconnect();
     await consentPool.end();
+    await validationClient.$disconnect();
+    await validationPool.end();
   }
 }
 
@@ -2849,7 +3004,7 @@ test('isolated HTTP submission through outbox, BullMQ and the fake generation wo
   const network = 'm05-e2e-' + run;
   const credentials = Object.fromEntries([...Object.keys(roles), 'bootstrap', 'redis', 'context', 'contextVerifier',
     'authorityAdmin', 'authorityReader', 'authorityWriter', 'memoryReview', 'standaloneSubmit', 'standaloneDispatch',
-    'standaloneWorker', 'researchWorker', 'consent', 'researchAdmission', 'researchDispatch'].map(name => [name, secret()]));
+    'standaloneWorker', 'researchWorker', 'consent', 'researchAdmission', 'researchDispatch', 'validation'].map(name => [name, secret()]));
   const redisUrl = new URL('redis://:' + credentials.redis + '@127.0.0.1:56382/0');
   const pools = {}, containers = [];
   let networkId, redis, queue, consumer, prisma, submissionPrisma, memoryPrisma, server;

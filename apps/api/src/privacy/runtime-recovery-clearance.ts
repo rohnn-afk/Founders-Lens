@@ -20,6 +20,7 @@ const decisionSchema = z.strictObject({
     'founders-lens:local-workspace:update-research-consent',
     'founders-lens:local-research:admit', 'founders-lens:local-research:dispatch', 'founders-lens:local-research:execute',
     'founders-lens:local-research:recover',
+    'founders-lens:local-workspace:validation',
     'founders-lens:local-workspace:save-user-message',
     'founders-lens:local-generation:submit', 'founders-lens:local-generation:dispatch',
     'founders-lens:local-generation:execute', 'founders-lens:local-generation:status']),

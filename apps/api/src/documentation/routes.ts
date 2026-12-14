@@ -1,7 +1,7 @@
 import type { RequestHandler, Router } from 'express';
 
 export const workspacePrefix = '/api/v1';
-type DocumentedMethod = 'get' | 'post' | 'patch';
+type DocumentedMethod = 'get' | 'post' | 'patch' | 'delete';
 export type RegisteredOperation = { method: DocumentedMethod; path: string };
 const registrations = new WeakMap<Router, RegisteredOperation[]>();
 

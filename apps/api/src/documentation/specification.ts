@@ -3,10 +3,12 @@ import { generation } from '../generation/contracts.js';
 import { messageDto, userMessageDto } from '@founders-lens/transcript-contract';
 import { acceptanceRef, messageCreate, transcriptQuery } from '../submission/contracts.js';
 import { researchEvidenceDto, researchJobDto, researchRequest } from '../research/contracts.js';
+import { assumptionCreate, assumptionDto, assumptionPatch, experimentCreate, experimentCreateLegacy, experimentLegacy,
+  experimentPatch, experimentPatchLegacy, experimentReceipt, experimentV2, experimentV3, linkCreate, linkDto } from '../validation/contracts.js';
 import { conversationConsentPatch, conversationCreate, conversationDto, ideaCreate, ideaDetailsPatch, ideaDto, idempotencyKey, listQuery, uuid } from '../workspace/contracts.js';
 import { workspacePrefix, type RegisteredOperation } from './routes.js';
 
-const tags = ['Health', 'Ideas', 'Conversations', 'Messages', 'Generation', 'Memory', 'Research'] as const;
+const tags = ['Health', 'Ideas', 'Conversations', 'Messages', 'Generation', 'Memory', 'Research', 'Validation'] as const;
 type Tag = typeof tags[number];
 type Schema = Record<string, unknown>;
 const schema = (contract: z.ZodType): Schema => {
@@ -23,6 +25,10 @@ const message = { id, conversationId: otherId, sequence: 1, role: 'USER', conten
 const page = { hasMore: false, nextCursor: null };
 const researchJob = { id: otherId, ideaId: id, status: 'QUEUED', createdAt: time,
   question: 'Compare synthetic examples.', geography: null, failure: null };
+const assumption = { id: otherId, ideaId: id, version: 1, status: 'PROPOSED', statement: 'Customers will return weekly.' };
+const experimentDraft = { title: 'Weekly trial', method: 'Invite five founders.', hypothesis: 'Three founders will return.' };
+const experiment = { id: otherId, ideaId: id, version: 1, status: 'SUGGESTED' };
+const evidenceLink = { assumptionId: id, evidenceId: otherId, relationship: 'CHALLENGES' };
 const listIdeaDto = ideaDto.extend({ status: ideaDto.shape.status.extract(['ACTIVE', 'ARCHIVED']) });
 const activeIdeaDto = ideaDto.extend({ status: z.literal('ACTIVE') });
 const activeConversationDto = conversationDto.extend({ status: z.literal('ACTIVE') });
@@ -49,6 +55,11 @@ const listLimit = parameter('limit', 'query', 'Decimal digits representing a pag
   ...schema(listQuery.shape.limit), default: '25', description: 'Numeric value must be between 1 and 100.'
 }, '25');
 const workspaceQuery = [listLimit, parameter('cursor', 'query', 'Opaque continuation from the preceding page. Scoped to the signed-in account and collection.', schema(listQuery.shape.cursor))];
+const experimentProjection = (values: string[]) => parameter('projectionVersion', 'query',
+  'Use version 3 for the current experiment representation. Omission selects the historical version.',
+  { type: 'string', enum: values, default: '1' }, '3');
+const validationMatch = parameter('If-Match', 'header', 'Strong validator from the reviewed resource version.',
+  { type: 'string', pattern: '^"v[1-9][0-9]*"$' }, '"v1"');
 const messagesQuery = [listLimit, parameter('cursor', 'query', 'Opaque continuation scoped to the account, idea, conversation and page size.', schema(transcriptQuery.shape.cursor))];
 const body = (shape: Schema, example: unknown, limit: string) => ({
   required: true, description: 'Strict JSON object. Maximum body size is ' + limit + '.', content: json(shape, example)
@@ -166,6 +177,60 @@ const catalog: Record<string, Operation> = {
     extraErrors: [404, 412, 413, 415, 428],
     responses: { 200: { ...success(activeConversationDto, { ...conversation, proactiveResearch: true, version: 2 }),
       headers: { ETag: { description: 'Updated version validator.', schema: { type: 'string' }, example: '"v2"' } } } }
+  },
+  'get /ideas/:ideaId/assumptions': {
+    operationId: 'listAssumptions', tag: 'Validation', summary: 'List assumptions', description: workspacePaging,
+    parameters: workspaceQuery, extraErrors: [404], responses: { 200: success(pageOf(assumptionDto), { items: [assumption], page }) }
+  },
+  'post /ideas/:ideaId/assumptions': {
+    operationId: 'createAssumption', tag: 'Validation', summary: 'Create an assumption', description: 'Creates a proposed assumption for founder review.',
+    requestBody: body(schema(assumptionCreate), { statement: assumption.statement }, '64 KiB'),
+    extraErrors: [404, 413, 415], responses: { 201: success(assumptionDto, assumption) }
+  },
+  'patch /assumptions/:assumptionId': {
+    operationId: 'patchAssumption', tag: 'Validation', summary: 'Update an assumption', description: 'Applies an explicit versioned founder decision.',
+    parameters: [validationMatch], requestBody: body(schema(assumptionPatch), { status: 'ACTIVE' }, '64 KiB'),
+    extraErrors: [404, 409, 412, 413, 415, 428], responses: { 200: success(assumptionDto, { ...assumption, status: 'ACTIVE', version: 2 }) }
+  },
+  'get /assumptions/:assumptionId/evidence-links': {
+    operationId: 'listAssumptionEvidenceLinks', tag: 'Validation', summary: 'List evidence associations',
+    description: 'Returns same-idea relationships ordered by creation time and evidence ID.',
+    parameters: workspaceQuery, extraErrors: [404], responses: { 200: success(pageOf(linkDto), { items: [evidenceLink], page }) }
+  },
+  'post /assumptions/:assumptionId/evidence-links': {
+    operationId: 'attachAssumptionEvidence', tag: 'Validation', summary: 'Associate evidence',
+    description: 'Creates or reuses the same relationship to authorized evidence in this idea.',
+    requestBody: body(schema(linkCreate), { evidenceId: otherId, relationship: 'CHALLENGES' }, '64 KiB'),
+    extraErrors: [404, 409, 413, 415], responses: { 201: success(linkDto, evidenceLink) }
+  },
+  'delete /assumptions/:assumptionId/evidence-links/:evidenceId': {
+    operationId: 'detachAssumptionEvidence', tag: 'Validation', summary: 'Remove an evidence association',
+    description: 'Removes the relationship and preserves the underlying evidence.',
+    extraErrors: [404], responses: { 204: { description: 'No content' } }
+  },
+  'get /ideas/:ideaId/experiments': {
+    operationId: 'listExperiments', tag: 'Validation', summary: 'List experiments', description: 'Lists authorized experiments with a projection-bound cursor.',
+    parameters: [...workspaceQuery, experimentProjection(['1', '2', '3'])], extraErrors: [404],
+    responses: { 200: success(z.union([pageOf(experimentLegacy), pageOf(experimentV2), pageOf(experimentV3)]),
+      { items: [{ ...experiment, ...experimentDraft, successCriteria: null }], page }) }
+  },
+  'post /ideas/:ideaId/experiments': {
+    operationId: 'createExperiment', tag: 'Validation', summary: 'Record an experiment draft',
+    description: 'Version 3 creates a suggested experiment and returns its original minimal receipt. Fresh historical creates require an explicit hypothesis.',
+    parameters: [key, experimentProjection(['1', '3'])],
+    requestBody: body(schema(z.union([experimentCreate, experimentCreateLegacy])), experimentDraft, '64 KiB'),
+    extraErrors: [404, 409, 413, 415],
+    responses: { 201: { ...success(z.union([experimentReceipt, experimentLegacy]), experiment),
+      headers: { ETag: { description: 'Original acceptance version.', schema: { type: 'string' } } } } }
+  },
+  'patch /experiments/:experimentId': {
+    operationId: 'patchExperiment', tag: 'Validation', summary: 'Update or confirm an experiment',
+    description: 'Applies the founder’s versioned edit or lifecycle decision.',
+    parameters: [validationMatch, experimentProjection(['1', '3'])],
+    requestBody: body(schema(z.union([experimentPatch, experimentPatchLegacy])), { status: 'PLANNED' }, '64 KiB'),
+    extraErrors: [404, 409, 412, 413, 415, 428],
+    responses: { 200: success(z.union([experimentLegacy, experimentV3]),
+      { ...experiment, ...experimentDraft, status: 'PLANNED', version: 2, successCriteria: null }) }
   },
   'get /ideas/:ideaId/research-jobs': {
     operationId: 'listResearchJobs', tag: 'Research', summary: 'List research jobs',
