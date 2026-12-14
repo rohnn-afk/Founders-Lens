@@ -1343,8 +1343,6 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
       assert.deepEqual(await validation.createExperiment(principal, idea, 'fixture-experiment-key', { projection: '3', body: draft }), receipt);
       await assert.rejects(validationPool.query('UPDATE public."IdempotencyRecord" SET "expiresAt"=now() WHERE false'),
         { code: '42501' });
-      await fixture.query('UPDATE public."IdempotencyRecord" SET "expiresAt"=clock_timestamp() WHERE "accountId"=$1 AND key=$2',
-        [principal.localUserId, 'fixture-experiment-key']);
       await assert.rejects(validation.createExperiment(principal, idea, 'fixture-experiment-key', {
         projection: '3', body: { ...draft, hypothesis: 'Changed claim' }
       }), { code: 'IDEMPOTENCY_KEY_REUSED' });
@@ -1356,6 +1354,8 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
       await assert.rejects(validation.createExperiment(principal, idea, 'fixture-experiment-key', { projection: '1', body: legacy }),
         { code: 'IDEMPOTENCY_KEY_REUSED' });
       assert.deepEqual((await validation.experiments(principal, idea, {}, '3')).items, [edited]);
+      await fixture.query('UPDATE public."IdempotencyRecord" SET "expiresAt"=clock_timestamp() WHERE "accountId"=$1 AND key=$2',
+        [principal.localUserId, 'fixture-experiment-key']);
       await assert.rejects(validation.createExperiment(principal, idea, 'fixture-experiment-key', { projection: '3', body: draft }),
         { code: 'IDEMPOTENCY_KEY_REUSED' });
       assert.deepEqual((await validation.experiments(principal, idea, {}, '3')).items, [edited]);
