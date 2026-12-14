@@ -57,9 +57,10 @@ export function researchExecutionRepository(pool: Pool, authorize: (jobId: strin
   };
   return {
     execution,
-    async recover(accountId: string, jobId: string, target: string) {
+    async recover(accountId: string, jobId: string, decision: { primaryTarget: string; expiresAt: number }) {
       const { rows: [row] } = await pool.query<{ recovered: boolean }>({
-        text: 'SELECT m07_research.recover_job($1,$2,$3) AS recovered', values: [accountId, jobId, target]
+        text: 'SELECT m07_research.recover_job($1,$2,$3,$4) AS recovered',
+        values: [accountId, jobId, decision.primaryTarget, new Date(decision.expiresAt)]
       });
       return row?.recovered === true;
     }

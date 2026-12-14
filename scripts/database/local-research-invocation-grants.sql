@@ -108,7 +108,8 @@ EXCEPTION WHEN SQLSTATE 'P0724' THEN
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION m07_research.recover_job(p_account uuid,p_job uuid,p_target text)
+DROP FUNCTION IF EXISTS m07_research.recover_job(uuid,uuid,text);
+CREATE OR REPLACE FUNCTION m07_research.recover_job(p_account uuid,p_job uuid,p_target text,p_clearance_until timestamptz)
 RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
 DECLARE
@@ -119,7 +120,8 @@ DECLARE
   v_settled boolean;
   v_cancelled boolean;
 BEGIN
-  IF session_user <> 'fl_research_worker' OR p_target IS NULL THEN RETURN false; END IF;
+  IF session_user <> 'fl_research_worker' OR p_target IS NULL OR p_clearance_until IS NULL
+    OR p_clearance_until <= clock_timestamp() THEN RETURN false; END IF;
   SELECT c.system_identifier::text || ':' || d.oid::text INTO v_target
   FROM pg_catalog.pg_control_system() c,pg_catalog.pg_database d WHERE d.datname=current_database();
   IF v_target IS DISTINCT FROM p_target THEN RETURN false; END IF;
@@ -129,7 +131,7 @@ BEGIN
     WHERE j.id=p_job AND i."ownerId"=p_account FOR UPDATE OF i;
   IF NOT FOUND THEN RETURN false; END IF;
   SELECT * INTO v_job FROM public."ResearchJob" WHERE id=p_job AND "ideaId"=v_idea FOR UPDATE;
-  IF NOT FOUND OR v_job.status NOT IN ('QUEUED','RUNNING')
+  IF NOT FOUND OR p_clearance_until <= clock_timestamp() OR v_job.status NOT IN ('QUEUED','RUNNING')
     OR v_job.budget->>'profile' IS DISTINCT FROM 'synthetic-search-v1'
     OR NOT EXISTS (SELECT 1 FROM public."UsageLedger" u WHERE u."reservationId"=p_job AND u."accountId"=p_account
       AND u."operationType"='RESEARCH' AND u.provider='synthetic-search-v1' AND u.unit='SEARCH'
@@ -146,6 +148,7 @@ BEGIN
     IF v_job.status='QUEUED' OR v_job."leaseUntil">clock_timestamp() THEN RETURN false; END IF;
     IF NOT v_invoked AND v_job."executionAttempts"<3 THEN
       UPDATE public."ResearchJob" SET status='QUEUED',"leaseUntil"=NULL,"leaseClaimant"=NULL WHERE id=p_job;
+      IF p_clearance_until <= clock_timestamp() THEN RAISE SQLSTATE 'P0724'; END IF;
       RETURN true;
     END IF;
   END IF;
@@ -157,14 +160,18 @@ BEGIN
       WHEN v_invoked AND NOT v_settled THEN 'PROVIDER_OUTCOME_UNKNOWN'
       WHEN v_invoked THEN 'PUBLICATION_UNAVAILABLE' ELSE 'EXECUTION_EXHAUSTED' END
   WHERE id=p_job;
+  IF p_clearance_until <= clock_timestamp() THEN RAISE SQLSTATE 'P0724'; END IF;
   RETURN true;
+EXCEPTION WHEN SQLSTATE 'P0724' THEN
+  -- The function subtransaction rolls back both the job and ledger changes.
+  RETURN false;
 END;
 $$;
 
 REVOKE ALL ON FUNCTION m07_research.claim_job(uuid,uuid,uuid,text,text,timestamptz),
   m07_research.settle_job(uuid,uuid,boolean),
   m07_research.publish_job(uuid,uuid,uuid,text,integer,text,timestamptz,text,jsonb),
-  m07_research.recover_job(uuid,uuid,text) FROM PUBLIC;
+  m07_research.recover_job(uuid,uuid,text,timestamptz) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION m07_research.claim_job(uuid,uuid,uuid,text,text,timestamptz),
   m07_research.publish_job(uuid,uuid,uuid,text,integer,text,timestamptz,text,jsonb),
-  m07_research.recover_job(uuid,uuid,text) TO fl_research_worker;
+  m07_research.recover_job(uuid,uuid,text,timestamptz) TO fl_research_worker;

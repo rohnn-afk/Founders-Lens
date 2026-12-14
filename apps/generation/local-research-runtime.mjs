@@ -54,8 +54,9 @@ export async function startLocalResearch(env, ledger, redisUrl, prefix, accountI
     const verify = (primary, purpose) => fixtureDecision ? fixtureDecision(purpose, primary)
       : createLocalDevelopmentClearance({ env, primary, authority: ledger, purpose }).verifiedDecision;
     const executionDecision = verify(workerPool, 'founders-lens:local-research:execute');
+    const recoveryDecision = verify(workerPool, 'founders-lens:local-research:recover');
     const dispatchDecision = verify(dispatchPool, 'founders-lens:local-research:dispatch');
-    await Promise.all([executionDecision(), dispatchDecision()]);
+    await Promise.all([executionDecision(), recoveryDecision(), dispatchDecision()]);
     async function authorizeScope(scope, decision) {
       if (scope.accountId !== accountId) throw new Error('Research account scope differs');
       const window = suppressionWindow(ledger.authority);
@@ -105,27 +106,31 @@ export async function startLocalResearch(env, ledger, redisUrl, prefix, accountI
       () => Promise.reject(new Error('Verified research clearance required')), outcome => report('RESEARCH_' + outcome), {
         eventId: researchDispatchId, verifyExecution: async (_job, scope) => authorizeScope(scope, await dispatchDecision())
       });
+    function reportUnavailable(stage, error) {
+      const sqlState = /^[0-9A-Z]{5}$/.test(error?.code ?? '') ? ':' + error.code : '';
+      report('RESEARCH_' + stage + '_UNAVAILABLE' + sqlState);
+    }
     loop = (async () => {
       while (!stop.signal.aborted) {
-        let stage = 'DISPATCH';
         try {
           await dispatch.poll();
           const missing = await outbox.publishedCandidates();
           if (missing.length) await dispatch.reconcile(missing);
-          stage = 'RECOVERY';
-          const decision = await executionDecision();
+        } catch (error) { reportUnavailable('DISPATCH', error); }
+        if (stop.signal.aborted) break;
+        try {
+          // Maintenance has its own runtime clearance. Claims and provider calls
+          // still require separate, affirmative account and idea clearance.
+          const decision = await recoveryDecision();
           const { rows } = await workerPool.query(`SELECT j.id FROM public."ResearchJob" j
             JOIN public."Idea" i ON i.id=j."ideaId" WHERE i."ownerId"=$1 AND j.budget->>'profile'=$2
               AND j.status IN ('QUEUED','RUNNING') AND (j."deadlineAt"<=clock_timestamp()
               OR j."leaseUntil"<=clock_timestamp()) ORDER BY j."deadlineAt" LIMIT 16`, [accountId, researchProfile.provider]);
           for (const job of rows) {
             if (stop.signal.aborted) break;
-            await repository.recover(accountId, job.id, decision.primaryTarget);
+            await repository.recover(accountId, job.id, decision);
           }
-        } catch (error) {
-          const sqlState = /^[0-9A-Z]{5}$/.test(error?.code ?? '') ? ':' + error.code : '';
-          report('RESEARCH_' + stage + '_UNAVAILABLE' + sqlState);
-        }
+        } catch (error) { reportUnavailable('RECOVERY', error); }
         await sleep(500, undefined, { signal: stop.signal }).catch(() => {});
       }
     })();

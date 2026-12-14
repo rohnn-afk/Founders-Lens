@@ -700,7 +700,8 @@ async function verifyResearchInvocationBoundary(admin, password, account, idea) 
     for (const [state, reservation, errorCode] of [
       ['unused', 'RELEASED', 'EXECUTION_EXHAUSTED'],
       ['uncertain', 'RESERVED', 'PROVIDER_OUTCOME_UNKNOWN'],
-      ['measured', 'SETTLED', 'PUBLICATION_UNAVAILABLE']
+      ['measured', 'SETTLED', 'PUBLICATION_UNAVAILABLE'],
+      ['suppressed', 'SETTLED', 'SCOPE_UNAVAILABLE']
     ]) {
       const expiredJob = randomUUID();
       await admin.query(`INSERT INTO public."ResearchJob"
@@ -727,19 +728,61 @@ async function verifyResearchInvocationBoundary(admin, password, account, idea) 
         }, async () => { syntheticCalls++; return { measuredUnits: 1, result: [] }; });
         await assert.rejects(lostAck(expiredJob, new AbortController().signal), /Lost committed dispatch acknowledgement/);
         assert.equal(syntheticCalls, 0);
-      } else if (state === 'measured') {
+      } else if (state === 'measured' || state === 'suppressed') {
         assert.equal((await worker.query(authorize, expiredArgs)).rows[0].accepted, true);
+        assert.equal((await worker.query(observe, [...expiredArgs, 1])).rows[0].accepted, true);
       }
-      if (state === 'measured') assert.equal((await worker.query(observe, [...expiredArgs, 1])).rows[0].accepted, true);
+      const deletion = state === 'suppressed' ? randomUUID() : null;
+      if (deletion) {
+        await admin.query(`INSERT INTO public."DataOperation"
+          (id,"accountId","ideaId",kind,"deadlineAt","clerkInstanceId","ownerSubjectKey","deletionScopeKey","deletionState","policyVersion")
+          SELECT $1::uuid,id,$2,'DELETE_IDEA',clock_timestamp()+interval '120 seconds',"clerkInstanceId","subjectKey",
+            $1::uuid::text,'DELETION_REQUESTED','synthetic' FROM public."UserAccount" WHERE id=$3`, [deletion, idea, account]);
+        assert.equal((await worker.query(publish, [...expiredArgs, 'succeeded', findings])).rows[0].accepted, false);
+      }
       await admin.query(`UPDATE public."ResearchJob" SET "leaseUntil"=clock_timestamp()-interval '1 second',
         "deadlineAt"=clock_timestamp()-interval '1 second' WHERE id=$1`, [expiredJob]);
-      const recover = 'SELECT m07_research.recover_job($1,$2,$3) AS recovered';
-      assert.equal((await worker.query(recover, [account, expiredJob, binding.target])).rows[0].recovered, true);
-      assert.equal((await worker.query(recover, [account, expiredJob, binding.target])).rows[0].recovered, false);
+      const recover = 'SELECT m07_research.recover_job($1,$2,$3,$4) AS recovered';
+      const recoverArgs = [account, expiredJob, binding.target, binding.clearance];
+      if (state === 'measured') {
+        const snapshot = async () => (await admin.query(`SELECT to_jsonb(j) AS job,to_jsonb(u) AS reservation,
+          to_jsonb(r) AS receipt,(SELECT count(*) FROM public."EvidenceRecord" WHERE "researchJobId"=j.id) AS evidence
+          FROM public."ResearchJob" j JOIN public."UsageLedger" u ON u."reservationId"=j.id
+          JOIN public."ResearchProviderInvocation" r ON r."researchJobId"=j.id WHERE j.id=$1`, [expiredJob])).rows;
+        const before = await snapshot();
+        // The first lock exercises the post-scope check. The ledger lock lets
+        // recovery reach settlement and exercises rollback at the final check.
+        for (const [table, column, id] of [['UserAccount', 'id', account], ['UsageLedger', 'reservationId', expiredJob]]) {
+          const lock = await admin.connect();
+          const contender = await worker.connect();
+          let pending;
+          try {
+            const { rows: [{ pid }] } = await contender.query('SELECT pg_backend_pid() AS pid');
+            await lock.query('BEGIN');
+            await lock.query(`SELECT id FROM public."${table}" WHERE "${column}"=$1 FOR UPDATE`, [id]);
+            const { rows: [{ expiry }] } = await lock.query("SELECT clock_timestamp()+interval '800 milliseconds' AS expiry");
+            pending = contender.query(recover, [...recoverArgs.slice(0, 3), expiry]);
+            void pending.catch(() => {});
+            await until(async () => (await lock.query('SELECT cardinality(pg_blocking_pids($1))>0 AS blocked', [pid])).rows[0].blocked);
+            await lock.query('SELECT pg_sleep(greatest(0,extract(epoch FROM ($1::timestamptz-clock_timestamp())))+0.01)', [expiry]);
+            await lock.query('COMMIT');
+            assert.equal((await pending).rows[0].recovered, false);
+          } finally {
+            await lock.query('ROLLBACK');
+            await pending?.catch(() => {});
+            contender.release();
+            lock.release();
+          }
+          assert.deepEqual(await snapshot(), before);
+        }
+      }
+      assert.equal((await worker.query(recover, recoverArgs)).rows[0].recovered, true);
+      assert.equal((await worker.query(recover, recoverArgs)).rows[0].recovered, false);
       assert.equal((await worker.query(authorize, expiredArgs)).rows[0].accepted, false);
       const { rows: [recovered] } = await admin.query(`SELECT j.status,j."errorCode",u."reservationState"
         FROM public."ResearchJob" j JOIN public."UsageLedger" u ON u."reservationId"=j.id WHERE j.id=$1`, [expiredJob]);
-      assert.deepEqual(recovered, { status: 'FAILED', errorCode, reservationState: reservation });
+      assert.deepEqual(recovered, { status: deletion ? 'CANCELLED' : 'FAILED', errorCode, reservationState: reservation });
+      if (deletion) await admin.query('DELETE FROM public."DataOperation" WHERE id=$1', [deletion]);
     }
     const interruptedJob = randomUUID();
     await admin.query(`INSERT INTO public."ResearchJob"
@@ -751,8 +794,8 @@ async function verifyResearchInvocationBoundary(admin, password, account, idea) 
       (id,"accountId","operationType",provider,"reservationId","reservedUnits","measuredUnits",unit,"reconciliationKey")
       VALUES ($1,$2,'RESEARCH','synthetic-search-v1',$3,1,0,'SEARCH',$4)`,
     [randomUUID(), account, interruptedJob, 'research-v1:' + interruptedJob]);
-    assert.equal((await worker.query('SELECT m07_research.recover_job($1,$2,$3) AS recovered',
-      [account, interruptedJob, binding.target])).rows[0].recovered, true);
+    assert.equal((await worker.query('SELECT m07_research.recover_job($1,$2,$3,$4) AS recovered',
+      [account, interruptedJob, binding.target, binding.clearance])).rows[0].recovered, true);
     const { rows: [replacement] } = await worker.query('SELECT * FROM m07_research.claim_job($1,$2,$3,$4,$5,$6)',
       [account, idea, interruptedJob, 'replacement-claimant', binding.target, binding.clearance]);
     assert.equal(replacement.epoch, 2);
@@ -870,7 +913,7 @@ async function postgres(id, run, credentials) {
         await admin.query(await readFile('scripts/database/local-research-consent-grants.sql', 'utf8'));
         await admin.query(`CREATE ROLE fl_research_admission LOGIN NOINHERIT PASSWORD '${credentials.researchAdmission}';
           GRANT CONNECT ON DATABASE ${database} TO fl_research_admission;
-          GRANT SELECT (id,"ideaId") ON public."ResearchJob" TO ${roles.fixture}`);
+          GRANT SELECT (id,"ideaId"), UPDATE ("deadlineAt") ON public."ResearchJob" TO ${roles.fixture}`);
         await admin.query(await readFile('scripts/database/local-research-admission-grants.sql', 'utf8'));
         await admin.query(`CREATE ROLE fl_research_dispatch LOGIN NOINHERIT PASSWORD '${credentials.researchDispatch}';
           GRANT CONNECT ON DATABASE ${database} TO fl_research_dispatch`);
@@ -1130,15 +1173,36 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
       assert.equal(events.length, 1);
       assert.equal(await outbox.acknowledge(events[0]), true);
     } finally { await dispatchPool.end(); }
+    const abandoned = results.find(result => result.status === 'fulfilled').value;
+    await fixture.query(`UPDATE public."ResearchJob" SET "deadlineAt"=clock_timestamp()-interval '1 second' WHERE id=$1`, [abandoned.id]);
+    let dispatchFault = true, recoveryFault = false;
+    const outcomes = new Set();
     const runtime = await startLocalResearch({ FL_RESEARCH_WORKER_PASSWORD: credentials.researchWorker,
       FL_RESEARCH_DISPATCH_PASSWORD: credentials.researchDispatch }, trusted.ledger, redisUrl, prefix,
-    principal.localUserId, outcome => console.log(JSON.stringify({ event: outcome })), trusted.decision);
+    principal.localUserId, outcome => outcomes.add(outcome), (purpose, connection) => {
+      const verified = trusted.decision(purpose, connection);
+      if (purpose.endsWith(':dispatch')) {
+        const connect = connection.connect.bind(connection);
+        connection.connect = (...args) => dispatchFault && args.length === 0
+          ? connection.query('SELECT * FROM public."ResearchProviderInvocation"') : connect(...args);
+      }
+      return () => purpose.endsWith(':recover') && recoveryFault
+        ? trusted.decision(purpose, connection, { expiresAt: Date.now() - 1 })()
+        : verified();
+    });
     try {
+      await until(async () => (await reads.job(principal, abandoned.id)).status === 'FAILED');
+      assert.ok(outcomes.has('RESEARCH_DISPATCH_UNAVAILABLE:42501'));
+      assert.equal((await fixture.query(`SELECT "reservationState" FROM "UsageLedger" WHERE "reservationId"=$1`,
+        [abandoned.id])).rows[0].reservationState, 'RELEASED');
+      recoveryFault = true;
+      dispatchFault = false;
       const finished = await until(async () => {
         const job = await reads.job(principal, accepted.id);
         return job.status !== 'QUEUED' && job.status !== 'RUNNING' ? job : undefined;
       });
       assert.equal(finished.status, 'SUCCEEDED');
+      await until(() => outcomes.has('RESEARCH_RECOVERY_UNAVAILABLE'));
       const { rows: [redelivered] } = await fixture.query('SELECT "dispatchAttempts" FROM public."OutboxEvent" WHERE id=$1',
         [delivery.id]);
       assert.equal(redelivered.dispatchAttempts, 2);
