@@ -402,8 +402,9 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       const page = await evaluate('document.querySelector("main")?.innerText ?? document.body.innerText');
       throw new Error('Browser did not reach: ' + label + '. View: ' + page.slice(researchCase ? -1000 : 0, researchCase ? undefined : 500));
     }
-    async function press(name) {
-      const selector = '[...document.querySelectorAll("button")].find(b=>b.textContent.trim()===' + JSON.stringify(name) + '&&!b.disabled)';
+    async function press(name, buttons = 'button') {
+      const selector = '[...document.querySelectorAll(' + JSON.stringify(buttons) +
+        ')].find(b=>b.textContent.trim()===' + JSON.stringify(name) + '&&!b.disabled)';
       await browserWait(() => evaluate('Boolean(' + selector + ')'), name);
       await evaluate(selector + '.focus()');
       assert.equal(await evaluate('document.activeElement.textContent.trim()'), name);
@@ -460,7 +461,7 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       await researchCase.addNewerEvidence();
       await press('Refresh validation records');
       await text('Linked evidence is outside this page or unavailable.');
-      await press('Older evidence');
+      await press('Older evidence', '[aria-label="Assumption evidence"] button');
       await text('Synthetic test finding · SUPPORTS');
       await evaluate(`(() => {
         const field = [...document.querySelectorAll('select')].find(el => el.options[0]?.textContent === 'No assumption selected');
@@ -909,6 +910,8 @@ async function postgres(id, run, credentials) {
         await admin.query(`CREATE ROLE fl_memory_review LOGIN NOINHERIT PASSWORD '${credentials.memoryReview}'`);
         await admin.query(`GRANT INSERT ("targetMemoryId","expectedMemoryVersion") ON public."MemoryProposal" TO ${roles.fixture}`);
         await admin.query(`GRANT UPDATE (status) ON public."Conversation" TO ${roles.fixture}`);
+        await admin.query(`GRANT SELECT ("accountId",key), UPDATE ("expiresAt")
+          ON public."IdempotencyRecord" TO ${roles.fixture}`);
         await admin.query((await readFile('apps/api/prisma/migrations/0002_p9_context/migration.sql')).toString());
         await admin.query((await readFile('apps/api/prisma/migrations/0003_p9_provider_receipt/migration.sql')).toString());
         await admin.query((await readFile('apps/api/prisma/migrations/0004_m06_selected_context/migration.sql')).toString());
