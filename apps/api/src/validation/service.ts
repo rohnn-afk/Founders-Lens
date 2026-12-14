@@ -6,10 +6,11 @@ import { PrismaAuthorization } from '../security/authorization.js';
 import { SecurityError } from '../security/errors.js';
 import type { Principal } from '../security/principal.js';
 import { suppressionWindow, type SuppressionAuthority } from '../security/suppression-authority.js';
-import { etag, output, WorkspaceCursor, WorkspaceError, type listQuery } from '../workspace/contracts.js';
+import { etag, output, uuid, WorkspaceCursor, WorkspaceError, type listQuery } from '../workspace/contracts.js';
 import { ideaScope, lockIdea } from '../workspace/repository.js';
 import { assumptionDto, checkAssumptionChange, checkExperimentChange, experimentLegacy, experimentReceipt, experimentV2,
   experimentV3, linkDto, type assumptionPatch, type experimentCreate, type experimentCreateLegacy, type experimentPatch, type linkCreate } from './contracts.js';
+import { learningLegacy, learningV2, learningV3, type learningCreate, type learningCreateLegacy } from './contracts.js';
 
 const assumptionSelect = { id: true, ideaId: true, statement: true, status: true, version: true, createdAt: true } as const;
 const experimentSelect = { id: true, ideaId: true, assumptionId: true, hypothesis: true, plan: true, successCriteria: true,
@@ -17,7 +18,13 @@ const experimentSelect = { id: true, ideaId: true, assumptionId: true, hypothesi
 const linkSelect = { assumptionId: true, evidenceId: true, relationship: true, createdAt: true } as const;
 const operationType = 'postIdeasIdeaIdExperiments';
 const receiptLifetimeMs = 24 * 60 * 60_000;
+const learningOperation = 'postExperimentsExperimentIdLearnings';
+const learningSelect = { id: true, ideaId: true, experimentId: true, observation: true, interpretation: true,
+  evidenceLinksRecorded: true, createdAt: true, evidenceLinks: { select: { evidenceId: true } } } as const;
 type Query = z.infer<typeof listQuery>;
+type Projection = '1' | '2' | '3';
+type LearningCreation = { projection: '1'; body: z.infer<typeof learningCreateLegacy> } |
+  { projection: '2' | '3'; body: z.infer<typeof learningCreate> };
 type Transaction = Prisma.TransactionClient;
 type Experiment = Prisma.ExperimentGetPayload<{ select: typeof experimentSelect }>;
 type Creation = { projection: '1'; body: z.infer<typeof experimentCreateLegacy> } |
@@ -45,6 +52,17 @@ function projectExperiment(row: Experiment, projection: '1' | '2' | '3') {
   const fields = { ...header, method: storedText(plan?.method, 5000), successCriteria: typeof row.successCriteria === 'string'
     && Array.from(row.successCriteria).length <= 2000 ? row.successCriteria : null };
   return projection === '2' ? output(experimentV2, fields) : output(experimentV3, { ...fields, hypothesis: row.hypothesis });
+}
+
+function projectLearning(row: Prisma.LearningGetPayload<{ select: typeof learningSelect }>, projection: Projection) {
+  const { id, ideaId, experimentId, observation, interpretation } = row;
+  const root = { id, ideaId, experimentId };
+  if (!row.evidenceLinksRecorded && row.evidenceLinks.length) throw new WorkspaceError(503, 'PROJECTION_UNAVAILABLE');
+  if (projection === '1') return output(learningLegacy, { ...root, reflection: interpretation });
+  const content = { ...root, observation, interpretation };
+  if (projection === '2') return output(learningV2, content);
+  return output(learningV3, { ...content, evidenceLinkage: row.evidenceLinksRecorded ? 'RECORDED' : 'LEGACY_UNKNOWN',
+    evidenceIds: row.evidenceLinksRecorded ? row.evidenceLinks.map(link => link.evidenceId).sort() : null });
 }
 
 export function createValidationService(client: PrismaClient, authority: SuppressionAuthority, cursorSecret: Buffer,
@@ -114,6 +132,55 @@ export function createValidationService(client: PrismaClient, authority: Suppres
     if (!await tx.evidenceRecord.findFirst({ where: { id, ideaId }, select: { id: true } })) throw notFound();
   }
   return {
+    learnings(principal: Principal, ideaId: string, query: Query, projection: Projection) {
+      return scoped(principal, ideaId, 'read', async tx => {
+        const p = paging(principal, 'learnings:' + ideaId + ':' + projection, query);
+        const rows = await tx.learning.findMany({ where: { ideaId, ...p.after('id') }, take: p.take,
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: learningSelect });
+        return p.page(rows, row => row.id, row => projectLearning(row, projection));
+      });
+    },
+    async createLearning(principal: Principal, experimentId: string, key: string, intent: LearningCreation) {
+      const ideaId = await parent(principal, 'experiment', experimentId);
+      const evidenceIds = intent.body.evidenceIds ?? [];
+      const observation = intent.projection === '1' ? null : intent.body.observation ?? null;
+      const interpretation = intent.projection === '1' ? intent.body.reflection : intent.body.interpretation;
+      const fingerprint = createHash('sha256').update(JSON.stringify([learningOperation, intent.projection,
+        observation, interpretation, evidenceIds])).digest('hex');
+      const scope = { accountId: principal.localUserId, operationType: learningOperation, targetScope: experimentId, key };
+      return scoped(principal, ideaId, 'write', async (tx, now) => {
+        if (!await tx.experiment.findFirst({ where: { id: experimentId, ideaId }, select: { id: true } })) throw notFound();
+        const previous = await tx.idempotencyRecord.findUnique({ where: { accountId_operationType_targetScope_key: scope },
+          select: { algorithmVersion: true, requestFingerprint: true, responseRef: true, status: true, responseStatus: true, expiresAt: true } });
+        if (previous && (previous.expiresAt <= now || previous.algorithmVersion !== Number(intent.projection) ||
+          previous.requestFingerprint !== fingerprint)) throw new WorkspaceError(409, 'IDEMPOTENCY_KEY_REUSED');
+        const learningId = previous ? output(z.strictObject({ id: uuid }), previous.responseRef).id : randomUUID();
+        if (previous) {
+          if (previous.status !== 'SUCCEEDED' || previous.responseStatus !== 201) throw new SecurityError('DEPENDENCY_UNAVAILABLE');
+        } else {
+          const distinct = [...new Set(evidenceIds)];
+          if (distinct.length && await tx.evidenceRecord.count({ where: { ideaId, id: { in: distinct } } }) !== distinct.length) {
+            throw notFound();
+          }
+          await tx.$executeRaw`
+            INSERT INTO public."Learning" (id,"ideaId","experimentId",observation,interpretation,"approvedById","evidenceLinksRecorded","createdAt")
+            VALUES (${learningId}::uuid,${ideaId}::uuid,${experimentId}::uuid,${observation},${interpretation},${principal.localUserId}::uuid,true,${now})`;
+          if (distinct.length) await tx.learningEvidence.createMany({
+            data: distinct.map(evidenceId => ({ learningId, evidenceId, ideaId }))
+          });
+          await tx.$executeRaw`
+            INSERT INTO public."IdempotencyRecord"
+              (id,"accountId","operationType","targetScope",key,"algorithmVersion","requestFingerprint",status,"responseStatus",
+               "responseRef","createdAt","expiresAt")
+            VALUES (${randomUUID()}::uuid,${scope.accountId}::uuid,${scope.operationType},${scope.targetScope},${key},
+              ${Number(intent.projection)},${fingerprint},'SUCCEEDED',201,${JSON.stringify({ id: learningId })}::jsonb,
+              ${now},${new Date(now.getTime() + receiptLifetimeMs)})`;
+        }
+        const row = await tx.learning.findFirst({ where: { id: learningId, experimentId, ideaId }, select: learningSelect });
+        if (!row) throw notFound();
+        return projectLearning(row, intent.projection);
+      });
+    },
     assumptions(principal: Principal, ideaId: string, query: Query) {
       return scoped(principal, ideaId, 'read', async tx => {
         const p = paging(principal, 'assumptions:' + ideaId, query);

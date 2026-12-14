@@ -5,7 +5,7 @@ import type { Acceptance, ActiveMemory, ConfirmedMemory, Conversation, Generatio
 import { messageDto } from '@founders-lens/transcript-contract';
 import { workspaceEndpoints } from './endpoints';
 import { waitForTerminalEvent } from './generation-events';
-import type { Assumption, EvidenceLink, Experiment, ExperimentReceipt } from './contracts';
+import type { Assumption, EvidenceLink, Experiment, ExperimentReceipt, Learning } from './contracts';
 
 const { origin, api: endpoint } = workspaceEndpoints();
 const ideaPath = (id: string) => '/ideas/' + encodeURIComponent(id);
@@ -24,6 +24,11 @@ const link = (row: EvidenceLink, id: string) => row?.assumptionId === id && type
   && ['SUPPORTS', 'CHALLENGES', 'INCONCLUSIVE'].includes(row.relationship);
 
 const nullableText = (value: unknown) => value === null || typeof value === 'string';
+const learning = (row: Learning, ideaId: string) => row?.ideaId === ideaId && typeof row.id === 'string' &&
+  nullableText(row.experimentId) && nullableText(row.observation) && typeof row.interpretation === 'string' &&
+  (row.evidenceLinkage === 'LEGACY_UNKNOWN' ? row.evidenceIds === null :
+    row.evidenceLinkage === 'RECORDED' && Array.isArray(row.evidenceIds) && row.evidenceIds.length <= 20 &&
+    row.evidenceIds.every((id, index) => typeof id === 'string' && (index === 0 || (row.evidenceIds[index - 1] ?? '') < id)));
 function researchJob(row: ResearchJob, ideaId: string) {
   return row?.ideaId === ideaId && typeof row.id === 'string' && typeof row.question === 'string' &&
     timestamp(row.createdAt) && nullableText(row.geography) && nullableText(row.failure) &&
@@ -148,6 +153,11 @@ export function createLocalConversationApi(getToken: (options?: { skipCache?: bo
   }
   const api: WorkspaceApi = {
     validation: {
+      learnings: (id, cursor, signal) => request<Page<Learning>>(v3(withCursor(ideaPath(id) + '/learnings', cursor)), signal,
+        value => page(value, row => learning(row, id))),
+      createLearning: (idea, experiment, body, key, signal) => request<Learning>(
+        v3('/experiments/' + encodeURIComponent(experiment) + '/learnings'), signal,
+        verify(row => learning(row, idea) && row.experimentId === experiment), { body, key }),
       assumptions: (id, cursor, signal) => request<Page<Assumption>>(withCursor(ideaPath(id) + '/assumptions', cursor), signal,
         value => page(value, row => assumption(row, id))),
       createAssumption: (id, statement, signal) => request<Assumption>(ideaPath(id) + '/assumptions', signal,

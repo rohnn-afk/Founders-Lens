@@ -8,6 +8,11 @@ GRANT SELECT (id,kind,"ideaId","clerkInstanceId","ownerSubjectKey","subjectKeyVe
   ON public."DataOperation" TO fl_validation;
 GRANT SELECT (id,"clerkInstanceId","subjectKey","subjectKeyVersion") ON public."IdentityTombstone" TO fl_validation;
 GRANT SELECT (id,"ideaId") ON public."EvidenceRecord" TO fl_validation;
+GRANT SELECT (id,"ideaId","experimentId",observation,interpretation,"evidenceLinksRecorded","createdAt"),
+  INSERT (id,"ideaId","experimentId",observation,interpretation,"approvedById","evidenceLinksRecorded","createdAt"),
+  UPDATE (id) ON public."Learning" TO fl_validation;
+GRANT SELECT ("learningId","ideaId","evidenceId"), INSERT ("learningId","ideaId","evidenceId")
+  ON public."LearningEvidence" TO fl_validation;
 GRANT SELECT (id,"ideaId",statement,status,version,"createdAt"),
   INSERT (id,"ideaId",statement,"createdAt","updatedAt"),
   UPDATE (statement,status,version,"updatedAt") ON public."Assumption" TO fl_validation;

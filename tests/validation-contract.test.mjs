@@ -5,7 +5,8 @@ import test from 'node:test';
 import express from 'express';
 import { openApi } from '../apps/api/dist/documentation/specification.js';
 import { registeredOperations } from '../apps/api/dist/documentation/routes.js';
-import { checkAssumptionChange, checkExperimentChange, experimentCreate, experimentPatch, experimentWriteQuery } from
+import { checkAssumptionChange, checkExperimentChange, experimentCreate, experimentPatch, experimentWriteQuery,
+  learningCreate, learningCreateLegacy, learningWriteQuery } from
   '../apps/api/dist/validation/contracts.js';
 import { validationRoutes } from '../apps/api/dist/validation/routes.js';
 import { attachRequestContext } from '../apps/api/dist/security/request-context.js';
@@ -29,12 +30,25 @@ test('founder decisions use the approved transition graph', () => {
   assert.throws(() => checkExperimentChange('COMPLETED', 'IN_PROGRESS'), { status: 409 });
 });
 
+test('learning projections preserve distinct observations and bound the raw evidence selection', () => {
+  const evidenceId = randomUUID();
+  const body = { interpretation: 'Repeat the experiment', observation: null, evidenceIds: [evidenceId, evidenceId] };
+  assert.deepEqual(learningCreate.parse(body), body);
+  assert.deepEqual(learningCreateLegacy.parse({ reflection: 'Legacy reflection' }), { reflection: 'Legacy reflection' });
+  assert.equal(learningCreate.safeParse({ ...body, evidenceIds: Array(21).fill(evidenceId) }).success, false);
+  assert.equal(learningCreate.safeParse({ ...body, approvedById: evidenceId }).success, false);
+  assert.equal(learningCreateLegacy.safeParse({ reflection: 'Legacy reflection', observation: 'Unexpected' }).success, false);
+  assert.equal(learningWriteQuery.safeParse({ projectionVersion: '4' }).success, false);
+});
+
 test('all validation endpoints are documented from the mounted router', () => {
   const operations = registeredOperations(validationRoutes({}, async () => null));
-  assert.equal(operations.length, 9);
+  assert.equal(operations.length, 11);
   const paths = openApi([], operations).paths;
   assert.ok(paths['/api/v1/ideas/{ideaId}/experiments'].post.responses[201].headers.ETag);
   assert.ok(paths['/api/v1/assumptions/{assumptionId}/evidence-links/{evidenceId}'].delete.responses[204]);
+  assert.ok(paths['/api/v1/experiments/{experimentId}/learnings'].post.responses[201]);
+  assert.ok(paths['/api/v1/ideas/{ideaId}/learnings'].get.responses[200]);
 });
 
 test('validation rejects missing and weak versions and a relationship DELETE body before service calls', async t => {

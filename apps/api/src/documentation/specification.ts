@@ -4,7 +4,8 @@ import { messageDto, userMessageDto } from '@founders-lens/transcript-contract';
 import { acceptanceRef, messageCreate, transcriptQuery } from '../submission/contracts.js';
 import { researchEvidenceDto, researchJobDto, researchRequest } from '../research/contracts.js';
 import { assumptionCreate, assumptionDto, assumptionPatch, experimentCreate, experimentCreateLegacy, experimentLegacy,
-  experimentPatch, experimentPatchLegacy, experimentReceipt, experimentV2, experimentV3, linkCreate, linkDto } from '../validation/contracts.js';
+  experimentPatch, experimentPatchLegacy, experimentReceipt, experimentV2, experimentV3, learningCreate, learningCreateLegacy,
+  learningLegacy, learningV2, learningV3, linkCreate, linkDto } from '../validation/contracts.js';
 import { conversationConsentPatch, conversationCreate, conversationDto, ideaCreate, ideaDetailsPatch, ideaDto, idempotencyKey, listQuery, uuid } from '../workspace/contracts.js';
 import { workspacePrefix, type RegisteredOperation } from './routes.js';
 
@@ -231,6 +232,21 @@ const catalog: Record<string, Operation> = {
     extraErrors: [404, 409, 412, 413, 415, 428],
     responses: { 200: success(z.union([experimentLegacy, experimentV3]),
       { ...experiment, ...experimentDraft, status: 'PLANNED', version: 2, successCriteria: null }) }
+  },
+  'get /ideas/:ideaId/learnings': {
+    operationId: 'getIdeasIdeaIdLearnings', tag: 'Validation', summary: 'List saved learning',
+    description: 'Returns founder learning with a projection-bound cursor. V3 distinguishes unknown and recorded evidence linkage.',
+    parameters: [...workspaceQuery, experimentProjection(['1', '2', '3'])], extraErrors: [404],
+    responses: { 200: success(z.union([pageOf(learningLegacy), pageOf(learningV2), pageOf(learningV3)]), { items: [], page }) }
+  },
+  'post /experiments/:experimentId/learnings': {
+    operationId: 'postExperimentsExperimentIdLearnings', tag: 'Validation', summary: 'Save experiment learning',
+    description: 'Atomically records founder learning and the complete evidence selection.',
+    parameters: [key, experimentProjection(['1', '2', '3'])], extraErrors: [404, 409, 413, 415],
+    requestBody: body(schema(z.union([learningCreateLegacy, learningCreate])), { interpretation: 'Review the test.' }, '64 KiB'),
+    responses: { 201: success(z.union([learningLegacy, learningV2, learningV3]),
+      { id: otherId, ideaId: id, experimentId: otherId, observation: null,
+        interpretation: 'Review the test.', evidenceLinkage: 'RECORDED', evidenceIds: [] }) }
   },
   'get /ideas/:ideaId/research-jobs': {
     operationId: 'listResearchJobs', tag: 'Research', summary: 'List research jobs',

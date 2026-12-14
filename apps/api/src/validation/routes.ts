@@ -4,7 +4,7 @@ import type { Principal } from '../security/principal.js';
 import { emptyQuery, etag, idempotencyKey, ifMatch, input, listQuery, uuid } from '../workspace/contracts.js';
 import { authenticatedRequest, parseRequestBody, readSingleHeader, sendReadDto } from '../workspace/routes.js';
 import { assumptionCreate, assumptionPatch, experimentCreate, experimentCreateLegacy, experimentListQuery, experimentPatch,
-  experimentPatchLegacy, experimentWriteQuery, linkCreate } from './contracts.js';
+  experimentPatchLegacy, experimentWriteQuery, learningCreate, learningCreateLegacy, learningWriteQuery, linkCreate } from './contracts.js';
 import type { createValidationService } from './service.js';
 
 export function validationRoutes(service: ReturnType<typeof createValidationService>, authenticate: (req: Request) => Promise<Principal>) {
@@ -13,6 +13,19 @@ export function validationRoutes(service: ReturnType<typeof createValidationServ
   const assumptions = '/ideas/:ideaId/assumptions';
   const links = '/assumptions/:assumptionId/evidence-links';
   const experiments = '/ideas/:ideaId/experiments';
+  documentedRoute(router, 'get', '/ideas/:ideaId/learnings', authenticatedRequest(authenticate, async (req, res, principal) => {
+    const { projectionVersion, ...query } = input(experimentListQuery, req.query);
+    sendReadDto(res, await service.learnings(principal, routeId(req, 'ideaId'), query, projectionVersion));
+  }));
+  documentedRoute(router, 'post', '/experiments/:experimentId/learnings', authenticatedRequest(authenticate, async (req, res, principal) => {
+    const { projectionVersion } = input(learningWriteQuery, req.query);
+    const key = input(idempotencyKey, readSingleHeader(req, 'idempotency-key'));
+    await parseRequestBody(req, res);
+    const result = await service.createLearning(principal, routeId(req, 'experimentId'), key, projectionVersion === '1'
+      ? { projection: '1', body: input(learningCreateLegacy, req.body) }
+      : { projection: projectionVersion, body: input(learningCreate, req.body) });
+    res.status(201).json(result);
+  }));
   documentedRoute(router, 'get', assumptions, authenticatedRequest(authenticate, async (req, res, principal) => {
     sendReadDto(res, await service.assumptions(principal, routeId(req, 'ideaId'), input(listQuery, req.query)));
   }));

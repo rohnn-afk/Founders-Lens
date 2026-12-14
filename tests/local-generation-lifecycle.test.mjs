@@ -263,12 +263,12 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
           [ideaPath + '/research-jobs', ideaPath + '/evidence'].includes(path);
         const consent = researchCase && method === 'PATCH' && path === conversationPath;
         const validation = researchCase && (path === ideaPath + '/assumptions' || path === ideaPath + '/experiments' ||
-          /^\/(?:assumptions|experiments)\/[a-f0-9-]{36}(?:\/evidence-links)?$/.test(path));
+          path === ideaPath + '/learnings' || /^\/(?:assumptions|experiments)\/[a-f0-9-]{36}(?:\/(?:evidence-links|learnings))?$/.test(path));
         if (!(workspaceRead || create || generationRead || cancellation || (messages && ['GET', 'POST'].includes(method)) ||
           (correlation && method === 'GET') || regeneration || memoryList || memoryDecision || approvedMemories || memoryHistory ||
           memoryChange || researchSubmit || researchRead || consent || validation) ||
           [...target.searchParams.keys()].some(key => !(messages && method === 'GET' && key === 'cursor') &&
-            !(validation && key === 'projectionVersion') && !(researchRead && key === 'cursor'))) return json(res, 404, {});
+            !(validation && key === 'projectionVersion') && !((researchRead || validation) && key === 'cursor'))) return json(res, 404, {});
         if (deny) return json(res, 404, { error: { code: 'NOT_FOUND' } });
         if (memoryList) memoryListReads++;
         if (pauseStatus && generationRead) {
@@ -479,6 +479,13 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       assert.ok(experimentKeys[0] && experimentKeys[0] === experimentKeys[1]);
       await press('Confirm experiment');
       await text('PLANNED');
+      await press('Record learning');
+      await fill('Observation (optional)', 'Three founders returned.');
+      await fill('Interpretation', 'Follow up with a larger group.');
+      await evaluate(`document.querySelector('[aria-label="Business validation"] fieldset input[type="checkbox"]').click()`);
+      await press('Save learning');
+      await text('Observation Three founders returned.');
+      await text('Interpretation Follow up with a larger group.');
       await press('Edit experiment');
       await fill('Edited title', 'Browser stale label');
       assert.ok(browserExperimentId);
@@ -498,6 +505,8 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       await text('Browser independent hypothesis');
       await text('Browser experiment method');
       await text('Browser criteria');
+      await text('Observation Three founders returned.');
+      await text('Interpretation Follow up with a larger group.');
       await text('Assumption Browser founder assumption');
       await press('Review evidence');
       await text('SUPPORTS ·');
@@ -912,6 +921,15 @@ async function postgres(id, run, credentials) {
         await admin.query(`GRANT UPDATE (status) ON public."Conversation" TO ${roles.fixture}`);
         await admin.query(`GRANT SELECT ("accountId",key), UPDATE ("expiresAt")
           ON public."IdempotencyRecord" TO ${roles.fixture}`);
+        await admin.query(`CREATE ROLE fl_purge_owner NOLOGIN NOINHERIT;
+          GRANT fl_purge_owner TO ${roles.fixture};
+          GRANT USAGE ON SCHEMA public TO fl_purge_owner;
+          GRANT SELECT ON public."Idea",public."DataOperation" TO fl_purge_owner;
+          GRANT SELECT (id),DELETE ON public."Learning" TO fl_purge_owner;
+          GRANT SELECT ("learningId"),DELETE ON public."LearningEvidence" TO fl_purge_owner;
+          GRANT UPDATE (status) ON public."Idea" TO ${roles.fixture};
+          GRANT INSERT (status,"leaseEpoch","leaseUntil") ON public."DataOperation" TO ${roles.fixture};
+          GRANT INSERT (id,"ideaId","experimentId",interpretation,"approvedById") ON public."Learning" TO ${roles.fixture}`);
         await admin.query((await readFile('apps/api/prisma/migrations/0002_p9_context/migration.sql')).toString());
         await admin.query((await readFile('apps/api/prisma/migrations/0003_p9_provider_receipt/migration.sql')).toString());
         await admin.query((await readFile('apps/api/prisma/migrations/0004_m06_selected_context/migration.sql')).toString());
@@ -1002,7 +1020,7 @@ async function postgres(id, run, credentials) {
         await admin.query(`CREATE FUNCTION public.m08_fixture_reject_receipt() RETURNS trigger
           LANGUAGE plpgsql SET search_path=pg_catalog AS $$
           BEGIN
-            IF NEW.key='fixture-force-rollback' AND NEW."operationType"='postIdeasIdeaIdExperiments' THEN
+            IF NEW.key='fixture-force-rollback' AND NEW."operationType" IN ('postIdeasIdeaIdExperiments','postExperimentsExperimentIdLearnings') THEN
               RAISE SQLSTATE '23514';
             END IF;
             RETURN NEW;
@@ -1367,6 +1385,56 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
       assert.deepEqual((await validation.experiments(principal, idea, {}, '3')).items, [edited]);
       assert.equal((await validationPool.query('SELECT id FROM "IdempotencyRecord" WHERE "accountId"=$1 AND key=$2',
         [principal.localUserId, 'fixture-force-rollback'])).rowCount, 0);
+      const learningBody = { interpretation: 'Repeat with a bigger group', observation: 'Three founders returned',
+        evidenceIds: [evidenceId, evidenceId] };
+      await assert.rejects(validation.createLearning(principal, receipt.id, 'fixture-force-rollback',
+        { projection: '3', body: learningBody }), { code: 'DEPENDENCY_UNAVAILABLE' });
+      assert.deepEqual((await validation.learnings(principal, idea, {}, '3')).items, []);
+      const [learned, replay] = await Promise.all([1, 2].map(() => validation.createLearning(principal, receipt.id,
+        'fixture-learning-key', { projection: '3', body: learningBody })));
+      assert.deepEqual(learned, replay);
+      assert.deepEqual(learned.evidenceIds, [evidenceId]);
+      assert.equal(learned.observation, learningBody.observation);
+      assert.equal(learned.interpretation, learningBody.interpretation);
+      assert.equal(learned.evidenceLinkage, 'RECORDED');
+      await assert.rejects(validation.createLearning(principal, receipt.id, 'fixture-learning-key',
+        { projection: '2', body: learningBody }), { code: 'IDEMPOTENCY_KEY_REUSED' });
+      await assert.rejects(validation.createLearning(principal, receipt.id, 'fixture-missing-source',
+        { projection: '3', body: { ...learningBody, evidenceIds: [randomUUID()] } }), { code: 'RESOURCE_NOT_FOUND' });
+      const empty = await validation.createLearning(principal, receipt.id, 'fixture-empty-evidence',
+        { projection: '1', body: { reflection: 'No evidence selected' } });
+      const legacyLearning = randomUUID();
+      await fixture.query(`INSERT INTO public."Learning" (id,"ideaId","experimentId",interpretation,"approvedById")
+        VALUES ($1,$2,$3,'Historical reflection',$4)`, [legacyLearning, idea, receipt.id, principal.localUserId]);
+      const savedLearnings = (await validation.learnings(principal, idea, {}, '3')).items;
+      assert.equal(savedLearnings.length, 3);
+      assert.deepEqual(savedLearnings.find(item => item.id === empty.id).evidenceIds, []);
+      assert.equal(savedLearnings.find(item => item.id === legacyLearning).evidenceLinkage, 'LEGACY_UNKNOWN');
+      assert.equal(savedLearnings.find(item => item.id === legacyLearning).evidenceIds, null);
+      await assert.rejects(validationPool.query('UPDATE public."Learning" SET id=$1 WHERE id=$1', [learned.id]), /ordinary update forbidden/);
+      await assert.rejects(validationPool.query('DELETE FROM public."LearningEvidence" WHERE "learningId"=$1', [learned.id]), { code: '42501' });
+      const purge = await fixture.connect();
+      try {
+        await purge.query('BEGIN');
+        await purge.query('UPDATE public."Idea" SET status=\'PURGING\' WHERE id=$1', [idea]);
+        const operation = randomUUID();
+        await purge.query(`INSERT INTO public."DataOperation"
+          (id,"accountId","ideaId",kind,status,"deadlineAt","leaseEpoch","leaseUntil","clerkInstanceId",
+           "ownerSubjectKey","deletionScopeKey","deletionState","policyVersion")
+          VALUES ($1,$2,$3,'DELETE_IDEA','RUNNING',now()+interval '60 seconds',1,now()+interval '60 seconds',
+           $4,$5,$6,'PURGING','synthetic')`, [operation, principal.localUserId, idea, principal.clerkInstanceId,
+          principal.subjectKeys[0].digest, 'learning-purge:' + operation]);
+        await purge.query('SET LOCAL ROLE fl_purge_owner');
+        await purge.query("SELECT set_config('fl.purge_operation',$1,true), set_config('fl.purge_epoch','1',true)", [operation]);
+        await purge.query('SAVEPOINT parent_first');
+        await assert.rejects(purge.query('DELETE FROM public."Learning" WHERE id=$1', [learned.id]), { code: '23503' });
+        await purge.query('ROLLBACK TO SAVEPOINT parent_first');
+        assert.equal((await purge.query('DELETE FROM public."LearningEvidence" WHERE "learningId"=$1', [learned.id])).rowCount, 1);
+        assert.equal((await purge.query('DELETE FROM public."Learning" WHERE id=$1', [learned.id])).rowCount, 1);
+      } finally {
+        await purge.query('ROLLBACK');
+        purge.release();
+      }
       const competingEdits = await Promise.allSettled([
         validation.patchExperiment(principal, receipt.id, '"v3"', { method: 'First update' }, '3'),
         validation.patchExperiment(principal, receipt.id, '"v3"', { method: 'Second update' }, '3')

@@ -35,6 +35,19 @@ export const experimentPatch = z.strictObject({ ...patchFields, hypothesis: body
 export const experimentListQuery = listQuery.extend({ projectionVersion: z.enum(['1', '2', '3']).default('1') });
 export const experimentWriteQuery = z.strictObject({ projectionVersion: z.enum(['1', '3']).default('1') });
 
+const evidenceIds = z.array(uuid).max(20);
+export const learningCreateLegacy = z.strictObject({ reflection: text(10000), evidenceIds: evidenceIds.optional() });
+export const learningCreate = z.strictObject({
+  interpretation: text(10000), observation: boundedText(10000).nullable().optional(), evidenceIds: evidenceIds.optional()
+});
+const learningIdentity = { id: uuid, ideaId: uuid, experimentId: uuid.nullable() };
+export const learningLegacy = z.strictObject({ ...learningIdentity, reflection: z.string() });
+export const learningV2 = z.strictObject({ ...learningIdentity, observation: z.string().nullable(), interpretation: z.string() });
+export const learningV3 = learningV2.extend({
+  evidenceLinkage: z.enum(['RECORDED', 'LEGACY_UNKNOWN']), evidenceIds: evidenceIds.nullable()
+});
+export const learningWriteQuery = experimentListQuery.pick({ projectionVersion: true });
+
 type AssumptionStatus = z.infer<typeof assumptionStatus>;
 type ExperimentStatus = z.infer<typeof experimentStatus>;
 const assumptionTransitions: Record<AssumptionStatus, readonly AssumptionStatus[]> = {
