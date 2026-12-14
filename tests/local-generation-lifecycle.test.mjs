@@ -1401,6 +1401,13 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
         { projection: '2', body: learningBody }), { code: 'IDEMPOTENCY_KEY_REUSED' });
       await assert.rejects(validation.createLearning(principal, receipt.id, 'fixture-missing-source',
         { projection: '3', body: { ...learningBody, evidenceIds: [randomUUID()] } }), { code: 'RESOURCE_NOT_FOUND' });
+      const foreignEvidence = randomUUID();
+      await fixture.query(`INSERT INTO public."EvidenceRecord" (id,"ideaId",origin,finding)
+        VALUES ($1,$2,'USER_REPORT','Evidence from a different idea')`, [foreignEvidence, otherIdea]);
+      await assert.rejects(validation.createLearning(principal, receipt.id, 'fixture-cross-idea-learning',
+        { projection: '3', body: { ...learningBody, evidenceIds: [foreignEvidence] } }), { code: 'RESOURCE_NOT_FOUND' });
+      await assert.rejects(validationPool.query(`INSERT INTO public."LearningEvidence" ("ideaId","learningId","evidenceId")
+        VALUES ($1,$2,$3)`, [idea, learned.id, foreignEvidence]), { code: '23503' });
       const empty = await validation.createLearning(principal, receipt.id, 'fixture-empty-evidence',
         { projection: '1', body: { reflection: 'No evidence selected' } });
       const legacyLearning = randomUUID();
@@ -1553,6 +1560,11 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
       const browserExperiments = (await validation.experiments(browserPrincipal, browserIdea, {}, '3')).items;
       assert.equal(browserExperiments.length, 1);
       assert.equal(browserExperiments[0].assumptionId, browserAssumptions[0].id);
+      const browserLearnings = (await validation.learnings(browserPrincipal, browserIdea, {}, '3')).items;
+      assert.equal(browserLearnings.length, 1);
+      assert.equal(browserLearnings[0].experimentId, browserExperiments[0].id);
+      assert.equal(browserLearnings[0].evidenceIds.length, 1);
+      await assert.rejects(validation.learnings(principal, browserIdea, {}, '3'), { code: 'RESOURCE_NOT_FOUND' });
       const jobs = await browserReads.listJobs(browserPrincipal, browserIdea, {});
       assert.equal(jobs.items.length, 1);
       assert.equal(jobs.items[0].status, 'SUCCEEDED');
