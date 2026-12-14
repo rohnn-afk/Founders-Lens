@@ -13,7 +13,15 @@ export type Conversation = {
   id: string; ideaId: string; title?: string | null; status: 'ACTIVE' | 'ARCHIVED';
   proactiveResearch: boolean; version: number; createdAt?: string; canReviewMemory?: boolean; canUpdateResearchConsent?: boolean;
   canResearch?: boolean;
+  canValidate?: boolean;
 };
+export type Assumption = { id: string; ideaId: string; statement: string; status: string; version: number };
+export type EvidenceRelationship = 'SUPPORTS' | 'CHALLENGES' | 'INCONCLUSIVE';
+export type EvidenceLink = { assumptionId: string; evidenceId: string; relationship: EvidenceRelationship };
+export type ExperimentReceipt = { id: string; ideaId: string; status: string; version: number };
+export type Experiment = ExperimentReceipt & { assumptionId?: string | null; title: string | null;
+  hypothesis: string; method: string | null; successCriteria: string | null };
+export type ExperimentDraft = { title: string; hypothesis: string; method: string; assumptionId?: string; successCriteria?: string };
 export type ResearchJob = { id: string; ideaId: string; question: string; geography: string | null; createdAt: string;
   status: 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'INSUFFICIENT_EVIDENCE' | 'FAILED' | 'LIMIT_REACHED' | 'CANCELLED';
   failure: string | null };
@@ -78,6 +86,18 @@ export type MemoryRevision = { id: string; memoryId: string; version: number; te
 export type MemoryPatch = { text: string } | { status: 'REMOVED' };
 export type MemoryDecision = { action: 'accept' | 'dismiss'; id: string; version: number; key: string; approvedText?: string };
 export interface WorkspaceApi {
+  validation?: {
+    assumptions(ideaId: string, cursor: string | null, signal: AbortSignal): Promise<Reply<Page<Assumption>>>;
+    createAssumption(ideaId: string, statement: string, signal: AbortSignal): Promise<Reply<Assumption>>;
+    patchAssumption(ideaId: string, id: string, version: number, patch: { statement?: string; status?: string }, signal: AbortSignal): Promise<Reply<Assumption>>;
+    links(id: string, cursor: string | null, signal: AbortSignal): Promise<Reply<Page<EvidenceLink>>>;
+    attach(id: string, evidenceId: string, relationship: EvidenceRelationship, signal: AbortSignal): Promise<Reply<EvidenceLink>>;
+    detach(id: string, evidenceId: string, signal: AbortSignal): Promise<Reply<null>>;
+    experiments(ideaId: string, cursor: string | null, signal: AbortSignal): Promise<Reply<Page<Experiment>>>;
+    createExperiment(ideaId: string, draft: ExperimentDraft, key: string, signal: AbortSignal): Promise<Reply<ExperimentReceipt>>;
+    patchExperiment(ideaId: string, id: string, version: number, patch: Partial<Pick<ExperimentDraft, 'title' | 'method' | 'hypothesis'>> & { status?: string },
+      signal: AbortSignal): Promise<Reply<Experiment>>;
+  };
   research?: {
     submit(ideaId: string, body: ResearchRequest, key: string, signal: AbortSignal): Promise<Reply<ResearchJob>>;
     jobs(ideaId: string, cursor: string | null, signal: AbortSignal): Promise<Reply<Page<ResearchJob>>>;

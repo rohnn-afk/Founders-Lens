@@ -5,11 +5,23 @@ import type { Acceptance, ActiveMemory, ConfirmedMemory, Conversation, Generatio
 import { messageDto } from '@founders-lens/transcript-contract';
 import { workspaceEndpoints } from './endpoints';
 import { waitForTerminalEvent } from './generation-events';
+import type { Assumption, EvidenceLink, Experiment, ExperimentReceipt } from './contracts';
 
 const { origin, api: endpoint } = workspaceEndpoints();
 const ideaPath = (id: string) => '/ideas/' + encodeURIComponent(id);
 const conversationPath = (id: string) => '/conversations/' + encodeURIComponent(id);
 const withCursor = (path: string, cursor: string | null) => cursor ? path + '?cursor=' + encodeURIComponent(cursor) : path;
+const v3 = (path: string) => path + (path.includes('?') ? '&' : '?') + 'projectionVersion=3';
+const assumptionPath = (id: string) => '/assumptions/' + encodeURIComponent(id);
+const assumption = (row: Assumption, ideaId: string) => row?.ideaId === ideaId && typeof row.id === 'string'
+  && positiveInteger(row.version) && typeof row.statement === 'string'
+  && ['PROPOSED', 'ACTIVE', 'REVISED', 'ARCHIVED', 'DISMISSED'].includes(row.status);
+const experimentReceipt = (row: ExperimentReceipt, ideaId: string) => row?.ideaId === ideaId && typeof row.id === 'string'
+  && positiveInteger(row.version) && ['SUGGESTED', 'PLANNED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'].includes(row.status);
+const experiment = (row: Experiment, ideaId: string) => experimentReceipt(row, ideaId) && typeof row.hypothesis === 'string'
+  && [row.title, row.method, row.successCriteria, row.assumptionId ?? null].every(nullableText);
+const link = (row: EvidenceLink, id: string) => row?.assumptionId === id && typeof row.evidenceId === 'string'
+  && ['SUPPORTS', 'CHALLENGES', 'INCONCLUSIVE'].includes(row.relationship);
 
 const nullableText = (value: unknown) => value === null || typeof value === 'string';
 function researchJob(row: ResearchJob, ideaId: string) {
@@ -135,6 +147,35 @@ export function createLocalConversationApi(getToken: (options?: { skipCache?: bo
     };
   }
   const api: WorkspaceApi = {
+    validation: {
+      assumptions: (id, cursor, signal) => request<Page<Assumption>>(withCursor(ideaPath(id) + '/assumptions', cursor), signal,
+        value => page(value, row => assumption(row, id))),
+      createAssumption: (id, statement, signal) => request<Assumption>(ideaPath(id) + '/assumptions', signal,
+        verify(row => assumption(row, id)), { body: { statement } }),
+      patchAssumption: (idea, id, version, body, signal) => request<Assumption>(assumptionPath(id), signal,
+        verify(row => assumption(row, idea) && row.id === id && row.version === version + 1), { body, version }),
+      links: (id, cursor, signal) => request<Page<EvidenceLink>>(withCursor(assumptionPath(id) + '/evidence-links', cursor), signal,
+        value => page(value, row => link(row, id))),
+      attach: (id, evidenceId, relationship, signal) => request<EvidenceLink>(assumptionPath(id) + '/evidence-links', signal,
+        verify(row => link(row, id) && row.evidenceId === evidenceId && row.relationship === relationship), { body: { evidenceId, relationship } }),
+      async detach(id, evidenceId, signal) {
+        if (window.location.origin !== origin) return { status: 403 };
+        const response = await authenticatedFetch(assumptionPath(id) + '/evidence-links/' + encodeURIComponent(evidenceId),
+          { method: 'DELETE', headers: {} }, AbortSignal.any([signal, AbortSignal.timeout(12_000)]), false);
+        switch (response?.status) {
+          case undefined: return { status: 401 };
+          case 204: return { status: 200, data: null };
+          case 401: case 403: case 404: case 409: case 429: return { status: response.status };
+          default: return { status: 503 };
+        }
+      },
+      experiments: (id, cursor, signal) => request<Page<Experiment>>(v3(withCursor(ideaPath(id) + '/experiments', cursor)), signal,
+        value => page(value, row => experiment(row, id))),
+      createExperiment: (id, body, key, signal) => request<ExperimentReceipt>(v3(ideaPath(id) + '/experiments'), signal,
+        verify(row => experimentReceipt(row, id)), { body, key }),
+      patchExperiment: (idea, id, version, body, signal) => request<Experiment>(v3('/experiments/' + encodeURIComponent(id)), signal,
+        verify(row => experiment(row, idea) && row.id === id && row.version === version + 1), { body, version })
+    },
     research: {
       submit: (id, body, key, signal) => request<ResearchJob>(ideaPath(id) + '/research-jobs', signal,
         verify(value => researchJob(value, id)), { body, key, accepted: true }),
@@ -153,12 +194,13 @@ export function createLocalConversationApi(getToken: (options?: { skipCache?: bo
       return 'data' in reply ? { ...reply, data: { ...reply.data, canCreate } } : reply;
     },
     async conversation(id, signal) {
-      const capabilities: Pick<Conversation, 'canReviewMemory' | 'canUpdateResearchConsent' | 'canResearch'> = {};
+      const capabilities: Pick<Conversation, 'canReviewMemory' | 'canUpdateResearchConsent' | 'canResearch' | 'canValidate'> = {};
       const reply = await request<Conversation>(conversationPath(id), signal, verify(v => conversation(v) && v.id === id),
         undefined, headers => {
           if (headers.get('X-Workspace-Memory-Review') === 'enabled') capabilities.canReviewMemory = true;
           if (headers.get('X-Workspace-Research-Consent') === 'enabled') capabilities.canUpdateResearchConsent = true;
           if (headers.get('X-Workspace-Research') === 'enabled') capabilities.canResearch = true;
+          if (headers.get('X-Workspace-Validation') === 'enabled') capabilities.canValidate = true;
         });
       return 'data' in reply ? { ...reply, data: { ...reply.data, ...capabilities } } : reply;
     },

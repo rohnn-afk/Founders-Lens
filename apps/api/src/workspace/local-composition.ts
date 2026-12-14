@@ -35,6 +35,8 @@ import { workspaceCors, localWorkspaceOrigin } from './cors.js';
 import { createResearchAdmission } from '../research/admission.js';
 import { createResearchReads } from '../research/reads.js';
 import { researchRoutes } from '../research/routes.js';
+import { validationRoutes } from '../validation/routes.js';
+import { createValidationService } from '../validation/service.js';
 
 /** Open the fixed P6 read endpoints and validate signed clearance before mounting. */
 export async function localWorkspaceComposition(env: NodeJS.ProcessEnv) {
@@ -85,7 +87,11 @@ export async function localWorkspaceComposition(env: NodeJS.ProcessEnv) {
   let memoryClient: PrismaClient | undefined;
   let researchPool: pg.Pool | undefined;
   let researchClient: PrismaClient | undefined;
+  let validationPool: pg.Pool | undefined;
+  let validationClient: PrismaClient | undefined;
   const close = async () => {
+    await validationClient?.$disconnect();
+    await validationPool?.end();
     await researchClient?.$disconnect();
     await researchPool?.end();
     await memoryClient?.$disconnect();
@@ -240,10 +246,20 @@ export async function localWorkspaceComposition(env: NodeJS.ProcessEnv) {
         reads: createResearchReads(researchClient, authority.authority, cursorKey, researchClearance.verifiedDecision)
       };
     }
+    let validation: ReturnType<typeof createValidationService> | undefined;
+    if (daily && research && env['FL_VALIDATION_PASSWORD']) {
+      const target = pool(primaryPort, primaryDatabase, 'fl_validation', required('FL_VALIDATION_PASSWORD'));
+      validationPool = target;
+      target.on('error', () => {});
+      const decision = permission(target, 'founders-lens:local-workspace:validation', 'FL_VALIDATION_DECISION');
+      await decision.assertClearance();
+      validationClient = new PrismaClient({ adapter: new PrismaPg(target), log: [], errorFormat: 'minimal' });
+      validation = createValidationService(validationClient, authority.authority, cursorKey, decision.verifiedDecision);
+    }
     const router = Router();
     router.use(workspaceCors(Boolean(create), conversations && { create: Boolean(conversations.create), save: Boolean(conversations.save),
       consent: Boolean(conversations.consent) },
-      generationConversation, origin, Boolean(edit), Boolean(memoryReview), Boolean(research)));
+      generationConversation, origin, Boolean(edit), Boolean(memoryReview), Boolean(research), Boolean(validation)));
     const authenticate = async (request: Request) => {
       const verified = await clerk.authenticate(request.headers, request.rawHeaders);
       if (!config.audience && Object.hasOwn(JSON.parse(Buffer.from(request.get('Authorization')!.split('.')[1]!, 'base64url').toString()), 'aud')) {
@@ -264,6 +280,7 @@ export async function localWorkspaceComposition(env: NodeJS.ProcessEnv) {
     }
     if (memoryReview) mountDocumentedRouter(router, memoryReviewRoutes(memoryReview, authenticate));
     if (research) mountDocumentedRouter(router, researchRoutes(research.admit, research.reads, authenticate));
+    if (validation) mountDocumentedRouter(router, validationRoutes(validation, authenticate));
     if (conversations) mountDocumentedRouter(router, localConversationRoutes(conversations, authenticate));
     return { router, close, ready: clearance.assertClearance };
   } catch (error) {

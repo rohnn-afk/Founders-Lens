@@ -128,3 +128,13 @@ The synthetic-search-v1 profile reserves one SEARCH unit under RESEARCH per job,
 The workspace shows the founder's question, geographic scope, status and committed evidence. The SYNTHETIC origin identifies test findings durably. Runtime credentials, provisioning and delivery remain scoped to isolated local or disposable environments.
 
 Recovery uses the local-research recover purpose, the verified primary identity and a bounded runtime clearance. PostgreSQL checks its clock after acquiring the account, idea and job locks and again after tentative writes. An expired permit rolls back the entire recovery operation, including settlement. Maintenance may cancel locally suppressed work and settle its recorded usage. Delivery, claims and provider execution still require affirmative account and idea clearance. Dispatch and recovery report failures separately and run sequentially within each bounded polling iteration.
+
+### Isolated founder validation
+
+The development bootstrap provisions the fl_validation login. The workspace mounts the T01 routes when the isolated profile has research evidence reads, the validation credential and verified purpose-specific clearance. Provisioning uses the existing tables and migrations. The role reads evidence identifiers for same-idea validation and has no evidence mutation privileges.
+
+The workspace uses experiment projection 3. Creation persists a SUGGESTED experiment and the minimal acceptance receipt together, and founder confirmation advances its version and status separately. Assumption evidence relationships use the existing composite keys. Uncertainty, contradictory sources and synthetic provenance remain visible without changing assumption status automatically.
+
+An interrupted experiment submission can be retried with its original body and key while the same authorized validation view remains mounted. Reload, unmount, idea switches and session invalidation discard the in-memory intent. On return, check the authorized experiment list before starting a new request. The workspace neither stores private drafts in browser storage nor automatically resubmits them. A retained expired receipt rejects reuse of its key with 409. If an authorized purge removes the receipt, the old key no longer identifies an operation. The list shows current experiments and cannot reconstruct a lost intent.
+
+The workspace confirmation button advances SUGGESTED to PLANNED. The authorized, versioned API also supports the founder transition to IN_PROGRESS and the SRS allowance to skip optional stages when reporting an already completed test. These PATCH decisions record acceptance on the existing experiment. Changing the API to require a prior PLANNED state would require a controlled amendment.

@@ -49,6 +49,7 @@ async function generation(path: string, signal: AbortSignal, method?: string, ke
 const researchApi = createLocalConversationApi(async () => 'synthetic-workspace-session').api;
 const workspace: WorkspaceApi = {
   ...(researchApi.research && { research: researchApi.research }),
+  ...(researchApi.validation && { validation: researchApi.validation }),
   ...(researchApi.updateResearchConsent && { updateResearchConsent: researchApi.updateResearchConsent }),
   ideas: (_cursor, signal) => read('/ideas', signal),
   idea: (idea, signal) => read('/ideas/' + idea, signal),
