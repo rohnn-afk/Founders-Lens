@@ -47,7 +47,8 @@ export function authenticatedRequest(authenticate: Authenticate, action: Handler
     try {
       const principal = await authenticate(request);
       if (!principal) throw new SecurityError('UNAUTHENTICATED');
-      if (request.method === 'GET' && (request.get('transfer-encoding') || Number(request.get('content-length') ?? 0) > 0)) {
+      if ((request.method === 'GET' || request.method === 'DELETE') &&
+        (request.get('transfer-encoding') || Number(request.get('content-length') ?? 0) > 0)) {
         throw new WorkspaceError(400, 'VALIDATION_ERROR');
       }
       await action(request, response, principal);

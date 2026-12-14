@@ -199,7 +199,7 @@ const catalog: Record<string, Operation> = {
   },
   'post /assumptions/:assumptionId/evidence-links': {
     operationId: 'postAssumptionsAssumptionIdEvidenceLinks', tag: 'Validation', summary: 'Associate evidence',
-    description: 'Creates or reuses the same relationship to authorized evidence in this idea.',
+    description: 'Creates or reuses the same relationship to authorized evidence in this idea. A different relationship returns EVIDENCE_LINK_CONFLICT.',
     requestBody: body(schema(linkCreate), { evidenceId: otherId, relationship: 'CHALLENGES' }, '64 KiB'),
     extraErrors: [404, 409, 413, 415], responses: { 201: success(linkDto, evidenceLink) }
   },

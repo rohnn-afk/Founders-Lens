@@ -145,7 +145,8 @@ export function createValidationService(client: PrismaClient, authority: Suppres
     },
     async links(principal: Principal, assumptionId: string, query: Query) {
       const ideaId = await parent(principal, 'assumption', assumptionId);
-      return scoped(principal, ideaId, 'read', async tx => {
+      // The relationship contract requires an active idea even for a list.
+      return scoped(principal, ideaId, 'write', async tx => {
         await requireAssumption(tx, assumptionId, ideaId);
         const p = paging(principal, 'evidence-links:' + ideaId + ':' + assumptionId, query);
         const rows = await tx.assumptionEvidence.findMany({ where: { assumptionId, ideaId, ...p.after('evidenceId') },
