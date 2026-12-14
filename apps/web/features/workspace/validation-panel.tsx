@@ -73,7 +73,7 @@ export function ValidationPanel({ ideaId }: { ideaId: string }) {
   }, [validation, research, ideaId, reads, scope, selected, revision, after, invalidateSession]);
 
   async function mutate<T>(run: (signal: AbortSignal) => Promise<Reply<T>>, saved: (data: T) => void,
-    rejected?: (status: number) => void) {
+    rejected?: (status: number) => string | void) {
     if (request.current) return;
     observation.current?.abort();
     const controller = new AbortController();
@@ -90,10 +90,10 @@ export function ValidationPanel({ ideaId }: { ideaId: string }) {
       } else if (reply.status === 401 || reply.status === 403) {
         invalidateSession(reply.status === 401 ? 'signed-out' : 'blocked');
       } else {
-        rejected?.(reply.status);
-        setNotice(reply.status === 412 ? 'This item changed. Review the saved version before trying again.'
+        const explanation = rejected?.(reply.status);
+        setNotice(explanation ?? (reply.status === 412 ? 'This item changed. Review the saved version before trying again.'
           : reply.status >= 500 ? 'The result could not be confirmed. Check saved records before retrying.'
-          : 'The request was rejected. Review the current record and try again.');
+          : 'The request was rejected. Review the current record and try again.'));
       }
       setRevision(value => value + 1);
     } catch {
@@ -120,6 +120,7 @@ export function ValidationPanel({ ideaId }: { ideaId: string }) {
     if (!view || (!after[collection] && !view.next[collection])) return null;
     const show = (cursor: string | null) => {
       observation.current?.abort();
+      if (collection === 'evidence') setEvidenceId('');
       setView(undefined);
       setAfter(current => ({ ...current, [collection]: cursor }));
     };
@@ -137,7 +138,14 @@ export function ValidationPanel({ ideaId }: { ideaId: string }) {
       setIntent(undefined);
       setAfter(current => current.experiments ? { ...current, experiments: null } : current);
       setDraft({ title: '', hypothesis: '', method: '', successCriteria: '' });
-    }, status => { if (status < 500) setIntent(undefined); });
+    }, status => {
+      if (status < 500) setIntent(undefined);
+      if (status === 409) {
+        setAfter(current => ({ ...current, experiments: null }));
+        setDraft({ title: '', hypothesis: '', method: '', successCriteria: '' });
+        return 'This request cannot be replayed. Check saved experiments before submitting a new request.';
+      }
+    });
   };
 
   return <section aria-label="Business validation">
@@ -211,7 +219,7 @@ export function ValidationPanel({ ideaId }: { ideaId: string }) {
           const record = evidence.get(item.evidenceId);
           return <li key={item.evidenceId}>
             {record?.origin === 'SYNTHETIC' && <strong>Synthetic test finding · </strong>}
-            {item.relationship} · {record?.finding ?? 'Evidence details unavailable'}
+            {item.relationship} · {record?.finding ?? 'Linked evidence is outside this page or unavailable. Check the evidence pages for its finding and origin.'}
             <button type="button" disabled={busy} onClick={() => void mutate(
               signal => validation.detach(association.id, item.evidenceId, signal), () => {})}>Remove association</button>
           </li>;
@@ -219,6 +227,7 @@ export function ValidationPanel({ ideaId }: { ideaId: string }) {
         {pageControls('links')}
       </section>}
       <h3>Experiments</h3>
+      <p>After a lost response, retry the same request here. If you leave or reload this view, check saved experiments before submitting again.</p>
       <form className={styles['composer']} onSubmit={event => { event.preventDefault(); create(); }}>
         <label>Assumption for this experiment <select disabled={Boolean(intent)} value={draft.assumptionId ?? ''}
           onChange={event => setDraft({ ...draft, assumptionId: event.target.value })}>

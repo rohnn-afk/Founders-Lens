@@ -268,7 +268,7 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
           (correlation && method === 'GET') || regeneration || memoryList || memoryDecision || approvedMemories || memoryHistory ||
           memoryChange || researchSubmit || researchRead || consent || validation) ||
           [...target.searchParams.keys()].some(key => !(messages && method === 'GET' && key === 'cursor') &&
-            !(validation && key === 'projectionVersion'))) return json(res, 404, {});
+            !(validation && key === 'projectionVersion') && !(researchRead && key === 'cursor'))) return json(res, 404, {});
         if (deny) return json(res, 404, { error: { code: 'NOT_FOUND' } });
         if (memoryList) memoryListReads++;
         if (pauseStatus && generationRead) {
@@ -457,6 +457,11 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       })()`);
       await press('Associate evidence');
       await text('SUPPORTS ·');
+      await researchCase.addNewerEvidence();
+      await press('Refresh validation records');
+      await text('Linked evidence is outside this page or unavailable.');
+      await press('Older evidence');
+      await text('Synthetic test finding · SUPPORTS');
       await evaluate(`(() => {
         const field = [...document.querySelectorAll('select')].find(el => el.options[0]?.textContent === 'No assumption selected');
         field.value = field.options[1].value;
@@ -495,6 +500,7 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       await text('Assumption Browser founder assumption');
       await press('Review evidence');
       await text('SUPPORTS ·');
+      assert.equal(experimentKeys.length, 2, 'Reload reconciles through reads without submitting another experiment');
       return;
     }
     if (memoryReviewCase) {
@@ -1335,6 +1341,10 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
       assert.equal(edited.hypothesis, draft.hypothesis);
       assert.equal(edited.method, draft.method);
       assert.deepEqual(await validation.createExperiment(principal, idea, 'fixture-experiment-key', { projection: '3', body: draft }), receipt);
+      await assert.rejects(validationPool.query('UPDATE public."IdempotencyRecord" SET "expiresAt"=now() WHERE false'),
+        { code: '42501' });
+      await fixture.query('UPDATE public."IdempotencyRecord" SET "expiresAt"=clock_timestamp() WHERE "accountId"=$1 AND key=$2',
+        [principal.localUserId, 'fixture-experiment-key']);
       await assert.rejects(validation.createExperiment(principal, idea, 'fixture-experiment-key', {
         projection: '3', body: { ...draft, hypothesis: 'Changed claim' }
       }), { code: 'IDEMPOTENCY_KEY_REUSED' });
@@ -1344,6 +1354,9 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
       await assert.rejects(validation.createExperiment(principal, idea, 'fixture-legacy-key', { projection: '1', body: legacy }),
         { code: 'EXPERIMENT_HYPOTHESIS_REQUIRED' });
       await assert.rejects(validation.createExperiment(principal, idea, 'fixture-experiment-key', { projection: '1', body: legacy }),
+        { code: 'IDEMPOTENCY_KEY_REUSED' });
+      assert.deepEqual((await validation.experiments(principal, idea, {}, '3')).items, [edited]);
+      await assert.rejects(validation.createExperiment(principal, idea, 'fixture-experiment-key', { projection: '3', body: draft }),
         { code: 'IDEMPOTENCY_KEY_REUSED' });
       assert.deepEqual((await validation.experiments(principal, idea, {}, '3')).items, [edited]);
       await assert.rejects(validation.createExperiment(principal, idea, 'fixture-force-rollback', { projection: '3', body: draft }),
@@ -1457,7 +1470,11 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
     try {
       const port = await loopback(server);
       await browserJourney({ account: browserAccount, idea: browserIdea, url: 'http://127.0.0.1:' + port + '/api/v1',
-        token, allowed: new Set(), researchCase: { conversation: browserConversation } });
+        token, allowed: new Set(), researchCase: { conversation: browserConversation, addNewerEvidence: () => fixture.query(`
+          INSERT INTO public."EvidenceRecord" (id,"ideaId",origin,finding,"createdAt")
+          VALUES ${Array.from({ length: 25 }, (_, index) =>
+            `($${index + 2},$1,'USER_REPORT','Fixture evidence on the newer page',clock_timestamp())`).join(',')}`,
+        [browserIdea, ...Array.from({ length: 25 }, () => randomUUID())]) } });
       const browserAssumptions = (await validation.assumptions(browserPrincipal, browserIdea, {})).items;
       assert.equal(browserAssumptions.length, 1);
       await assert.rejects(validation.links(principal, browserAssumptions[0].id, {}), { code: 'RESOURCE_NOT_FOUND' });
@@ -1468,7 +1485,7 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
       const jobs = await browserReads.listJobs(browserPrincipal, browserIdea, {});
       assert.equal(jobs.items.length, 1);
       assert.equal(jobs.items[0].status, 'SUCCEEDED');
-      assert.equal((await browserReads.listEvidence(browserPrincipal, browserIdea, {})).items.length, 1);
+      assert.equal((await browserReads.listEvidence(browserPrincipal, browserIdea, {})).page.hasMore, true);
       await assert.rejects(browserReads.job(principal, jobs.items[0].id), { code: 'RESOURCE_NOT_FOUND' });
       await assert.rejects(browserReads.listEvidence(principal, browserIdea, {}), { code: 'RESOURCE_NOT_FOUND' });
     } finally {

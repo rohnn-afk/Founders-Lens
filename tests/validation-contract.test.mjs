@@ -24,6 +24,8 @@ test('founder decisions use the approved transition graph', () => {
   assert.doesNotThrow(() => checkAssumptionChange('PROPOSED', 'ACTIVE'));
   assert.throws(() => checkAssumptionChange('DISMISSED', 'ACTIVE'), { status: 409 });
   assert.doesNotThrow(() => checkExperimentChange('SUGGESTED', 'PLANNED'));
+  assert.doesNotThrow(() => checkExperimentChange('SUGGESTED', 'IN_PROGRESS'));
+  assert.doesNotThrow(() => checkExperimentChange('SUGGESTED', 'COMPLETED'));
   assert.throws(() => checkExperimentChange('COMPLETED', 'IN_PROGRESS'), { status: 409 });
 });
 

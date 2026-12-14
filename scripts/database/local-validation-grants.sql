@@ -17,7 +17,8 @@ GRANT SELECT (id,"ideaId","assumptionId",hypothesis,plan,"successCriteria",statu
 GRANT SELECT ("ideaId","assumptionId","evidenceId",relationship,"createdAt"),
   INSERT ("ideaId","assumptionId","evidenceId",relationship,"createdAt"), DELETE
   ON public."AssumptionEvidence" TO fl_validation;
+REVOKE UPDATE ("algorithmVersion","requestFingerprint","responseStatus","responseRef",status,"expiresAt")
+  ON public."IdempotencyRecord" FROM fl_validation;
 GRANT SELECT (id,"accountId","operationType","targetScope",key,"algorithmVersion","requestFingerprint","responseStatus","responseRef",status,"expiresAt"),
-  INSERT (id,"accountId","operationType","targetScope",key,"algorithmVersion","requestFingerprint","responseStatus","responseRef",status,"expiresAt","createdAt"),
-  UPDATE ("algorithmVersion","requestFingerprint","responseStatus","responseRef",status,"expiresAt")
+  INSERT (id,"accountId","operationType","targetScope",key,"algorithmVersion","requestFingerprint","responseStatus","responseRef",status,"expiresAt","createdAt")
   ON public."IdempotencyRecord" TO fl_validation;

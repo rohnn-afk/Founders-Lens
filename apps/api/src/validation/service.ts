@@ -200,8 +200,10 @@ export function createValidationService(client: PrismaClient, authority: Suppres
         const previous = await tx.idempotencyRecord.findUnique({ where: { accountId_operationType_targetScope_key: scope },
           select: { id: true, algorithmVersion: true, requestFingerprint: true, status: true, responseStatus: true,
             responseRef: true, expiresAt: true } });
-        if (previous && previous.expiresAt > now) {
-          if (previous.algorithmVersion !== Number(intent.projection) || previous.requestFingerprint !== fingerprint) {
+        if (previous) {
+          // An expired receipt cannot authorize a second creation under the same key.
+          if (previous.expiresAt <= now || previous.algorithmVersion !== Number(intent.projection) ||
+            previous.requestFingerprint !== fingerprint) {
             throw new WorkspaceError(409, 'IDEMPOTENCY_KEY_REUSED');
           }
           if (previous.status !== 'SUCCEEDED' || previous.responseStatus !== 201) throw new SecurityError('DEPENDENCY_UNAVAILABLE');
@@ -223,8 +225,7 @@ export function createValidationService(client: PrismaClient, authority: Suppres
         const receipt = output(experimentReceipt, experiment);
         const record = { algorithmVersion: 3, requestFingerprint: fingerprint, status: 'SUCCEEDED', responseStatus: 201,
           responseRef: receipt, expiresAt: new Date(now.getTime() + receiptLifetimeMs) };
-        if (previous) await tx.idempotencyRecord.update({ where: { id: previous.id }, data: record, select: { id: true } });
-        else await tx.$executeRaw`
+        await tx.$executeRaw`
           INSERT INTO public."IdempotencyRecord"
             (id,"accountId","operationType","targetScope",key,"algorithmVersion","requestFingerprint",status,"responseStatus",
               "responseRef","createdAt","expiresAt")
