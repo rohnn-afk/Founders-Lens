@@ -12,6 +12,11 @@ type View = { assumptions: Assumption[]; experiments: Experiment[]; evidence: Re
 const firstPages: Cursors = { assumptions: null, experiments: null, evidence: null, links: null };
 type Edit = { id: string; version: number; title: string; hypothesis: string; method: string };
 const relationships: readonly EvidenceRelationship[] = ['SUPPORTS', 'CHALLENGES', 'INCONCLUSIVE'];
+const experimentDecisions: Record<string, readonly { status: string; label: string }[]> = {
+  SUGGESTED: [{ status: 'PLANNED', label: 'Confirm experiment' }, { status: 'CANCELLED', label: 'Cancel experiment' }],
+  PLANNED: [{ status: 'IN_PROGRESS', label: 'Start experiment' }, { status: 'CANCELLED', label: 'Cancel experiment' }],
+  IN_PROGRESS: [{ status: 'COMPLETED', label: 'Mark experiment complete' }, { status: 'CANCELLED', label: 'Cancel experiment' }]
+};
 
 export function ValidationPanel({ ideaId }: { ideaId: string }) {
   const { api, scope, reads, invalidateSession } = useWorkspace();
@@ -32,11 +37,13 @@ export function ValidationPanel({ ideaId }: { ideaId: string }) {
   const [notice, setNotice] = useState('');
   const [unavailable, setUnavailable] = useState(false);
   const request = useRef<AbortController | null>(null);
+  const observation = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
 
   useEffect(() => {
     if (!validation || !research) return;
     const controller = new AbortController();
+    observation.current = controller;
     const signal = AbortSignal.any([controller.signal, scope.signal]);
     const links = selected ? validation.links(selected, after.links, signal)
       : Promise.resolve({ status: 200 as const, data: { items: [] as EvidenceLink[], page: { nextCursor: null } } });
@@ -59,12 +66,16 @@ export function ValidationPanel({ ideaId }: { ideaId: string }) {
     }).catch(() => {
       if (!signal.aborted && reads.isCurrent(scope)) { setView(undefined); setUnavailable(true); }
     });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      if (observation.current === controller) observation.current = null;
+    };
   }, [validation, research, ideaId, reads, scope, selected, revision, after, invalidateSession]);
 
   async function mutate<T>(run: (signal: AbortSignal) => Promise<Reply<T>>, saved: (data: T) => void,
     rejected?: (status: number) => void) {
     if (request.current) return;
+    observation.current?.abort();
     const controller = new AbortController();
     request.current = controller;
     const signal = AbortSignal.any([controller.signal, scope.signal]);
@@ -100,6 +111,7 @@ export function ValidationPanel({ ideaId }: { ideaId: string }) {
   const association = view?.assumptions.find(item => item.id === selected);
   const evidence = new Map(view?.evidence.map(item => [item.id, item]));
   const selectAssumption = (id: string) => {
+    if (id !== selected) observation.current?.abort();
     setSelected(id);
     setEvidenceId('');
     setAfter(current => current.links ? { ...current, links: null } : current);
@@ -107,6 +119,7 @@ export function ValidationPanel({ ideaId }: { ideaId: string }) {
   function pageControls(collection: Collection) {
     if (!view || (!after[collection] && !view.next[collection])) return null;
     const show = (cursor: string | null) => {
+      observation.current?.abort();
       setView(undefined);
       setAfter(current => ({ ...current, [collection]: cursor }));
     };
@@ -132,7 +145,10 @@ export function ValidationPanel({ ideaId }: { ideaId: string }) {
     {notice && <p role="status">{notice}</p>}
     {unavailable ? <p role="alert">Saved validation records are unavailable.</p>
       : !view && <p role="status">Loading validation records…</p>}
-    <button type="button" disabled={busy} onClick={() => setRevision(value => value + 1)}>Refresh validation records</button>
+    <button type="button" disabled={busy} onClick={() => {
+      observation.current?.abort();
+      setRevision(value => value + 1);
+    }}>Refresh validation records</button>
     {view && <>
       <h3>Assumptions</h3>
       <form className={styles['composer']} onSubmit={event => {
@@ -231,11 +247,10 @@ export function ValidationPanel({ ideaId }: { ideaId: string }) {
         {item.status !== 'COMPLETED' && item.status !== 'CANCELLED' && <>
           <button type="button" disabled={busy} onClick={() => setEdit({ id: item.id, version: item.version,
             title: item.title ?? '', method: item.method ?? '', hypothesis: item.hypothesis })}>Edit experiment</button>
-          {(item.status === 'SUGGESTED' ? ['PLANNED', 'CANCELLED']
-            : item.status === 'PLANNED' ? ['IN_PROGRESS', 'CANCELLED'] : ['CANCELLED']).map(status =>
+          {experimentDecisions[item.status]?.map(({ status, label }) =>
             <button key={status} type="button" disabled={busy} onClick={() => void mutate(
               signal => validation.patchExperiment(ideaId, item.id, item.version, { status }, signal), () => {})}>
-              {status === 'PLANNED' ? 'Confirm experiment' : status === 'IN_PROGRESS' ? 'Start experiment' : 'Cancel experiment'}
+              {label}
             </button>)}
         </>}
       </article>)}

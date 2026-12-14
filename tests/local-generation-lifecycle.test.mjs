@@ -181,7 +181,7 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
     let loseSubmission = true, pauseStatus = false, archived = false, deny = false, dispatchFailure;
     let nextGeneration, first = memoryReviewCase?.conversation ?? researchCase?.conversation;
     let loseResearch = Boolean(researchCase), competeWithConsent = Boolean(researchCase);
-    let loseExperiment = Boolean(researchCase), competeWithExperiment = Boolean(researchCase);
+    let loseExperiment = Boolean(researchCase), browserExperimentId;
     const researchKeys = [];
     const experimentKeys = [];
     let memoryListReads = 0;
@@ -305,15 +305,6 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
           assert.equal(competing.status, 200);
           await competing.body?.cancel();
         }
-        if (validation && method === 'PATCH' && path.startsWith('/experiments/') && competeWithExperiment &&
-          typeof JSON.parse(Buffer.concat(chunks).toString()).title === 'Browser stale label') {
-          competeWithExperiment = false;
-          const competing = await fetch(url + path + target.search, { method: 'PATCH', headers: {
-            Authorization: 'Bearer ' + token, 'If-Match': req.headers['if-match'], 'Content-Type': 'application/json'
-          }, body: JSON.stringify({ title: 'Browser competing label' }), redirect: 'error' });
-          assert.equal(competing.status, 200);
-          await competing.body?.cancel();
-        }
         const reply = await fetch(url + path + target.search, { method,
           headers: { Authorization: 'Bearer ' + token,
             ...(req.headers['idempotency-key'] && { 'Idempotency-Key': req.headers['idempotency-key'] }),
@@ -333,6 +324,7 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
         }
         if (validation && method === 'POST' && path === ideaPath + '/experiments') {
           experimentKeys.push(req.headers['idempotency-key']);
+          if (reply.status === 201) browserExperimentId = data.id;
           if (loseExperiment && reply.status === 201) {
             loseExperiment = false;
             return json(res, 503, { error: { code: 'FIXTURE_LOST_ACKNOWLEDGEMENT' } });
@@ -408,7 +400,7 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
         await sleep(125);
       }
       const page = await evaluate('document.querySelector("main")?.innerText ?? document.body.innerText');
-      throw new Error('Browser did not reach: ' + label + '. View: ' + page.slice(0, 500));
+      throw new Error('Browser did not reach: ' + label + '. View: ' + page.slice(researchCase ? -1000 : 0, researchCase ? undefined : 500));
     }
     async function press(name) {
       const selector = '[...document.querySelectorAll("button")].find(b=>b.textContent.trim()===' + JSON.stringify(name) + '&&!b.disabled)';
@@ -483,6 +475,13 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       await text('PLANNED');
       await press('Edit experiment');
       await fill('Edited title', 'Browser stale label');
+      assert.ok(browserExperimentId);
+      const competitor = await fetch(url + '/experiments/' + browserExperimentId + '?projectionVersion=3', {
+        method: 'PATCH', headers: { Authorization: 'Bearer ' + token, 'If-Match': '"v2"', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: 'Browser competing label' }), redirect: 'error'
+      });
+      assert.equal(competitor.status, 200);
+      assert.equal((await competitor.json()).version, 3);
       await press('Save experiment edits');
       await text('This item changed.');
       await text('Browser competing label');
@@ -1330,10 +1329,15 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
       assert.equal(receipt.status, 'SUGGESTED');
       const planned = await validation.patchExperiment(principal, receipt.id, '"v1"', { status: 'PLANNED' }, '3');
       assert.equal(planned.status, 'PLANNED');
+      await assert.rejects(validation.patchExperiment(principal, receipt.id, '"v2"', { status: 'PLANNED' }, '3'),
+        { code: 'INVALID_STATE_TRANSITION' });
       const edited = await validation.patchExperiment(principal, receipt.id, '"v2"', { title: 'New label' }, '3');
       assert.equal(edited.hypothesis, draft.hypothesis);
       assert.equal(edited.method, draft.method);
       assert.deepEqual(await validation.createExperiment(principal, idea, 'fixture-experiment-key', { projection: '3', body: draft }), receipt);
+      await assert.rejects(validation.createExperiment(principal, idea, 'fixture-experiment-key', {
+        projection: '3', body: { ...draft, hypothesis: 'Changed claim' }
+      }), { code: 'IDEMPOTENCY_KEY_REUSED' });
       await assert.rejects(validation.patchExperiment(principal, receipt.id, '"v2"', { title: 'Stale edit' }, '3'),
         { status: 412 });
       const legacy = { title: draft.title, method: draft.method };
@@ -1345,6 +1349,8 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
       await assert.rejects(validation.createExperiment(principal, idea, 'fixture-force-rollback', { projection: '3', body: draft }),
         { code: 'DEPENDENCY_UNAVAILABLE' });
       assert.deepEqual((await validation.experiments(principal, idea, {}, '3')).items, [edited]);
+      assert.equal((await validationPool.query('SELECT id FROM "IdempotencyRecord" WHERE "accountId"=$1 AND key=$2',
+        [principal.localUserId, 'fixture-force-rollback'])).rowCount, 0);
       const competingEdits = await Promise.allSettled([
         validation.patchExperiment(principal, receipt.id, '"v3"', { method: 'First update' }, '3'),
         validation.patchExperiment(principal, receipt.id, '"v3"', { method: 'Second update' }, '3')

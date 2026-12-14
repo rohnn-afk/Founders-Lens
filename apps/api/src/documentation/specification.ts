@@ -179,44 +179,44 @@ const catalog: Record<string, Operation> = {
       headers: { ETag: { description: 'Updated version validator.', schema: { type: 'string' }, example: '"v2"' } } } }
   },
   'get /ideas/:ideaId/assumptions': {
-    operationId: 'listAssumptions', tag: 'Validation', summary: 'List assumptions', description: workspacePaging,
+    operationId: 'getIdeasIdeaIdAssumptions', tag: 'Validation', summary: 'List assumptions', description: workspacePaging,
     parameters: workspaceQuery, extraErrors: [404], responses: { 200: success(pageOf(assumptionDto), { items: [assumption], page }) }
   },
   'post /ideas/:ideaId/assumptions': {
-    operationId: 'createAssumption', tag: 'Validation', summary: 'Create an assumption', description: 'Creates a proposed assumption for founder review.',
+    operationId: 'postIdeasIdeaIdAssumptions', tag: 'Validation', summary: 'Create an assumption', description: 'Creates a proposed assumption for founder review.',
     requestBody: body(schema(assumptionCreate), { statement: assumption.statement }, '64 KiB'),
     extraErrors: [404, 413, 415], responses: { 201: success(assumptionDto, assumption) }
   },
   'patch /assumptions/:assumptionId': {
-    operationId: 'patchAssumption', tag: 'Validation', summary: 'Update an assumption', description: 'Applies an explicit versioned founder decision.',
+    operationId: 'patchAssumptionsAssumptionId', tag: 'Validation', summary: 'Update an assumption', description: 'Applies an explicit versioned founder decision.',
     parameters: [validationMatch], requestBody: body(schema(assumptionPatch), { status: 'ACTIVE' }, '64 KiB'),
     extraErrors: [404, 409, 412, 413, 415, 428], responses: { 200: success(assumptionDto, { ...assumption, status: 'ACTIVE', version: 2 }) }
   },
   'get /assumptions/:assumptionId/evidence-links': {
-    operationId: 'listAssumptionEvidenceLinks', tag: 'Validation', summary: 'List evidence associations',
+    operationId: 'getAssumptionsAssumptionIdEvidenceLinks', tag: 'Validation', summary: 'List evidence associations',
     description: 'Returns same-idea relationships ordered by creation time and evidence ID.',
     parameters: workspaceQuery, extraErrors: [404], responses: { 200: success(pageOf(linkDto), { items: [evidenceLink], page }) }
   },
   'post /assumptions/:assumptionId/evidence-links': {
-    operationId: 'attachAssumptionEvidence', tag: 'Validation', summary: 'Associate evidence',
+    operationId: 'postAssumptionsAssumptionIdEvidenceLinks', tag: 'Validation', summary: 'Associate evidence',
     description: 'Creates or reuses the same relationship to authorized evidence in this idea.',
     requestBody: body(schema(linkCreate), { evidenceId: otherId, relationship: 'CHALLENGES' }, '64 KiB'),
     extraErrors: [404, 409, 413, 415], responses: { 201: success(linkDto, evidenceLink) }
   },
   'delete /assumptions/:assumptionId/evidence-links/:evidenceId': {
-    operationId: 'detachAssumptionEvidence', tag: 'Validation', summary: 'Remove an evidence association',
+    operationId: 'deleteAssumptionsAssumptionIdEvidenceLinksEvidenceId', tag: 'Validation', summary: 'Remove an evidence association',
     description: 'Removes the relationship and preserves the underlying evidence.',
     extraErrors: [404], responses: { 204: { description: 'No content' } }
   },
   'get /ideas/:ideaId/experiments': {
-    operationId: 'listExperiments', tag: 'Validation', summary: 'List experiments', description: 'Lists authorized experiments with a projection-bound cursor.',
+    operationId: 'getIdeasIdeaIdExperiments', tag: 'Validation', summary: 'List experiments', description: 'Lists authorized experiments with a projection-bound cursor.',
     parameters: [...workspaceQuery, experimentProjection(['1', '2', '3'])], extraErrors: [404],
     responses: { 200: success(z.union([pageOf(experimentLegacy), pageOf(experimentV2), pageOf(experimentV3)]),
       { items: [{ ...experiment, ...experimentDraft, successCriteria: null }], page }) }
   },
   'post /ideas/:ideaId/experiments': {
-    operationId: 'createExperiment', tag: 'Validation', summary: 'Record an experiment draft',
-    description: 'Version 3 creates a suggested experiment and returns its original minimal receipt. Fresh historical creates require an explicit hypothesis.',
+    operationId: 'postIdeasIdeaIdExperiments', tag: 'Validation', summary: 'Record an experiment draft',
+    description: 'Version 3 creates a suggested experiment and returns its original minimal receipt. Fresh version-1 requests fail with EXPERIMENT_HYPOTHESIS_REQUIRED.',
     parameters: [key, experimentProjection(['1', '3'])],
     requestBody: body(schema(z.union([experimentCreate, experimentCreateLegacy])), experimentDraft, '64 KiB'),
     extraErrors: [404, 409, 413, 415],
@@ -224,7 +224,7 @@ const catalog: Record<string, Operation> = {
       headers: { ETag: { description: 'Original acceptance version.', schema: { type: 'string' } } } } }
   },
   'patch /experiments/:experimentId': {
-    operationId: 'patchExperiment', tag: 'Validation', summary: 'Update or confirm an experiment',
+    operationId: 'patchExperimentsExperimentId', tag: 'Validation', summary: 'Update or confirm an experiment',
     description: 'Applies the founder’s versioned edit or lifecycle decision.',
     parameters: [validationMatch, experimentProjection(['1', '3'])],
     requestBody: body(schema(z.union([experimentPatch, experimentPatchLegacy])), { status: 'PLANNED' }, '64 KiB'),

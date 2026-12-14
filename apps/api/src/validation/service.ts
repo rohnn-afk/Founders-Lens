@@ -191,7 +191,10 @@ export function createValidationService(client: PrismaClient, authority: Suppres
     },
     createExperiment(principal: Principal, ideaId: string, key: string, intent: Creation) {
       const scope = { accountId: principal.localUserId, operationType, targetScope: ideaId, key };
-      const fingerprint = createHash('sha256').update(JSON.stringify([intent.projection, intent.body])).digest('hex');
+      const fields = [intent.body.title, intent.body.method, intent.body.assumptionId ?? null, intent.body.successCriteria ?? null];
+      const semantics = intent.projection === '3' ? [operationType, 3, ...fields, intent.body.hypothesis]
+        : [operationType, ...fields];
+      const fingerprint = createHash('sha256').update(JSON.stringify(semantics)).digest('hex');
       return scoped(principal, ideaId, 'write', async (tx, now) => {
         const previous = await tx.idempotencyRecord.findUnique({ where: { accountId_operationType_targetScope_key: scope },
           select: { id: true, algorithmVersion: true, requestFingerprint: true, status: true, responseStatus: true,
