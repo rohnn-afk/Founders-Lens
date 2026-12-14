@@ -1474,9 +1474,9 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
       const port = await loopback(server);
       await browserJourney({ account: browserAccount, idea: browserIdea, url: 'http://127.0.0.1:' + port + '/api/v1',
         token, allowed: new Set(), researchCase: { conversation: browserConversation, addNewerEvidence: () => fixture.query(`
-          INSERT INTO public."EvidenceRecord" (id,"ideaId",origin,finding,"createdAt")
+          INSERT INTO public."EvidenceRecord" (id,"ideaId",origin,finding)
           VALUES ${Array.from({ length: 25 }, (_, index) =>
-            `($${index + 2},$1,'USER_REPORT','Fixture evidence on the newer page',clock_timestamp())`).join(',')}`,
+            `($${index + 2},$1,'USER_REPORT','Fixture evidence on the newer page')`).join(',')}`,
         [browserIdea, ...Array.from({ length: 25 }, () => randomUUID())]) } });
       const browserAssumptions = (await validation.assumptions(browserPrincipal, browserIdea, {})).items;
       assert.equal(browserAssumptions.length, 1);
