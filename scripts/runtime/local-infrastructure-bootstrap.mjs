@@ -39,7 +39,9 @@ const roles = {
   fl_p9_worker: 'FL_P9_WORKER_PASSWORD'
 };
 if (offline) Object.assign(roles, { fl_p7_idea_create: 'FL_P7_IDEA_CREATE_PASSWORD', fl_idea_edit: 'FL_IDEA_EDIT_PASSWORD' });
-if (dev) Object.assign(roles, { fl_memory_review: 'FL_MEMORY_REVIEW_PASSWORD' });
+if (dev) Object.assign(roles, { fl_memory_review: 'FL_MEMORY_REVIEW_PASSWORD',
+  fl_research_admission: 'FL_RESEARCH_ADMISSION_PASSWORD', fl_research_worker: 'FL_RESEARCH_WORKER_PASSWORD',
+  fl_research_dispatch: 'FL_RESEARCH_DISPATCH_PASSWORD' });
 const fresh = () => randomBytes(32).toString('hex');
 const docker = (args, env = process.env, input) => {
   const command = spawnSync('docker', ['--context', 'desktop-linux', ...args], { env, input, encoding: 'utf8', timeout: 90_000 });
@@ -172,7 +174,14 @@ try {
   }
   await primary.query(`GRANT CONNECT ON DATABASE ${target.database} TO fl_p9_submit, fl_p9_dispatch, fl_p9_worker, fl_p9_context_verifier`);
   await primary.query(await readFile('scripts/database/local-generation-grants.sql', 'utf8'));
-  if (dev) await primary.query(await readFile('scripts/database/local-memory-review-grants.sql', 'utf8'));
+  if (dev) {
+    await primary.query(await readFile('scripts/database/local-memory-review-grants.sql', 'utf8'));
+    await primary.query(await readFile('scripts/database/local-research-consent-grants.sql', 'utf8'));
+    await primary.query(`GRANT CONNECT ON DATABASE ${target.database} TO fl_research_admission,fl_research_worker,fl_research_dispatch`);
+    for (const name of ['admission', 'invocation', 'dispatch']) {
+      await primary.query(await readFile('scripts/database/local-research-' + name + '-grants.sql', 'utf8'));
+    }
+  }
   await primary.query('ALTER ROLE fl_p6_provision NOLOGIN PASSWORD NULL');
   await authority.query(`REVOKE CONNECT, TEMPORARY ON DATABASE postgres,template1 FROM PUBLIC;
     GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO ledger_reader`);
@@ -200,7 +209,7 @@ try {
     FL_LOCAL_PRIMARY_DATABASE: target.database, FL_P6_WORKSPACE_PASSWORD: env.FL_P6_WORKSPACE_PASSWORD, FL_P6_SUBJECT_KEY_V1: env.FL_P6_SUBJECT_KEY_V1,
     FL_SUPPRESSION_READER_PASSWORD: env.FL_SUPPRESSION_READER_PASSWORD, FL_P8_CONVERSATIONS_PASSWORD: env.FL_P8_CONVERSATIONS_PASSWORD,
     FL_P9_SUBMIT_PASSWORD: env.FL_P9_SUBMIT_PASSWORD,
-    ...(dev && { FL_MEMORY_REVIEW_PASSWORD: env.FL_MEMORY_REVIEW_PASSWORD }),
+    ...(dev && { FL_MEMORY_REVIEW_PASSWORD: env.FL_MEMORY_REVIEW_PASSWORD, FL_RESEARCH_ADMISSION_PASSWORD: env.FL_RESEARCH_ADMISSION_PASSWORD }),
     ...(offline && { FL_P7_IDEA_CREATE_PASSWORD: env.FL_P7_IDEA_CREATE_PASSWORD, FL_IDEA_EDIT_PASSWORD: env.FL_IDEA_EDIT_PASSWORD }) };
   await save(files[1], { ...api, FL_P6_GENESIS: Buffer.from(JSON.stringify({ record,
     integrity: mac(env.FL_P6_GENESIS_KEY, ['p6-fresh-genesis-v1', record]) })).toString('base64url') });
@@ -209,7 +218,8 @@ try {
     FL_P9_AUTHORITY_DATABASE_URL: pgUrl(target.authorityPort, 'suppression_proof', 'ledger_reader', env.FL_SUPPRESSION_READER_PASSWORD),
     FL_P9_DISPATCH_DATABASE_URL: pgUrl(target.primaryPort, target.database, 'fl_p9_dispatch', env.FL_P9_DISPATCH_PASSWORD),
     FL_P9_VERIFIER_DATABASE_URL: pgUrl(target.primaryPort, target.database, 'fl_p9_context_verifier', env.FL_P9_VERIFIER_PASSWORD),
-    FL_P9_WORKER_DATABASE_URL: pgUrl(target.primaryPort, target.database, 'fl_p9_worker', env.FL_P9_WORKER_PASSWORD) });
+    FL_P9_WORKER_DATABASE_URL: pgUrl(target.primaryPort, target.database, 'fl_p9_worker', env.FL_P9_WORKER_PASSWORD),
+    ...(dev && { FL_RESEARCH_WORKER_PASSWORD: env.FL_RESEARCH_WORKER_PASSWORD, FL_RESEARCH_DISPATCH_PASSWORD: env.FL_RESEARCH_DISPATCH_PASSWORD }) });
   console.log(JSON.stringify({ primary: primaryId, authority: authorityId, redis: 'READY' }));
 } catch (error) {
   const detail = error?.code === 'ERR_ASSERTION' && typeof error.message === 'string' ? `: ${error.message}` :

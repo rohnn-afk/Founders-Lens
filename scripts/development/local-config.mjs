@@ -101,10 +101,18 @@ export async function loadDevConfig(environment = process.env) {
   if (worker.FL_P9_RETAINED_VERSIONS !== '1' || authorityNames.some(name => worker[name] !== api[name])) {
     throw new Error('Local authority configuration differs across processes');
   }
+  const research = [runtime.FL_RESEARCH_ADMISSION_PASSWORD, worker.FL_RESEARCH_WORKER_PASSWORD,
+    worker.FL_RESEARCH_DISPATCH_PASSWORD];
+  if (research.some(value => value !== undefined) && !research.every(value => /^[0-9a-f]{64}$/.test(value ?? ''))) {
+    throw new Error('Incomplete local research credentials');
+  }
+  if (runtime.FL_RESEARCH_ADMISSION_PASSWORD) api.FL_RESEARCH_ADMISSION_PASSWORD = runtime.FL_RESEARCH_ADMISSION_PASSWORD;
   return Object.freeze({ operator, api, clerk, genesis: encoded.record,
-    worker: pick(worker, [...authorityNames, 'FL_P9_RETAINED_VERSIONS', 'FL_P9_REDIS_URL',
+    worker: { ...pick(worker, [...authorityNames, 'FL_P9_RETAINED_VERSIONS', 'FL_P9_REDIS_URL',
       'FL_P9_AUTHORITY_DATABASE_URL', 'FL_P9_DISPATCH_DATABASE_URL', 'FL_P9_VERIFIER_DATABASE_URL',
-      'FL_P9_WORKER_DATABASE_URL']) });
+      'FL_P9_WORKER_DATABASE_URL']), ...(worker.FL_RESEARCH_WORKER_PASSWORD && {
+        FL_RESEARCH_WORKER_PASSWORD: worker.FL_RESEARCH_WORKER_PASSWORD,
+        FL_RESEARCH_DISPATCH_PASSWORD: worker.FL_RESEARCH_DISPATCH_PASSWORD }) } });
 }
 
 /** Recheck both PostgreSQL control identities and Redis before starting app processes. */

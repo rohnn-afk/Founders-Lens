@@ -4,7 +4,7 @@ import { json, Router, type Request, type Response } from 'express';
 import { SecurityError, securityFailure } from '../security/errors.js';
 import type { Principal } from '../security/principal.js';
 import { attachRequestContext, requestContext } from '../security/request-context.js';
-import { conversationCreate, emptyQuery, etag, ideaCreate, ideaDetailsPatch, ideaPatch, idempotencyKey, ifMatch, input,
+import { conversationConsentPatch, conversationCreate, emptyQuery, etag, ideaCreate, ideaDetailsPatch, ideaPatch, idempotencyKey, ifMatch, input,
   listQuery, preferencesPatch, uuid, WorkspaceError } from './contracts.js';
 import type { WorkspaceService } from './service.js';
 import { messageCreate, SubmissionError, transcriptQuery, type MessageCreate, type TranscriptQuery } from '../submission/contracts.js';
@@ -20,17 +20,17 @@ type WorkspaceRouteOperations = Pick<WorkspaceService,
   'ideas' | 'createIdea' | 'idea' | 'patchIdea' | 'conversations' | 'createConversation' | 'conversation' | 'preferences'>;
 
 const parseJson = json({ limit: '64kb' });
-function sendReadDto(response: Response, dto: unknown): void {
+export function sendReadDto(response: Response, dto: unknown): void {
   // Express json() can turn a matching cache validator into 304. These no-store
   // reads require a 200 DTO, even though the version ETag is useful for writes.
   response.status(200).type('application/json').end(JSON.stringify(dto));
 }
-function readSingleHeader(request: Request, name: string) {
+export function readSingleHeader(request: Request, name: string) {
   const names = request.rawHeaders.filter((_, i) => i % 2 === 0 && request.rawHeaders[i]?.toLowerCase() === name);
   if (names.length > 1) throw new WorkspaceError(400, 'VALIDATION_ERROR');
   return request.get(name);
 }
-function parseRequestBody(request: Request, response: Response, parser = parseJson): Promise<void> {
+export function parseRequestBody(request: Request, response: Response, parser = parseJson): Promise<void> {
   if (!request.is('application/json')) throw new WorkspaceError(415, 'UNSUPPORTED_MEDIA_TYPE');
   return new Promise((resolve, reject) => parser(request, response, error => {
     if (!error) resolve();
@@ -40,7 +40,7 @@ function parseRequestBody(request: Request, response: Response, parser = parseJs
 }
 
 /** Authenticate before validation and keep private errors and responses out of caches. */
-function authenticatedRequest(authenticate: Authenticate, action: Handler) {
+export function authenticatedRequest(authenticate: Authenticate, action: Handler) {
   return async (request: Request, response: Response) => {
     response.set('Cache-Control', 'no-store');
     const requestId = requestContext(response).requestId;
@@ -67,6 +67,7 @@ export type LocalConversationOperations = {
   conversation(principal: Principal, id: string): Promise<unknown>;
   history(principal: Principal, id: string, query: TranscriptQuery): Promise<unknown>;
   create?: (principal: Principal, id: string, body: z.infer<typeof conversationCreate>) => Promise<unknown>;
+  consent?: (principal: Principal, id: string, match: string, enabled: boolean) => ReturnType<WorkspaceService['updateConversationConsent']>;
   save?: (principal: Principal, id: string, key: string, body: MessageCreate) => Promise<unknown>;
 };
 
@@ -133,8 +134,20 @@ export function localConversationRoutes(operations: LocalConversationOperations,
     input(emptyQuery, req.query);
     const conversation = await operations.conversation(principal, routeId(req, 'conversationId'));
     if (operations.save) res.set('X-Workspace-Message-Save', 'enabled');
+    if (operations.consent) res.set('X-Workspace-Research-Consent', 'enabled');
     sendReadDto(res, conversation);
   }));
+  if (operations.consent) {
+    const updateConsent = operations.consent;
+    documentedRoute(router, 'patch', '/conversations/:conversationId', handle(async (req, res, principal) => {
+      input(emptyQuery, req.query);
+      const id = routeId(req, 'conversationId'), match = ifMatch(readSingleHeader(req, 'if-match'));
+      await parseRequestBody(req, res);
+      const result = await updateConsent(principal, id, match, input(conversationConsentPatch, req.body).proactiveResearch);
+      res.set('ETag', etag(result.version));
+      sendReadDto(res, result);
+    }));
+  }
   documentedRoute(router, 'get', '/conversations/:conversationId/messages', handle(async (req, res, principal) => {
     sendReadDto(res, await operations.history(principal, routeId(req, 'conversationId'), input(transcriptQuery, req.query)));
   }));

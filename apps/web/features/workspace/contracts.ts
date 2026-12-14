@@ -11,13 +11,22 @@ export type Idea = {
 };
 export type Conversation = {
   id: string; ideaId: string; title?: string | null; status: 'ACTIVE' | 'ARCHIVED';
-  proactiveResearch: boolean; version: number; createdAt?: string; canReviewMemory?: boolean;
+  proactiveResearch: boolean; version: number; createdAt?: string; canReviewMemory?: boolean; canUpdateResearchConsent?: boolean;
+  canResearch?: boolean;
 };
+export type ResearchJob = { id: string; ideaId: string; question: string; geography: string | null; createdAt: string;
+  status: 'QUEUED' | 'RUNNING' | 'SUCCEEDED' | 'INSUFFICIENT_EVIDENCE' | 'FAILED' | 'LIMIT_REACHED' | 'CANCELLED';
+  failure: string | null };
+export type ResearchEvidence = { id: string; ideaId: string; researchJobId: string | null; finding: string; origin: string;
+  trust: string; sourceUrl: string | null; sourceTitle: string | null; sourcePublisher: string | null;
+  sourceObservedAt: string | null; retrievedAt: string | null; geography: string | null; periodStart: string | null;
+  periodEnd: string | null; limitations: string | null };
+export type ResearchRequest = { question: string; geography?: string };
 export type Page<T> = { items: T[]; page: { nextCursor: string | null; hasMore: boolean } };
 export type ConversationPage = Page<Conversation> & { canCreate?: boolean };
 export type IdeaCreate = { title: string; summary?: string };
 export type IdeaEdit = { title?: string; summary?: string | null };
-export type ConversationCreate = { title?: string; proactiveResearch?: boolean };
+export type ConversationCreate = { title?: string; proactiveResearch?: false };
 
 // An adapter supplies decoded DTOs and HTTP failures. No credentials belong
 // in view state or in the session snapshot used to scope this client.
@@ -69,6 +78,12 @@ export type MemoryRevision = { id: string; memoryId: string; version: number; te
 export type MemoryPatch = { text: string } | { status: 'REMOVED' };
 export type MemoryDecision = { action: 'accept' | 'dismiss'; id: string; version: number; key: string; approvedText?: string };
 export interface WorkspaceApi {
+  research?: {
+    submit(ideaId: string, body: ResearchRequest, key: string, signal: AbortSignal): Promise<Reply<ResearchJob>>;
+    jobs(ideaId: string, cursor: string | null, signal: AbortSignal): Promise<Reply<Page<ResearchJob>>>;
+    evidence(ideaId: string, cursor: string | null, signal: AbortSignal): Promise<Reply<Page<ResearchEvidence>>>;
+  };
+  updateResearchConsent?(ideaId: string, id: string, version: number, enabled: boolean, signal: AbortSignal): Promise<Reply<Conversation>>;
   memories?(id: string, cursor: string | null, signal: AbortSignal): Promise<Reply<Page<ActiveMemory>>>;
   memoryRevisions?(id: string, cursor: string | null, signal: AbortSignal): Promise<Reply<Page<MemoryRevision>>>;
   patchMemory?(ideaId: string, id: string, version: number, body: MemoryPatch,

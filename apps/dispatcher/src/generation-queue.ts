@@ -8,10 +8,12 @@ export type PublicationWindow = {
   remainingMs: () => number;
   recheck: () => Promise<(() => number) | undefined>;
 };
-type Broker = Queue<{ generationId: string }, void, 'generation.requested'>;
+type Broker = Queue<{ generationId: string } | { jobId: string; version: 1 }, void, 'generation.requested' | 'research.requested'>;
 type Connection = { queue: Pick<Broker, 'waitUntilReady' | 'getJob' | 'add' | 'close'>; disconnect: () => void };
 
-export function generationQueue(url: URL, prefix: string, connect?: () => Connection, expectedPort?: number | true) {
+export function generationQueue(url: URL, prefix: string, connect?: () => Connection, expectedPort?: number | true,
+  domain: 'generation' | 'research' = 'generation') {
+  const name = domain === 'research' ? 'research.requested' : 'generation.requested';
   function open() {
     const legacy = url.port === '56380' && prefix === 'founders-lens-m05-test-ffb11ac8-505a-4094-bd89-8367450022e9';
     // The local runtime and disposable integration fixture use distinct loopback ports.
@@ -26,7 +28,7 @@ export function generationQueue(url: URL, prefix: string, connect?: () => Connec
       lazyConnect: true, enableOfflineQueue: false, maxRetriesPerRequest: 0,
       retryStrategy: () => null, autoResendUnfulfilledCommands: false, connectTimeout: policy.enqueueMs
     });
-    const queue = new Queue<{ generationId: string }, void, 'generation.requested'>('generation', {
+    const queue: Broker = new Queue(domain, {
       prefix, connection: createIORedisClient(redis)
     });
     // Raw broker errors may include commands or connection details.
@@ -76,12 +78,14 @@ export function generationQueue(url: URL, prefix: string, connect?: () => Connec
     const job = await queue.getJob(generationId);
     if (!active()) throw new Error('Broker window ended');
     if (!job) return 'missing';
-    if (job.name !== 'generation.requested' || !job.data || Object.keys(job.data).length !== 1 ||
-      job.data.generationId !== generationId) return 'mismatch';
+    if (job.name !== name || !job.data || (domain === 'research'
+      ? Object.keys(job.data).length !== 2 || !('jobId' in job.data) || job.data.jobId !== generationId || job.data.version !== 1
+      : Object.keys(job.data).length !== 1 || !('generationId' in job.data) || job.data.generationId !== generationId)) return 'mismatch';
     const state = await job.getState();
     if (!active()) throw new Error('Broker window ended');
     if (state === 'unknown') throw new Error('Broker job state unavailable');
-    return state === 'failed' ? 'failed' : 'retained';
+    if (state === 'failed') return 'failed';
+    return domain === 'research' && state === 'completed' ? 'finished' : 'retained';
   }
   return {
     lookup(generationId: string, remainingMs: () => number) {
@@ -100,15 +104,20 @@ export function generationQueue(url: URL, prefix: string, connect?: () => Connec
         // must independently gate private reads, execution and finalization.
         const remaining = await window.recheck();
         if (!remaining || !active() || remaining() <= 0) return 'blocked' as const;
-        if (existing !== 'missing') return existing;
+        if (existing === 'finished') {
+          // A recovered QUEUED attempt may reuse its ID after the old delivery ended.
+          const completed = await queue.getJob(generationId);
+          if (completed && await completed.getState() === 'completed' && active() && remaining() > 0) await completed.remove();
+        } else if (existing !== 'missing') return existing;
         tighten(remaining());
         if (!active() || remaining() <= 0) return 'blocked' as const;
         // A stable job ID deduplicates retained jobs. PostgreSQL still owns
         // the intent if Redis loses the job or the acknowledgement is lost.
-        await queue.add('generation.requested', { generationId }, {
+        await queue.add(name, domain === 'research' ? { jobId: generationId, version: 1 } : { generationId }, {
           jobId: generationId, attempts: 1, removeOnComplete: policy.retention, removeOnFail: policy.retention
         });
-        return inspect(queue, generationId, () => active() && remaining() > 0);
+        const outcome = await inspect(queue, generationId, () => active() && remaining() > 0);
+        return outcome === 'finished' ? 'retained' : outcome;
       });
     },
     close() {

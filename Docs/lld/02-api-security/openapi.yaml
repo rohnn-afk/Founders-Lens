@@ -3355,10 +3355,20 @@ components:
         createdAt:
           type: string
           format: date-time
+        question:
+          type: string
+        geography:
+          type: [string, "null"]
+        failure:
+          enum: [INVALID_RESULT, SCOPE_UNAVAILABLE, PROVIDER_OUTCOME_UNKNOWN, PUBLICATION_UNAVAILABLE, EXECUTION_EXHAUSTED, RESEARCH_UNAVAILABLE, null]
       required:
         - id
         - ideaId
         - status
+        - createdAt
+        - question
+        - geography
+        - failure
     Evidence:
       type: object
       additionalProperties: false
@@ -3369,6 +3379,9 @@ components:
         ideaId:
           type: string
           format: uuid
+        researchJobId:
+          type: [string, "null"]
+          format: uuid
         finding:
           type: string
         origin:
@@ -3377,6 +3390,7 @@ components:
             - EXTERNAL_SOURCE
             - USER_REPORT
             - MODEL_INFERENCE
+            - SYNTHETIC
         trust:
           type: string
           enum:
@@ -3431,6 +3445,7 @@ components:
         - id
         - ideaId
         - finding
+        - researchJobId
         - origin
         - trust
         - sourceUrl
@@ -3756,6 +3771,8 @@ components:
           maxLength: 200
         proactiveResearch:
           type: boolean
+          const: false
+          default: false
     ConversationPatch:
       type: object
       additionalProperties: false

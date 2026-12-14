@@ -125,6 +125,29 @@ test('idea editor sends the original version and surfaces a stale write without 
   assert.deepEqual(await client.editIdea('idea-id', 2, patch, signal), ok(updated));
 });
 
+test('research consent uses the selected conversation version and leaves stale writes to reconciliation', async t => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: { location: { origin: 'http://127.0.0.1:3000' } } });
+  t.after(() => { if (previous) Object.defineProperty(globalThis, 'window', previous); else delete globalThis.window; });
+  const responses = [new Response(null, { status: 412 }),
+    Response.json({ ...chat('chat', 'idea'), version: 2, proactiveResearch: true },
+      { headers: { 'X-Workspace-Research-Consent': 'enabled' } })];
+  const request = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, 'http://127.0.0.1:3001/api/v1/conversations/chat');
+    if (options.method === 'PATCH') {
+      assert.equal(options.headers['If-Match'], '"v1"');
+      assert.deepEqual(JSON.parse(options.body), { proactiveResearch: true });
+    } else assert.equal(options.method, 'GET');
+    return responses.shift();
+  });
+  const { api } = createLocalConversationApi(async () => 'fixture-token');
+  const signal = new AbortController().signal;
+  assert.deepEqual(await api.updateResearchConsent('idea', 'chat', 1, true, signal), { status: 412 });
+  assert.equal(request.mock.callCount(), 1);
+  assert.deepEqual(await api.conversation('chat', signal), ok({ ...chat('chat', 'idea'), version: 2,
+    proactiveResearch: true, canUpdateResearchConsent: true }));
+});
+
 test('generation capability distinguishes save-only access from a failed read', async t => {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'window');
   Object.defineProperty(globalThis, 'window', { configurable: true, value: { location: { origin: 'http://127.0.0.1:3000' } } });

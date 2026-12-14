@@ -16,13 +16,14 @@ type VerifyDeadline = () => Promise<number | void>;
 
 /** Supply separate verified permissions to the existing conversation and transcript services. */
 export function localConversationOperations(client: PrismaClient, authority: SuppressionAuthority, cursorSecret: Buffer,
-  permissions: { read: VerifyDeadline; create?: VerifyDeadline; save?: VerifyDeadline }): LocalConversationOperations {
+  permissions: { read: VerifyDeadline; create?: VerifyDeadline; save?: VerifyDeadline;
+    consent?: { verify: () => Promise<number>; target: string } }): LocalConversationOperations {
   const workspaceRepository = new WorkspaceRepository(client);
   const submissionRepository = createSubmissionRepository(client);
   const cursor = new WorkspaceCursor(cursorSecret);
 
   async function withClearance<T>(verify: VerifyDeadline,
-    action: (scopedAuthority: SuppressionAuthority, requireFresh: () => void) => Promise<T>) {
+    action: (scopedAuthority: SuppressionAuthority, requireFresh: () => void, deadline: () => number) => Promise<T>) {
     let deadline = (await verify()) ?? Infinity;
     const requireFresh = () => {
       if (Date.now() >= deadline) throw new SecurityError('DEPENDENCY_UNAVAILABLE');
@@ -39,7 +40,7 @@ export function localConversationOperations(client: PrismaClient, authority: Sup
       requireFresh();
     }
     let result: T;
-    try { result = await action(scopedAuthority, requireFresh); }
+    try { result = await action(scopedAuthority, requireFresh, () => deadline); }
     catch (error) {
       // A conflict reveals the existence of an earlier intent in this scope.
       if (error instanceof SubmissionError && error.code === 'IDEMPOTENCY_KEY_REUSED') await verifyResponse();
@@ -49,7 +50,7 @@ export function localConversationOperations(client: PrismaClient, authority: Sup
     return result;
   }
   const workspace = (scoped: SuppressionAuthority) => new WorkspaceService(workspaceRepository, cursor, scoped);
-  const { read, create, save } = permissions;
+  const { read, create, save, consent } = permissions;
   return {
     idea: (principal, id) => withClearance(read, (scoped, fresh) => workspace(scoped).idea(principal, id, fresh)),
     conversations: (principal, id, query) => withClearance(read, (scoped, fresh) => workspace(scoped).conversations(principal, id, query, fresh)),
@@ -58,6 +59,9 @@ export function localConversationOperations(client: PrismaClient, authority: Sup
       { clock: () => new Date(), cursorSecret }).history(principal, id, query, fresh)),
     ...(create && { create: (principal, id, body) => withClearance(create,
       (scoped, fresh) => workspace(scoped).createConversation(principal, id, body, fresh)) }),
+    ...(consent && { consent: (principal, id, match, enabled) => withClearance(consent.verify,
+      (scoped, _fresh, deadline) => workspace(scoped).updateConversationConsent(principal, id, match,
+        enabled, consent.target, deadline)) }),
     ...(save && { save: (principal, id, key, body) => withClearance(save,
       (scoped, fresh) => saveUserMessage(client, submissionRepository, scoped, principal, id, key, body, fresh)) })
   };

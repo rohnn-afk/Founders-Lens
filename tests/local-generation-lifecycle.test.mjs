@@ -25,10 +25,18 @@ import { memoryReviewService } from '../apps/api/dist/memory-review/service.js';
 import { memoryReviewRoutes } from '../apps/api/dist/workspace/routes.js';
 import { localGenerationPolicy } from '../apps/api/dist/generation/local-policy.js';
 import { submissionRoutes } from '../apps/api/dist/submission/routes.js';
+import { submissionOperation } from '../apps/api/dist/submission/contracts.js';
 import { createGenerationRepository } from '../apps/api/dist/generation/repository.js';
 import { createGenerationService } from '../apps/api/dist/generation/service.js';
 import { generationRoutes } from '../apps/api/dist/generation/routes.js';
 import { localConversationOperations } from '../apps/api/dist/workspace/local-conversations.js';
+import { createResearchAdmission } from '../apps/api/dist/research/admission.js';
+import { createResearchReads } from '../apps/api/dist/research/reads.js';
+import { researchProfile } from '../apps/api/dist/research/contracts.js';
+import { createResearchWorker } from '../apps/worker/dist/research-worker.js';
+import { startLocalResearch } from '../apps/generation/local-research-runtime.mjs';
+import { researchRoutes } from '../apps/api/dist/research/routes.js';
+import { attachRequestContext } from '../apps/api/dist/security/request-context.js';
 import { localConversationRoutes } from '../apps/api/dist/workspace/routes.js';
 import { suppressionScopeKey } from '../apps/api/dist/security/suppression-authority.js';
 import { dispatcher } from '../apps/dispatcher/dist/dispatch.js';
@@ -126,7 +134,7 @@ async function unusedPort() {
   return port;
 }
 
-async function browserJourney({ account, idea, url, token, allowed, delivered, setFake, verifyUsage, memoryReviewCase }) {
+async function browserJourney({ account, idea, url, token, allowed, delivered, setFake, verifyUsage, memoryReviewCase, researchCase }) {
   const temp = await realpath(tmpdir());
   const root = await mkdtemp(join(temp, 'fl-m05-browser-'));
   const children = [];
@@ -153,6 +161,15 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
     }
     const source = await readFile('tests/fixtures/m05-workspace-browser.tsx', 'utf8');
     await writeFile(join(web, 'app', 'app', 'layout.tsx'), source.replace('__M05_FIXTURE_ACCOUNT__', account));
+    if (researchCase) {
+      const endpointPath = join(web, 'features', 'workspace', 'endpoints.ts');
+      const before = await readFile(endpointPath, 'utf8');
+      const after = before.replace("return { origin: 'http://127.0.0.1:3000', api: 'http://127.0.0.1:3001/api/v1' };",
+        "const origin = typeof window === 'undefined' ? 'http://127.0.0.1' : window.location.origin;\n" +
+        "    return { origin, api: origin + '/__m05/api' };");
+      assert.notEqual(after, before);
+      await writeFile(endpointPath, after);
+    }
     const next = require.resolve('next/dist/bin/next');
     const nextPort = await unusedPort(), edgePort = await unusedPort();
     await promisify(execFile)(process.execPath, [next, 'build', '--webpack'], {
@@ -160,7 +177,9 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
     });
     child(process.execPath, [next, 'start', '--hostname', '127.0.0.1', '--port', String(nextPort)], web);
     let loseSubmission = true, pauseStatus = false, archived = false, deny = false, dispatchFailure;
-    let nextGeneration, first = memoryReviewCase?.conversation;
+    let nextGeneration, first = memoryReviewCase?.conversation ?? researchCase?.conversation;
+    let loseResearch = Boolean(researchCase), competeWithConsent = Boolean(researchCase);
+    const researchKeys = [];
     let memoryListReads = 0;
     let browserMemoryId;
     const browserCorrection = 'Confirmed through browser correction';
@@ -235,8 +254,13 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
         const memoryChange = browserMemoryId && method === 'PATCH' && path === '/memory/' + browserMemoryId;
         const memoryDecision = memoryReviewCase && method === 'POST' &&
           path === '/memory-proposals/' + memoryReviewCase.proposal + '/accept';
+        const researchSubmit = researchCase && method === 'POST' && path === ideaPath + '/research-jobs';
+        const researchRead = researchCase && method === 'GET' &&
+          [ideaPath + '/research-jobs', ideaPath + '/evidence'].includes(path);
+        const consent = researchCase && method === 'PATCH' && path === conversationPath;
         if (!(workspaceRead || create || generationRead || cancellation || (messages && ['GET', 'POST'].includes(method)) ||
-          (correlation && method === 'GET') || regeneration || memoryList || memoryDecision || approvedMemories || memoryHistory || memoryChange) ||
+          (correlation && method === 'GET') || regeneration || memoryList || memoryDecision || approvedMemories || memoryHistory ||
+          memoryChange || researchSubmit || researchRead || consent) ||
           [...target.searchParams.keys()].some(key => !messages || method !== 'GET' || key !== 'cursor')) return json(res, 404, {});
         if (deny) return json(res, 404, { error: { code: 'NOT_FOUND' } });
         if (memoryList) memoryListReads++;
@@ -266,13 +290,31 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
           assert.equal(competing.status, 200);
           await competing.body?.cancel();
         }
+        if (consent && competeWithConsent) {
+          competeWithConsent = false;
+          const competing = await fetch(url + path, { method: 'PATCH', headers: { Authorization: 'Bearer ' + token,
+            'If-Match': req.headers['if-match'], 'Content-Type': 'application/json' },
+          body: JSON.stringify({ proactiveResearch: true }), redirect: 'error' });
+          assert.equal(competing.status, 200);
+          await competing.body?.cancel();
+        }
         const reply = await fetch(url + path + target.search, { method,
           headers: { Authorization: 'Bearer ' + token,
             ...(req.headers['idempotency-key'] && { 'Idempotency-Key': req.headers['idempotency-key'] }),
-            ...((memoryDecision || memoryChange) && { 'If-Match': req.headers['if-match'] }),
+            ...((memoryDecision || memoryChange || consent) && { 'If-Match': req.headers['if-match'] }),
             ...(length && { 'Content-Type': 'application/json' }) },
           body: length ? Buffer.concat(chunks) : undefined, redirect: 'error' });
         const data = await reply.json();
+        if (researchCase && method === 'GET' && path === conversationPath && reply.status === 200) {
+          return json(res, 200, { ...data, canResearch: true, canUpdateResearchConsent: true });
+        }
+        if (researchSubmit) {
+          researchKeys.push(req.headers['idempotency-key']);
+          if (loseResearch && reply.status === 202) {
+            loseResearch = false;
+            return json(res, 503, { error: { code: 'FIXTURE_LOST_ACKNOWLEDGEMENT' } });
+          }
+        }
         if (memoryDecision && reply.status === 200) browserMemoryId = data.id;
         if (memoryChange && memoryBody === '{"status":"REMOVED"}' && reply.status === 200) {
           return json(res, 503, { error: { code: 'DEPENDENCY_UNAVAILABLE' } });
@@ -302,9 +344,10 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
     const port = await loopback(proxy);
     const origin = 'http://127.0.0.1:' + port;
     await until(async () => (await fetch('http://127.0.0.1:' + nextPort).catch(() => null))?.ok);
-    const executable = memoryReviewCase ? (await import('playwright')).chromium.executablePath() : edge;
+    const chromium = Boolean(memoryReviewCase || researchCase);
+    const executable = chromium ? (await import('playwright')).chromium.executablePath() : edge;
     child(executable, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
-      ...(memoryReviewCase ? ['--no-sandbox'] : []),
+      ...(chromium ? ['--no-sandbox'] : []),
       '--remote-debugging-address=127.0.0.1', '--remote-debugging-port=' + edgePort,
       '--user-data-dir=' + join(root, 'profile'), 'about:blank']);
     const endpoint = await until(async () => {
@@ -356,6 +399,35 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
     await cdp('Page.bringToFront');
     await cdp('Emulation.setFocusEmulationEnabled', { enabled: true });
     await cdp('Emulation.setDeviceMetricsOverride', { width: 375, height: 720, deviceScaleFactor: 1, mobile: true });
+    if (researchCase) {
+      await cdp('Page.navigate', { url: origin + '/app/ideas/' + idea + '/conversations/' + first });
+      await text('Proactive research Off');
+      await press('Turn proactive research on');
+      await text('Consent changed.');
+      await press('Check current setting');
+      await text('Proactive research On');
+      await press('Turn proactive research off');
+      await text('Proactive research Off');
+      await evaluate(`(() => {
+        const field = document.querySelector('#research-question');
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, 'Browser synthetic research');
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`);
+      await press('Request research');
+      await text('Acceptance could not be confirmed');
+      await press('Retry same request');
+      await text('Research request accepted.');
+      await text('Synthetic test finding');
+      assert.equal(researchKeys.length, 2);
+      assert.ok(researchKeys[0] && researchKeys[0] === researchKeys[1]);
+      const documentStart = await evaluate('performance.timeOrigin');
+      await cdp('Page.reload');
+      await browserWait(async () => (await evaluate('performance.timeOrigin')) !== documentStart, 'research page reload');
+      await text('Proactive research Off');
+      await text('Browser synthetic research');
+      await text('Synthetic test finding');
+      return;
+    }
     if (memoryReviewCase) {
       const buttonExists = name => evaluate('[...document.querySelectorAll("button")].some(b=>b.textContent.trim()===' +
         JSON.stringify(name) + ')');
@@ -547,6 +619,192 @@ async function until(check) {
   throw new Error('Timed out waiting for isolated integration state');
 }
 
+async function verifyResearchInvocationBoundary(admin, password, account, idea) {
+  const job = randomUUID();
+  const { rows: [binding] } = await admin.query(`SELECT system_identifier::text || ':' || d.oid::text AS target,
+    clock_timestamp() + interval '30 seconds' AS clearance FROM pg_control_system(), pg_database d
+    WHERE d.datname = current_database()`);
+  await admin.query(`INSERT INTO public."ResearchJob"
+    (id,"ideaId",query,"dedupeKey",budget,status,"leaseEpoch","leaseClaimant","leaseUntil","deadlineAt")
+    VALUES ($1,$2,'Synthetic test','fixture','{}','RUNNING',1,'fixture-claimant',
+      clock_timestamp()+interval '30 seconds',clock_timestamp()+interval '30 seconds')`, [job, idea]);
+  const worker = new Pool({ host: '127.0.0.1', port: 55439, database, user: 'fl_research_worker', password,
+    max: 2, connectionTimeoutMillis: 1000, statement_timeout: 5000 });
+  const args = [account, idea, job, 'fixture-claimant', 1, binding.target, binding.clearance];
+  const authorize = 'SELECT m07_research.authorize_invocation($1,$2,$3,$4,$5,$6,$7) AS accepted';
+  const observe = 'SELECT m07_research.observe_usage($1,$2,$3,$4,$5,$6,$7,$8) AS accepted';
+  try {
+    assert.equal((await worker.query(authorize, args)).rows[0].accepted, false);
+    await admin.query(`INSERT INTO public."UsageLedger"
+      (id,"accountId","operationType",provider,"reservationId","reservedUnits","measuredUnits",unit,"reconciliationKey")
+      VALUES ($1,$2,'RESEARCH','synthetic-search-v1',$3,1,0,'SEARCH',$4)`,
+    [randomUUID(), account, job, 'research-v1:' + job]);
+    await admin.query('UPDATE public."UsageLedger" SET "reservedUnits"=2 WHERE "reservationId"=$1', [job]);
+    assert.equal((await worker.query(authorize, args)).rows[0].accepted, false);
+    await admin.query('UPDATE public."UsageLedger" SET "reservedUnits"=1 WHERE "reservationId"=$1', [job]);
+    assert.equal((await worker.query(authorize, [...args.slice(0, 6), new Date(0)])).rows[0].accepted, false);
+    const first = await worker.connect();
+    const second = await worker.connect();
+    try {
+      const { rows: [backend] } = await second.query('SELECT pg_backend_pid() AS pid');
+      await first.query('BEGIN');
+      assert.equal((await first.query(authorize, args)).rows[0].accepted, true);
+      const competing = second.query(authorize, args).then(result => result.rows[0].accepted, error => error);
+      try {
+        await until(async () => (await admin.query('SELECT cardinality(pg_blocking_pids($1)) AS count',
+          [backend.pid])).rows[0].count > 0);
+        await first.query('COMMIT');
+        assert.equal(await competing, false);
+      } finally {
+        await first.query('ROLLBACK');
+        await competing;
+      }
+    } finally {
+      second.release();
+      first.release();
+    }
+    await assert.rejects(worker.query('DELETE FROM public."ResearchProviderInvocation"'), { code: '42501' });
+    await assert.rejects(worker.query('UPDATE public."ResearchProviderInvocation" SET "measuredUnits"=1'), { code: '42501' });
+    assert.equal((await worker.query(observe, [...args, 1])).rows[0].accepted, true);
+    assert.equal((await worker.query(observe, [...args, 1])).rows[0].accepted, true);
+    assert.equal((await worker.query(observe, [...args, 0])).rows[0].accepted, false);
+    const { rows: [receipt] } = await admin.query(`SELECT "measuredUnits", "observedAt">="authorizedAt" AS ordered
+      FROM public."ResearchProviderInvocation" WHERE "researchJobId"=$1`, [job]);
+    assert.deepEqual(receipt, { measuredUnits: 1, ordered: true });
+    const publish = 'SELECT m07_research.publish_job($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb) AS accepted';
+    const findings = JSON.stringify([{ finding: 'A synthetic finding.', limitations: 'Test only.' }]);
+    const publication = [...args, 'succeeded', findings];
+    assert.equal((await worker.query(publish, [...args, 'succeeded', JSON.stringify([{ finding: 'Missing limitations' }])]))
+      .rows[0].accepted, false);
+    assert.equal((await worker.query(publish, [...publication.slice(0, 4), 2, ...publication.slice(5)])).rows[0].accepted,
+      false);
+    const attempt = await worker.connect();
+    try {
+      await attempt.query('BEGIN');
+      assert.equal((await attempt.query(publish, publication)).rows[0].accepted, true);
+    } finally {
+      await attempt.query('ROLLBACK');
+      attempt.release();
+    }
+    assert.equal((await admin.query('SELECT id FROM public."EvidenceRecord" WHERE "researchJobId"=$1', [job])).rowCount, 0);
+    assert.equal((await admin.query('SELECT "reservationState" AS state FROM public."UsageLedger" WHERE "reservationId"=$1',
+      [job])).rows[0].state, 'RESERVED');
+    assert.equal((await admin.query('SELECT "measuredUnits" FROM public."ResearchProviderInvocation" WHERE "researchJobId"=$1',
+      [job])).rows[0].measuredUnits, 1);
+    assert.equal((await worker.query(publish, publication)).rows[0].accepted, true);
+    assert.equal((await worker.query(publish, publication)).rows[0].accepted, false);
+    const { rows: [published] } = await admin.query(`SELECT j.status, u."reservationState", e.origin, e.trust
+      FROM public."ResearchJob" j JOIN public."UsageLedger" u ON u."reservationId"=j.id
+      JOIN public."EvidenceRecord" e ON e."researchJobId"=j.id WHERE j.id=$1`, [job]);
+    assert.deepEqual(published, { status: 'SUCCEEDED', reservationState: 'SETTLED', origin: 'SYNTHETIC', trust: 'UNASSESSED' });
+    for (const [state, reservation, errorCode] of [
+      ['unused', 'RELEASED', 'EXECUTION_EXHAUSTED'],
+      ['uncertain', 'RESERVED', 'PROVIDER_OUTCOME_UNKNOWN'],
+      ['measured', 'SETTLED', 'PUBLICATION_UNAVAILABLE'],
+      ['suppressed', 'SETTLED', 'SCOPE_UNAVAILABLE']
+    ]) {
+      const expiredJob = randomUUID();
+      await admin.query(`INSERT INTO public."ResearchJob"
+        (id,"ideaId",query,"dedupeKey",budget,status,"leaseEpoch","leaseClaimant","leaseUntil","deadlineAt")
+        VALUES ($1,$2,'Synthetic recovery',$3,'{"profile":"synthetic-search-v1"}','RUNNING',1,
+          'fixture-claimant',clock_timestamp()+interval '30 seconds',clock_timestamp()+interval '30 seconds')`,
+      [expiredJob, idea, state]);
+      await admin.query(`INSERT INTO public."UsageLedger"
+        (id,"accountId","operationType",provider,"reservationId","reservedUnits","measuredUnits",unit,"reconciliationKey")
+        VALUES ($1,$2,'RESEARCH','synthetic-search-v1',$3,1,0,'SEARCH',$4)`,
+      [randomUUID(), account, expiredJob, 'research-v1:' + expiredJob]);
+      const expiredArgs = [account, idea, expiredJob, ...args.slice(3)];
+      if (state === 'uncertain') {
+        let syntheticCalls = 0;
+        const lostAck = createResearchWorker({
+          claim: async () => ({ accountId: account, ideaId: idea, jobId: expiredJob, claimant: 'fixture-claimant',
+            epoch: 1, expiresAt: binding.clearance.getTime() }),
+          authorizeInvocation: async () => {
+            assert.equal((await worker.query(authorize, expiredArgs)).rows[0].accepted, true);
+            throw new Error('Lost committed dispatch acknowledgement');
+          },
+          observeUsage: async () => assert.fail('Unexpected usage observation'),
+          publish: async () => assert.fail('Unexpected evidence publication')
+        }, async () => { syntheticCalls++; return { measuredUnits: 1, result: [] }; });
+        await assert.rejects(lostAck(expiredJob, new AbortController().signal), /Lost committed dispatch acknowledgement/);
+        assert.equal(syntheticCalls, 0);
+      } else if (state === 'measured' || state === 'suppressed') {
+        assert.equal((await worker.query(authorize, expiredArgs)).rows[0].accepted, true);
+        assert.equal((await worker.query(observe, [...expiredArgs, 1])).rows[0].accepted, true);
+      }
+      const deletion = state === 'suppressed' ? randomUUID() : null;
+      if (deletion) {
+        await admin.query(`INSERT INTO public."DataOperation"
+          (id,"accountId","ideaId",kind,"deadlineAt","clerkInstanceId","ownerSubjectKey","deletionScopeKey","deletionState","policyVersion")
+          SELECT $1::uuid,id,$2,'DELETE_IDEA',clock_timestamp()+interval '120 seconds',"clerkInstanceId","subjectKey",
+            $1::uuid::text,'DELETION_REQUESTED','synthetic' FROM public."UserAccount" WHERE id=$3`, [deletion, idea, account]);
+        assert.equal((await worker.query(publish, [...expiredArgs, 'succeeded', findings])).rows[0].accepted, false);
+      }
+      await admin.query(`UPDATE public."ResearchJob" SET "leaseUntil"=clock_timestamp()-interval '1 second',
+        "deadlineAt"=clock_timestamp()-interval '1 second' WHERE id=$1`, [expiredJob]);
+      const recover = 'SELECT m07_research.recover_job($1,$2,$3,$4) AS recovered';
+      const recoverArgs = [account, expiredJob, binding.target, binding.clearance];
+      if (state === 'measured') {
+        const snapshot = async () => (await admin.query(`SELECT to_jsonb(j) AS job,to_jsonb(u) AS reservation,
+          to_jsonb(r) AS receipt,(SELECT count(*) FROM public."EvidenceRecord" WHERE "researchJobId"=j.id) AS evidence
+          FROM public."ResearchJob" j JOIN public."UsageLedger" u ON u."reservationId"=j.id
+          JOIN public."ResearchProviderInvocation" r ON r."researchJobId"=j.id WHERE j.id=$1`, [expiredJob])).rows;
+        const before = await snapshot();
+        // The first lock exercises the post-scope check. The ledger lock lets
+        // recovery reach settlement and exercises rollback at the final check.
+        for (const [table, column, id] of [['UserAccount', 'id', account], ['UsageLedger', 'reservationId', expiredJob]]) {
+          const lock = await admin.connect();
+          const contender = await worker.connect();
+          let pending;
+          try {
+            const { rows: [{ pid }] } = await contender.query('SELECT pg_backend_pid() AS pid');
+            await lock.query('BEGIN');
+            await lock.query(`SELECT id FROM public."${table}" WHERE "${column}"=$1 FOR UPDATE`, [id]);
+            const { rows: [{ expiry }] } = await lock.query("SELECT clock_timestamp()+interval '800 milliseconds' AS expiry");
+            pending = contender.query(recover, [...recoverArgs.slice(0, 3), expiry]);
+            void pending.catch(() => {});
+            await until(async () => (await lock.query('SELECT cardinality(pg_blocking_pids($1))>0 AS blocked', [pid])).rows[0].blocked);
+            await lock.query('SELECT pg_sleep(greatest(0,extract(epoch FROM ($1::timestamptz-clock_timestamp())))+0.01)', [expiry]);
+            await lock.query('COMMIT');
+            assert.equal((await pending).rows[0].recovered, false);
+          } finally {
+            await lock.query('ROLLBACK');
+            await pending?.catch(() => {});
+            contender.release();
+            lock.release();
+          }
+          assert.deepEqual(await snapshot(), before);
+        }
+      }
+      assert.equal((await worker.query(recover, recoverArgs)).rows[0].recovered, true);
+      assert.equal((await worker.query(recover, recoverArgs)).rows[0].recovered, false);
+      assert.equal((await worker.query(authorize, expiredArgs)).rows[0].accepted, false);
+      const { rows: [recovered] } = await admin.query(`SELECT j.status,j."errorCode",u."reservationState"
+        FROM public."ResearchJob" j JOIN public."UsageLedger" u ON u."reservationId"=j.id WHERE j.id=$1`, [expiredJob]);
+      assert.deepEqual(recovered, { status: deletion ? 'CANCELLED' : 'FAILED', errorCode, reservationState: reservation });
+      if (deletion) await admin.query('DELETE FROM public."DataOperation" WHERE id=$1', [deletion]);
+    }
+    const interruptedJob = randomUUID();
+    await admin.query(`INSERT INTO public."ResearchJob"
+      (id,"ideaId",query,"dedupeKey",budget,status,"leaseEpoch","leaseClaimant","leaseUntil","deadlineAt","executionAttempts")
+      VALUES ($1,$2,'Interrupted before invocation','interrupted','{"profile":"synthetic-search-v1"}','RUNNING',1,
+        'fixture-claimant',clock_timestamp()-interval '1 second',clock_timestamp()+interval '30 seconds',1)`,
+    [interruptedJob, idea]);
+    await admin.query(`INSERT INTO public."UsageLedger"
+      (id,"accountId","operationType",provider,"reservationId","reservedUnits","measuredUnits",unit,"reconciliationKey")
+      VALUES ($1,$2,'RESEARCH','synthetic-search-v1',$3,1,0,'SEARCH',$4)`,
+    [randomUUID(), account, interruptedJob, 'research-v1:' + interruptedJob]);
+    assert.equal((await worker.query('SELECT m07_research.recover_job($1,$2,$3,$4) AS recovered',
+      [account, interruptedJob, binding.target, binding.clearance])).rows[0].recovered, true);
+    const { rows: [replacement] } = await worker.query('SELECT * FROM m07_research.claim_job($1,$2,$3,$4,$5,$6)',
+      [account, idea, interruptedJob, 'replacement-claimant', binding.target, binding.clearance]);
+    assert.equal(replacement.epoch, 2);
+    assert.equal((await worker.query(authorize, [account, idea, interruptedJob, ...args.slice(3)])).rows[0].accepted, false);
+  } finally {
+    await worker.end();
+  }
+}
+
 async function postgres(id, run, credentials) {
   const migration = await readFile('apps/api/prisma/migrations/0001_approved_baseline/migration.sql');
   assert.equal(createHash('sha256').update(migration).digest('hex'), checksum);
@@ -618,7 +876,49 @@ async function postgres(id, run, credentials) {
         await admin.query(`GRANT USAGE ON SCHEMA p9_context TO fl_p9_other_context;
           GRANT EXECUTE ON FUNCTION p9_context.read_attempt(uuid,integer,integer) TO fl_p9_other_context`);
       }
+      const consentAccount = randomUUID(), consentIdea = randomUUID();
+      const inheritedConsent = randomUUID(), existingOptOut = randomUUID(), freshConversation = randomUUID();
+      await admin.query(`INSERT INTO public."UserAccount" (id,"clerkSubject","clerkInstanceId","subjectKey","updatedAt")
+        VALUES ($1,$2,'consent-migration-fixture',$3,now())`, [
+        consentAccount, 'consent-' + consentAccount, createHash('sha256').update(consentAccount).digest('hex')
+      ]);
+      await admin.query(`INSERT INTO public."Idea" (id,"ownerId",title,"updatedAt")
+        VALUES ($1,$2,'Synthetic consent migration',now())`, [consentIdea, consentAccount]);
+      await admin.query(`INSERT INTO public."Conversation" (id,"ideaId","updatedAt","metadataVersion")
+        VALUES ($1,$2,now(),4)`, [inheritedConsent, consentIdea]);
+      await admin.query(`INSERT INTO public."Conversation" (id,"ideaId","updatedAt","metadataVersion","proactiveResearch")
+        VALUES ($1,$2,now(),4,false)`, [existingOptOut, consentIdea]);
       await admin.query('COMMIT');
+      await admin.query(await readFile('apps/api/prisma/migrations/0007_m07_research_consent/migration.sql', 'utf8'));
+      await admin.query(await readFile('apps/api/prisma/migrations/0008_m07_research_provider_invocation/migration.sql', 'utf8'));
+      await admin.query('BEGIN');
+      await admin.query(`INSERT INTO public."Conversation" (id,"ideaId","updatedAt") VALUES ($1,$2,now())`,
+        [freshConversation, consentIdea]);
+      const { rows: consentRows } = await admin.query(`SELECT id,"proactiveResearch","metadataVersion"
+        FROM public."Conversation" WHERE "ideaId"=$1 ORDER BY "metadataVersion"`, [consentIdea]);
+      assert.deepEqual(consentRows, [
+        { id: freshConversation, proactiveResearch: false, metadataVersion: 1 },
+        { id: existingOptOut, proactiveResearch: false, metadataVersion: 4 },
+        { id: inheritedConsent, proactiveResearch: false, metadataVersion: 5 }
+      ]);
+      await admin.query('COMMIT');
+      if (!browserMode) {
+        await admin.query(`CREATE ROLE fl_research_worker LOGIN NOINHERIT PASSWORD '${credentials.researchWorker}';
+          GRANT CONNECT ON DATABASE ${database} TO fl_research_worker`);
+        await admin.query(await readFile('scripts/database/local-research-invocation-grants.sql', 'utf8'));
+        await verifyResearchInvocationBoundary(admin, credentials.researchWorker, consentAccount, consentIdea);
+        await admin.query(`CREATE ROLE fl_p8_conversations LOGIN NOINHERIT PASSWORD '${credentials.consent}'`);
+        const conversationGrants = await readFile('tests/fixtures/p8-conversation-grants.sql', 'utf8');
+        await admin.query(conversationGrants.replace('founders_lens_p6_local', database));
+        await admin.query(await readFile('scripts/database/local-research-consent-grants.sql', 'utf8'));
+        await admin.query(`CREATE ROLE fl_research_admission LOGIN NOINHERIT PASSWORD '${credentials.researchAdmission}';
+          GRANT CONNECT ON DATABASE ${database} TO fl_research_admission;
+          GRANT SELECT (id,"ideaId"), UPDATE ("deadlineAt") ON public."ResearchJob" TO ${roles.fixture}`);
+        await admin.query(await readFile('scripts/database/local-research-admission-grants.sql', 'utf8'));
+        await admin.query(`CREATE ROLE fl_research_dispatch LOGIN NOINHERIT PASSWORD '${credentials.researchDispatch}';
+          GRANT CONNECT ON DATABASE ${database} TO fl_research_dispatch`);
+        await admin.query(await readFile('scripts/database/local-research-dispatch-grants.sql', 'utf8'));
+      }
     } catch (error) {
       await admin.query('ROLLBACK');
       throw error;
@@ -788,6 +1088,204 @@ async function independentAuthority(credentials, primary, reader, admin) {
   } };
 }
 
+async function verifyResearchAdmission({ trusted, fixture, principal, idea, first, messageId, credentials, redisUrl, prefix }) {
+  const pool = new Pool({ host: '127.0.0.1', port: 55439, database, user: 'fl_research_admission',
+    password: credentials.researchAdmission, connectionTimeoutMillis: 1000, statement_timeout: 5000 });
+  const consentPool = new Pool({ host: '127.0.0.1', port: 55439, database, user: 'fl_p8_conversations',
+    password: credentials.consent, connectionTimeoutMillis: 1000, statement_timeout: 5000 });
+  const client = new PrismaClient({ adapter: new PrismaPg(pool) });
+  const consentClient = new PrismaClient({ adapter: new PrismaPg(consentPool) });
+  try {
+    const decision = trusted.decision('founders-lens:local-research:admit', pool);
+    const admit = createResearchAdmission(client, trusted.ledger.authority, decision);
+    const question = 'Synthetic research question';
+    const manual = { kind: 'manual', request: { question } };
+    await assert.rejects(admit(principal, idea, 'automatic-off', { kind: 'automatic', request: { question },
+      conversationId: first, triggerMessageId: messageId }), { code: 'AUTOMATIC_RESEARCH_UNAVAILABLE' });
+    const accepted = await admit(principal, idea, 'manual-first', manual);
+    assert.equal(accepted.status, 'QUEUED');
+    assert.deepEqual(await admit(principal, idea, 'manual-first', manual), accepted);
+    assert.deepEqual(await admit(principal, idea, 'manual-equivalent', { ...manual, request: { question: ' ' + question + '  ' } }), accepted);
+    assert.equal((await fixture.query('SELECT id FROM public."UsageLedger" WHERE "reservationId"=$1', [accepted.id])).rowCount, 1);
+    assert.equal((await fixture.query('SELECT id FROM public."OutboxEvent" WHERE "aggregateId"=$1', [accepted.id])).rowCount, 1);
+    await assert.rejects(admit(principal, idea, 'manual-first', { ...manual, request: { question: 'Different synthetic question' } }),
+      { code: 'IDEMPOTENCY_KEY_REUSED' });
+    const consentDecision = trusted.decision('founders-lens:local-workspace:update-research-consent', consentPool);
+    const binding = await consentDecision();
+    const verifyConsent = async () => (await consentDecision()).expiresAt;
+    const settings = localConversationOperations(consentClient, trusted.ledger.authority, randomBytes(32), {
+      read: verifyConsent, consent: { target: binding.primaryTarget, verify: verifyConsent }
+    });
+    const on = await settings.consent(principal, first, '"v1"', true);
+    const automatic = { kind: 'automatic', request: { question: 'Automatic synthetic research' },
+      conversationId: first, triggerMessageId: messageId };
+    const automaticJob = await admit(principal, idea, 'automatic-first', automatic);
+    assert.equal(automaticJob.status, 'QUEUED');
+    const consentLock = await consentPool.connect();
+    let optOut, racedAdmission;
+    try {
+      await consentLock.query('BEGIN');
+      await consentLock.query('SELECT id FROM public."UserAccount" WHERE id=$1 FOR UPDATE', [principal.localUserId]);
+      const waiting = async role => (await fixture.query(`SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+        WHERE usename=$1 AND cardinality(pg_blocking_pids(pid))>0) AS waiting`, [role])).rows[0].waiting;
+      optOut = settings.consent(principal, first, '"v' + on.version + '"', false);
+      void optOut.catch(() => {});
+      await until(() => waiting('fl_p8_conversations'));
+      racedAdmission = assert.rejects(admit(principal, idea, 'automatic-races-off', automatic),
+        { code: 'AUTOMATIC_RESEARCH_UNAVAILABLE' });
+      void racedAdmission.catch(() => {});
+      await until(() => waiting('fl_research_admission'));
+      await consentLock.query('COMMIT');
+      await Promise.all([optOut, racedAdmission]);
+    } finally {
+      await consentLock.query('ROLLBACK');
+      consentLock.release();
+      await Promise.allSettled([optOut, racedAdmission]);
+    }
+    assert.deepEqual(await admit(principal, idea, 'automatic-first', automatic), automaticJob);
+    await assert.rejects(admit(principal, idea, 'automatic-after-off', automatic), { code: 'AUTOMATIC_RESEARCH_UNAVAILABLE' });
+    const attempts = Array.from({ length: researchProfile.dailyLimit - 1 }, (_, i) => admit(principal, idea, 'capacity-' + i,
+      { kind: 'manual', request: { question: 'Unique synthetic question ' + i } }));
+    const results = await Promise.allSettled(attempts);
+    assert.equal(results.filter(result => result.status === 'fulfilled').length, researchProfile.dailyLimit - 2);
+    assert.deepEqual(results.filter(result => result.status === 'rejected').map(result => result.reason.code), ['RESEARCH_LIMIT_REACHED']);
+    assert.equal((await fixture.query('SELECT count(*)::int AS count FROM public."ResearchJob" WHERE "ideaId"=$1', [idea])).rows[0].count,
+      researchProfile.dailyLimit);
+    const reads = createResearchReads(client, trusted.ledger.authority, randomBytes(32), decision);
+    assert.deepEqual(await reads.job(principal, accepted.id), accepted);
+    const page = await reads.listJobs(principal, idea, { limit: 1 });
+    assert.ok(page.page.nextCursor);
+    const secondPage = await reads.listJobs(principal, idea, { limit: 1, cursor: page.page.nextCursor });
+    assert.notEqual(page.items[0].id, secondPage.items[0].id);
+    await assert.rejects(reads.listEvidence(principal, idea, { limit: 1, cursor: page.page.nextCursor }),
+      { code: 'VALIDATION_ERROR' });
+    await assert.rejects(reads.job(principal, randomUUID()), { code: 'RESOURCE_NOT_FOUND' });
+    assert.deepEqual(await reads.listEvidence(principal, idea, {}), { items: [], page: { hasMore: false, nextCursor: null } });
+    await assert.rejects(pool.query('SELECT * FROM public."ResearchProviderInvocation"'), { code: '42501' });
+    const { rows: [delivery] } = await fixture.query('SELECT id FROM public."OutboxEvent" WHERE "aggregateId"=$1', [accepted.id]);
+    const dispatchPool = new Pool({ host: '127.0.0.1', port: 55439, database, user: 'fl_research_dispatch',
+      password: credentials.researchDispatch, connectionTimeoutMillis: 1000, statement_timeout: 5000 });
+    try {
+      // A committed publication with no retained BullMQ entry must be found by reconciliation.
+      await assert.rejects(dispatchPool.query(`UPDATE public."OutboxEvent" SET status='FAILED' WHERE false`), { code: '42501' });
+      const outbox = outboxRepository(dispatchPool, [delivery.id], 'research');
+      const { events } = await outbox.claim();
+      assert.equal(events.length, 1);
+      assert.equal(await outbox.acknowledge(events[0]), true);
+    } finally { await dispatchPool.end(); }
+    const abandoned = results.find(result => result.status === 'fulfilled').value;
+    await fixture.query(`UPDATE public."ResearchJob" SET "deadlineAt"=clock_timestamp()-interval '1 second' WHERE id=$1`, [abandoned.id]);
+    let dispatchFault = true, recoveryFault = false;
+    const outcomes = new Set();
+    const runtime = await startLocalResearch({ FL_RESEARCH_WORKER_PASSWORD: credentials.researchWorker,
+      FL_RESEARCH_DISPATCH_PASSWORD: credentials.researchDispatch }, trusted.ledger, redisUrl, prefix,
+    principal.localUserId, outcome => outcomes.add(outcome), (purpose, connection) => {
+      const verified = trusted.decision(purpose, connection);
+      if (purpose.endsWith(':dispatch')) {
+        const connect = connection.connect.bind(connection);
+        connection.connect = (...args) => dispatchFault && args.length === 0
+          ? connection.query('SELECT * FROM public."ResearchProviderInvocation"') : connect(...args);
+      }
+      return () => purpose.endsWith(':recover') && recoveryFault
+        ? trusted.decision(purpose, connection, { expiresAt: Date.now() - 1 })()
+        : verified();
+    });
+    try {
+      await until(async () => (await reads.job(principal, abandoned.id)).status === 'FAILED');
+      assert.ok(outcomes.has('RESEARCH_DISPATCH_UNAVAILABLE:42501'));
+      assert.equal((await fixture.query(`SELECT "reservationState" FROM "UsageLedger" WHERE "reservationId"=$1`,
+        [abandoned.id])).rows[0].reservationState, 'RELEASED');
+      recoveryFault = true;
+      dispatchFault = false;
+      const finished = await until(async () => {
+        const job = await reads.job(principal, accepted.id);
+        return job.status !== 'QUEUED' && job.status !== 'RUNNING' ? job : undefined;
+      });
+      assert.equal(finished.status, 'SUCCEEDED');
+      await until(() => outcomes.has('RESEARCH_RECOVERY_UNAVAILABLE'));
+      const { rows: [redelivered] } = await fixture.query('SELECT "dispatchAttempts" FROM public."OutboxEvent" WHERE id=$1',
+        [delivery.id]);
+      assert.equal(redelivered.dispatchAttempts, 2);
+      const finishedAutomatic = await until(async () => {
+        const job = await reads.job(principal, automaticJob.id);
+        return job.status !== 'QUEUED' && job.status !== 'RUNNING' ? job : undefined;
+      });
+      assert.equal(finishedAutomatic.status, 'SUCCEEDED');
+      const findings = (await reads.listEvidence(principal, idea, {})).items.filter(item => item.researchJobId === accepted.id);
+      assert.equal(findings.length, 1);
+      assert.equal(findings[0].origin, 'SYNTHETIC');
+      assert.deepEqual((await fixture.query(`SELECT "reservationState","measuredUnits"::int FROM "UsageLedger"
+        WHERE "reservationId"=$1`, [accepted.id])).rows, [{ reservationState: 'SETTLED', measuredUnits: 1 }]);
+      const broker = new Redis(redisUrl.href, { maxRetriesPerRequest: 0, connectTimeout: 1000 });
+      const researchQueue = new Queue('research', { prefix, connection: createIORedisClient(broker) });
+      try {
+        const original = await until(async () => {
+          const job = await researchQueue.getJob(accepted.id);
+          return job && await job.getState() === 'completed' ? job : undefined;
+        });
+        await original.remove();
+        await researchQueue.add(researchProfile.event, { jobId: accepted.id, version: 1 }, { jobId: accepted.id });
+        const duplicate = await until(async () => {
+          const job = await researchQueue.getJob(accepted.id);
+          return job && await job.getState() === 'completed' ? job : undefined;
+        });
+        assert.equal(duplicate.returnvalue, 'deferred');
+        assert.equal((await reads.listEvidence(principal, idea, {})).items.filter(item => item.researchJobId === accepted.id).length, 1);
+      } finally {
+        await researchQueue.close();
+        broker.disconnect();
+      }
+    } finally { await runtime.close(); }
+    const browserAccount = randomUUID(), browserIdea = randomUUID(), browserConversation = randomUUID();
+    const browserSubject = 'fixture-' + browserAccount;
+    const browserDigest = createHash('sha256').update(browserSubject).digest('hex');
+    const browserPrincipal = { ...principal, localUserId: browserAccount, clerkSubject: browserSubject,
+      subjectKeys: [{ version: 1, digest: browserDigest }] };
+    await fixture.query('INSERT INTO "UserAccount" (id,"clerkSubject","clerkInstanceId","subjectKey","updatedAt") VALUES ($1,$2,$3,$4,now())',
+      [browserAccount, browserSubject, principal.clerkInstanceId, browserDigest]);
+    await fixture.query('INSERT INTO "Idea" (id,"ownerId",title,"updatedAt") VALUES ($1,$2,$3,now())',
+      [browserIdea, browserAccount, 'Synthetic research browser workspace']);
+    await fixture.query('INSERT INTO "Conversation" (id,"ideaId","updatedAt") VALUES ($1,$2,now())', [browserConversation, browserIdea]);
+    const verifyBrowserAdmission = () => trusted.decision('founders-lens:local-research:admit', pool)();
+    const verifyBrowserConsent = async () =>
+      (await trusted.decision('founders-lens:local-workspace:update-research-consent', consentPool)()).expiresAt;
+    const browserAdmit = createResearchAdmission(client, trusted.ledger.authority, verifyBrowserAdmission, true);
+    const browserReads = createResearchReads(client, trusted.ledger.authority, randomBytes(32), verifyBrowserAdmission);
+    const browserSettings = localConversationOperations(consentClient, trusted.ledger.authority, randomBytes(32), {
+      read: verifyBrowserConsent, consent: { target: binding.primaryTarget, verify: verifyBrowserConsent }
+    });
+    const browserRuntime = await startLocalResearch({ FL_RESEARCH_WORKER_PASSWORD: credentials.researchWorker,
+      FL_RESEARCH_DISPATCH_PASSWORD: credentials.researchDispatch }, trusted.ledger, redisUrl, prefix, browserAccount,
+    outcome => console.log(JSON.stringify({ event: outcome })), (purpose, connection) => () => trusted.decision(purpose, connection)());
+    const app = express();
+    const token = secret();
+    const authenticate = async request => request.get('Authorization') === 'Bearer ' + token ? browserPrincipal : null;
+    app.use(attachRequestContext);
+    app.use('/api/v1', researchRoutes(browserAdmit, browserReads, authenticate));
+    app.use('/api/v1', localConversationRoutes(browserSettings, authenticate));
+    const server = createServer(app);
+    try {
+      const port = await loopback(server);
+      await browserJourney({ account: browserAccount, idea: browserIdea, url: 'http://127.0.0.1:' + port + '/api/v1',
+        token, allowed: new Set(), researchCase: { conversation: browserConversation } });
+      const jobs = await browserReads.listJobs(browserPrincipal, browserIdea, {});
+      assert.equal(jobs.items.length, 1);
+      assert.equal(jobs.items[0].status, 'SUCCEEDED');
+      assert.equal((await browserReads.listEvidence(browserPrincipal, browserIdea, {})).items.length, 1);
+      await assert.rejects(browserReads.job(principal, jobs.items[0].id), { code: 'RESOURCE_NOT_FOUND' });
+      await assert.rejects(browserReads.listEvidence(principal, browserIdea, {}), { code: 'RESOURCE_NOT_FOUND' });
+    } finally {
+      await new Promise(resolve => server.close(resolve));
+      await browserRuntime.close();
+    }
+  } finally {
+    await client.$disconnect();
+    await pool.end();
+    await consentClient.$disconnect();
+    await consentPool.end();
+  }
+}
+
 async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPrisma, memoryPrisma, run, credentials, trusted, startServer, startConsumer,
   testContext }) {
   const { fixture } = pools;
@@ -800,6 +1298,30 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
   await fixture.query('INSERT INTO "Conversation" (id,"ideaId","updatedAt") VALUES ($1,$3,now()),($2,$3,now())', [first, second, idea]);
   const principal = { localUserId: account, clerkSubject: subject, clerkInstanceId: instance, accountStatus: 'ACTIVE',
     subjectKeys: [{ version: 1, digest }] };
+  if (trusted) {
+    const consentPool = new Pool({ host: '127.0.0.1', port: 55439, database,
+      user: 'fl_p8_conversations', password: credentials.consent, connectionTimeoutMillis: 1000, statement_timeout: 3000 });
+    const consentClient = new PrismaClient({ adapter: new PrismaPg(consentPool) });
+    try {
+      const loadDecision = trusted.decision('founders-lens:local-workspace:update-research-consent', consentPool);
+      const approved = await loadDecision();
+      const access = localConversationOperations(consentClient, trusted.ledger.authority, randomBytes(32), {
+        read: async () => (await loadDecision()).expiresAt,
+        consent: { target: approved.primaryTarget, verify: async () => (await loadDecision()).expiresAt }
+      });
+      assert.equal((await access.conversation(principal, second)).proactiveResearch, false);
+      const optedIn = await access.consent(principal, second, '"v1"', true);
+      assert.equal(optedIn.proactiveResearch, true);
+      assert.equal(optedIn.version, 2);
+      await assert.rejects(access.consent(principal, second, '"v1"', false), { status: 412 });
+      const optedOut = await access.consent(principal, second, '"v2"', false);
+      assert.equal(optedOut.version, 3);
+      assert.equal((await access.conversation(principal, second)).proactiveResearch, false);
+    } finally {
+      await consentClient.$disconnect();
+      await consentPool.end();
+    }
+  }
   const accountScope = JSON.stringify(['ACCOUNT', instance, 1, digest, 'ALL']);
   const ideaScope = JSON.stringify(['IDEA', instance, account, idea]);
   const evidence = (scope, { nonce }) => {
@@ -972,6 +1494,8 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
   assert.deepEqual((await history(first)).items, []);
   useTrusted = Boolean(trusted);
   const admitted = await submit(first, 202, key, body);
+  if (trusted) await verifyResearchAdmission({ trusted, fixture, principal, idea, first, messageId: admitted.messageId,
+    credentials, redisUrl, prefix });
   const id = admitted.generationId;
   assert.deepEqual(await submit(first, 202, key, body), admitted);
   if (trusted) {
@@ -994,7 +1518,8 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
   assert.equal((await status(id)).status, 'PENDING');
   assert.equal((await outbox(id)).status, 'PENDING');
   assert.equal((await ledger(id)).reservationState, 'RESERVED');
-  assert.equal((await fixture.query('SELECT id FROM "IdempotencyRecord" WHERE "accountId"=$1', [account])).rowCount, 1);
+  assert.equal((await fixture.query('SELECT id FROM "IdempotencyRecord" WHERE "accountId"=$1 AND "operationType"=$2',
+    [account, submissionOperation])).rowCount, 1);
   assert.equal((await fixture.query('SELECT id FROM "Message" WHERE "conversationId"=$1', [first])).rowCount, 1);
   if (trusted) {
     const authorize = decision => createExecutionAuthorizer(pools.contextVerifier, trusted.ledger.authority, decision, 'dispatch')(id);
@@ -2293,6 +2818,23 @@ async function exercise({ pools, redisUrl, prefix, queue, prisma, submissionPris
     assert.equal(suppressed.error.code, 'DEPENDENCY_UNAVAILABLE');
     const historySuppressed = await requestReview('/memory/' + accepted.id + '/revisions', 503);
     assert.deepEqual(Object.keys(historySuppressed), ['error']);
+    const researchPool = new Pool({ host: '127.0.0.1', port: 55439, database, user: 'fl_research_admission',
+      password: credentials.researchAdmission, connectionTimeoutMillis: 1000, statement_timeout: 5000 });
+    const researchClient = new PrismaClient({ adapter: new PrismaPg(researchPool) });
+    try {
+      const researchDecision = trusted.decision('founders-lens:local-research:admit', researchPool, { inventoryDigest });
+      await researchDecision();
+      const reads = createResearchReads(researchClient, trusted.ledger.authority, randomBytes(32), researchDecision);
+      const admission = createResearchAdmission(researchClient, trusted.ledger.authority, researchDecision);
+      await assert.rejects(reads.listJobs(principal, idea, {}), { code: 'DEPENDENCY_UNAVAILABLE' });
+      await assert.rejects(reads.listEvidence(principal, idea, {}), { code: 'DEPENDENCY_UNAVAILABLE' });
+      await assert.rejects(admission(principal, idea, 'manual-first', {
+        kind: 'manual', request: { question: 'Synthetic research question' }
+      }), { code: 'DEPENDENCY_UNAVAILABLE' });
+    } finally {
+      await researchClient.$disconnect();
+      await researchPool.end();
+    }
   });
 }
 
@@ -2307,7 +2849,7 @@ test('isolated HTTP submission through outbox, BullMQ and the fake generation wo
   const network = 'm05-e2e-' + run;
   const credentials = Object.fromEntries([...Object.keys(roles), 'bootstrap', 'redis', 'context', 'contextVerifier',
     'authorityAdmin', 'authorityReader', 'authorityWriter', 'memoryReview', 'standaloneSubmit', 'standaloneDispatch',
-    'standaloneWorker'].map(name => [name, secret()]));
+    'standaloneWorker', 'researchWorker', 'consent', 'researchAdmission', 'researchDispatch'].map(name => [name, secret()]));
   const redisUrl = new URL('redis://:' + credentials.redis + '@127.0.0.1:56382/0');
   const pools = {}, containers = [];
   let networkId, redis, queue, consumer, prisma, submissionPrisma, memoryPrisma, server;

@@ -5,14 +5,16 @@ import { isConversationSubmission, traceSubmissionFailure } from '../security/re
 export const localWorkspaceOrigin = 'http://127.0.0.1:3000';
 
 /** Enforce the selected workspace origin, route capabilities and preflight headers. */
-export function workspaceCors(allowCreate: boolean, conversations?: { create: boolean; save: boolean },
-  generationConversation?: string | true, origin = localWorkspaceOrigin, allowEdit = false, allowMemoryReview = false): RequestHandler {
+export function workspaceCors(allowCreate: boolean, conversations?: { create: boolean; save: boolean; consent?: boolean },
+  generationConversation?: string | true, origin = localWorkspaceOrigin, allowEdit = false, allowMemoryReview = false,
+  allowResearch = false): RequestHandler {
   const editEnabled = allowEdit && origin === localWorkspaceOrigin;
   return (request, response, next) => {
     const path = request.path;
     const allowSubmission = Boolean(generationConversation);
     const ideas = path === '/ideas';
     const edit = editEnabled && /^\/ideas\/[^/]+$/.test(path);
+    const consent = conversations?.consent && /^\/conversations\/[^/]+$/.test(path);
     const conversationCollection = /^\/ideas\/[^/]+\/conversations$/.test(path);
     const conversationRead = conversations && (conversationCollection || /^\/ideas\/[^/]+$/.test(path) ||
       /^\/conversations\/[^/]+(?:\/messages)?$/.test(path));
@@ -24,8 +26,11 @@ export function workspaceCors(allowCreate: boolean, conversations?: { create: bo
       /^\/memory\/[^/]+\/revisions$/.test(path));
     const memoryPatch = allowMemoryReview && /^\/memory\/[^/]+$/.test(path);
     const memoryDecision = allowMemoryReview && /^\/memory-proposals\/[^/]+\/(accept|dismiss)$/.test(path);
-    const allowRead = ideas || conversationRead || generationRead || memoryList;
-    const postHeaders = memoryDecision ? 'authorization,content-type,idempotency-key,if-match' : (ideas && allowCreate) || save || submit ? 'authorization,content-type,idempotency-key' :
+    const researchCollection = allowResearch && /^\/ideas\/[^/]+\/research-jobs$/.test(path);
+    const researchRead = allowResearch && (researchCollection || /^\/ideas\/[^/]+\/evidence$/.test(path) ||
+      /^\/research-jobs\/[^/]+$/.test(path));
+    const allowRead = ideas || conversationRead || generationRead || memoryList || researchRead;
+    const postHeaders = memoryDecision ? 'authorization,content-type,idempotency-key,if-match' : (ideas && allowCreate) || save || submit || researchCollection ? 'authorization,content-type,idempotency-key' :
       (conversations?.create && conversationCollection ? 'authorization,content-type' : undefined);
     const rejectRoute = (status: 403 | 404) => {
       if (isConversationSubmission(request.method, path)) {
@@ -42,8 +47,13 @@ export function workspaceCors(allowCreate: boolean, conversations?: { create: bo
     if (caller === origin) response.set({ 'Access-Control-Allow-Origin': origin,
       'Access-Control-Expose-Headers': 'X-Request-Id, X-Workspace-Idea-Creation, X-Workspace-Conversations, X-Workspace-Generation, X-Workspace-Conversation-Creation, X-Workspace-Message-Save' +
         (generationRead ? ', Retry-After' : '') +
-        (editEnabled ? ', X-Workspace-Idea-Editing' : '') + (editEnabled || allowMemoryReview ? ', ETag' : '') +
-        (allowMemoryReview ? ', X-Workspace-Memory-Review' : '') });
+        (editEnabled ? ', X-Workspace-Idea-Editing' : '') + (editEnabled || allowMemoryReview || consent ? ', ETag' : '') +
+        (allowMemoryReview ? ', X-Workspace-Memory-Review' : '') +
+        (consent ? ', X-Workspace-Research-Consent' : '') +
+        (allowResearch ? ', X-Workspace-Research, Location' : '') });
+    if (request.method === 'GET' && allowResearch && /^\/conversations\/[^/]+$/.test(path)) {
+      response.set('X-Workspace-Research', 'enabled');
+    }
     if (request.method === 'GET' && allowMemoryReview && /^\/conversations\/[^/]+$/.test(path)) {
       response.set('X-Workspace-Memory-Review', 'enabled');
     }
@@ -60,13 +70,13 @@ export function workspaceCors(allowCreate: boolean, conversations?: { create: bo
       response.vary('Access-Control-Request-Method').vary('Access-Control-Request-Headers');
       if (caller === origin && ((method === 'GET' && allowRead && headers === 'authorization') ||
         (postHeaders && method === 'POST' && headers === postHeaders) ||
-        ((edit || memoryPatch) && method === 'PATCH' && headers === patchHeaders))) {
+        ((edit || memoryPatch || consent) && method === 'PATCH' && headers === patchHeaders))) {
         response.set({ 'Access-Control-Allow-Methods': method, 'Access-Control-Allow-Headers': headers }).status(204).end();
       } else response.status(404).end();
       return;
     }
     if ((request.method !== 'GET' || !allowRead) && (request.method !== 'POST' || !postHeaders) &&
-      (request.method !== 'PATCH' || !(edit || memoryPatch))) {
+      (request.method !== 'PATCH' || !(edit || memoryPatch || consent))) {
       rejectRoute(404); return;
     }
     next();

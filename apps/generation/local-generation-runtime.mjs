@@ -23,6 +23,7 @@ import { generationConsumer } from '../../apps/worker/dist/generation-consumer.j
 import { generationRepository } from '../../apps/worker/dist/generation-repository.js';
 import { generationWorker } from '../../apps/worker/dist/generation-worker.js';
 import { leasedContextReader } from '../../apps/worker/dist/leased-context-reader.js';
+import { startLocalResearch } from './local-research-runtime.mjs';
 
 const identityQuery = `SELECT system_identifier::text || ':' || d.oid::text AS identity,
   session_user AS login, has_schema_privilege('public','CREATE') AS ddl,
@@ -104,14 +105,14 @@ export async function startLocalGeneration(env, report = () => {}, { determinist
     return result;
   }
   const abort = new AbortController();
-  let pump, consumer, running, expiryTimer, closing, limiter;
+  let pump, consumer, running, expiryTimer, closing, limiter, research;
   const close = () => closing ??= (async () => {
     abort.abort();
     clearTimeout(expiryTimer);
-    const loops = await Promise.allSettled([pump?.close(), consumer?.close(), running]);
+    const loops = await Promise.allSettled([pump?.close(), consumer?.close(), research?.close(), running]);
     limiter?.close();
     const pools = await Promise.allSettled(resources.map(value => value.end()));
-    if ([...loops.slice(0, 2), ...pools].some(result => result.status === 'rejected')) {
+    if ([...loops.slice(0, 3), ...pools].some(result => result.status === 'rejected')) {
       throw new Error('Local generation cleanup failed');
     }
   })();
@@ -214,6 +215,9 @@ export async function startLocalGeneration(env, report = () => {}, { determinist
       () => Promise.reject(new Error('Independent verification required')), outcome => report(outcome), {
         verifyExecution: createExecutionAuthorizer(verifier, ledger.authority, dispatchPermission, 'dispatch', approved)
       });
+    if (daily && consuming && env.FL_M07_RESEARCH === '1') {
+      research = await startLocalResearch(env, ledger, redis, prefix, approved.accountId, report);
+    }
     if (!daily) {
       const duration = Math.min(dispatch?.expiresAt ?? Infinity, execution?.expiresAt ?? Infinity) - Date.now();
       if (duration <= 0) throw new Error('Local execution window expired');

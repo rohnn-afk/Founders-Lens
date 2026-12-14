@@ -45,6 +45,18 @@ export class WorkspaceTransaction {
   conversation(id: string, ideaId: string) {
     return this.tx.conversation.findFirst({ where: { id, ideaId }, select: conversationFields });
   }
+  updateConversationConsent(id: string, ideaId: string, metadataVersion: number, proactiveResearch: boolean) {
+    return this.tx.conversation.update({ where: { id, ideaId, status: 'ACTIVE', metadataVersion },
+      data: { proactiveResearch, metadataVersion: { increment: 1 } }, select: conversationFields });
+  }
+  async verifyConversationWrite(target: string, deadline: number) {
+    const [connection] = await this.tx.$queryRaw<{ valid: boolean }[]>`
+      SELECT session_user = 'fl_p8_conversations'
+        AND (c.system_identifier::text || ':' || d.oid::text) = ${target}
+        AND clock_timestamp() < to_timestamp(${deadline}::double precision / 1000) AS valid
+      FROM pg_catalog.pg_control_system() c, pg_catalog.pg_database d WHERE d.datname = current_database()`;
+    if (!connection?.valid) throw new SecurityError('DEPENDENCY_UNAVAILABLE');
+  }
   account(id: string) { return this.tx.userAccount.findUniqueOrThrow({ where: { id }, select: accountFields }); }
   updatePreferences(id: string, preferencesVersion: number, preferences: Prisma.InputJsonObject) {
     return this.tx.userAccount.update({ where: { id, preferencesVersion },

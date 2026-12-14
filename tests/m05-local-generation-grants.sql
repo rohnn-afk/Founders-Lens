@@ -70,7 +70,7 @@ GRANT SELECT (id,status,"leaseEpoch","leaseUntil","executionAttempts"), UPDATE (
 GRANT SELECT (id,status,"aggregateId","claimEpoch","dispatchAttempts","lastErrorCode"), UPDATE ("nextAttemptAt","leaseUntil")
   ON "OutboxEvent" TO fl_m05_t02_fixture;
 GRANT SELECT (id,"reservationId","reservationState","measuredUnits") ON "UsageLedger" TO fl_m05_t02_fixture;
-GRANT SELECT (id,"accountId") ON "IdempotencyRecord" TO fl_m05_t02_fixture;
+GRANT SELECT (id,"accountId","operationType") ON "IdempotencyRecord" TO fl_m05_t02_fixture;
 GRANT SELECT (id), INSERT (id,"accountId","ideaId",kind,"deadlineAt","clerkInstanceId","ownerSubjectKey",
   "deletionScopeKey","deletionState","policyVersion") ON "DataOperation" TO fl_m05_t02_fixture;
 GRANT DELETE ON "DataOperation" TO fl_m05_t02_fixture;

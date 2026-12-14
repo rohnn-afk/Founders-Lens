@@ -1,0 +1,158 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import type { ResearchEvidence, ResearchJob, ResearchRequest } from './contracts';
+import { useWorkspace } from './workspace-provider';
+import styles from './workspace.module.css';
+
+const statusText: Record<ResearchJob['status'], string> = {
+  QUEUED: 'Queued', RUNNING: 'Research in progress', SUCCEEDED: 'Findings ready',
+  INSUFFICIENT_EVIDENCE: 'Insufficient evidence', FAILED: 'Research could not finish',
+  LIMIT_REACHED: 'Research limit reached', CANCELLED: 'Cancelled'
+};
+type Intent = { key: string; body: ResearchRequest };
+const active = (jobs: ResearchJob[]) => jobs.some(job => job.status === 'QUEUED' || job.status === 'RUNNING');
+
+export function ResearchPanel({ ideaId }: { ideaId: string }) {
+  const { api, scope, reads, invalidateSession } = useWorkspace();
+  const research = api.research;
+  const [question, setQuestion] = useState('');
+  const [geography, setGeography] = useState('');
+  const [intent, setIntent] = useState<Intent>();
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [refresh, setRefresh] = useState(0);
+  const [jobCursor, setJobCursor] = useState<string | null>(null);
+  const [evidenceCursor, setEvidenceCursor] = useState<string | null>(null);
+  const [view, setView] = useState<{ jobs: ResearchJob[]; evidence: ResearchEvidence[];
+    nextJobs: string | null; nextEvidence: string | null; paused: boolean }>();
+  const [unavailable, setUnavailable] = useState(false);
+  const command = useRef<AbortController | null>(null);
+  useEffect(() => () => command.current?.abort(), []);
+
+  useEffect(() => {
+    if (!research) return;
+    const controller = new AbortController();
+    const signal = AbortSignal.any([scope.signal, controller.signal]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let observations = 0;
+    async function load() {
+      try {
+        if (!research) return;
+        const [jobs, evidence] = await Promise.all([
+          research.jobs(ideaId, jobCursor, signal), research.evidence(ideaId, evidenceCursor, signal)
+        ]);
+        if (signal.aborted || !reads.isCurrent(scope)) return;
+        const denied = [jobs.status, evidence.status].find(status => status === 401 || status === 403 || status === 404);
+        if (denied) {
+          invalidateSession(denied === 401 ? 'signed-out' : denied === 403 ? 'blocked' : 'unavailable');
+          return;
+        }
+        if (jobs.status !== 200 || evidence.status !== 200) throw new Error('Research view unavailable');
+        const running = active(jobs.data.items);
+        const paused = running && ++observations >= 20;
+        setView({ jobs: jobs.data.items, evidence: evidence.data.items,
+          nextJobs: jobs.data.page.nextCursor, nextEvidence: evidence.data.page.nextCursor, paused });
+        setUnavailable(false);
+        if (running && !paused) timer = setTimeout(() => void load(), 2000);
+      } catch {
+        if (!signal.aborted && reads.isCurrent(scope)) {
+          setView(undefined);
+          setUnavailable(true);
+        }
+      }
+    }
+    void load();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [ideaId, research, scope, reads, invalidateSession, refresh, jobCursor, evidenceCursor]);
+
+  async function submit() {
+    if (!research || command.current || (!intent && !question.trim())) return;
+    const current = intent ?? { key: crypto.randomUUID(), body: {
+      question: question.trim(), ...(geography.trim() && { geography: geography.trim() })
+    } };
+    const controller = new AbortController();
+    command.current = controller;
+    const signal = AbortSignal.any([scope.signal, controller.signal]);
+    setBusy(true);
+    setIntent(current);
+    setNotice('');
+    try {
+      const result = await research.submit(ideaId, current.body, current.key, signal);
+      if (signal.aborted || !reads.isCurrent(scope)) return;
+      if (result.status === 201) {
+        setIntent(undefined);
+        setQuestion('');
+        setGeography('');
+        setNotice('Research request accepted.');
+        setJobCursor(null);
+        setEvidenceCursor(null);
+        setRefresh(value => value + 1);
+      } else if (result.status === 401 || result.status === 403 || result.status === 404) {
+        invalidateSession(result.status === 401 ? 'signed-out' : result.status === 403 ? 'blocked' : 'unavailable');
+      } else if (result.status < 500) {
+        setIntent(undefined);
+        setNotice(result.status === 429 ? 'Research capacity is currently full. Your question is still here.'
+          : 'Research request was rejected. Review your question before trying again.');
+      } else setNotice('Acceptance could not be confirmed. Retry the same request.');
+    } catch {
+      if (!signal.aborted && reads.isCurrent(scope)) setNotice('Acceptance could not be confirmed. Retry the same request.');
+    } finally {
+      command.current = null;
+      if (!signal.aborted && reads.isCurrent(scope)) setBusy(false);
+    }
+  }
+
+  return <section aria-label="Research">
+    <h2>Research</h2>
+    <form className={styles['composer']} onSubmit={event => { event.preventDefault(); void submit(); }}>
+      <label htmlFor="research-question">Research question</label>
+      <textarea id="research-question" value={question} maxLength={1000} required readOnly={Boolean(intent)}
+        onChange={event => setQuestion(event.target.value)} />
+      <label htmlFor="research-geography">Geographic scope (optional)</label>
+      <input id="research-geography" value={geography} maxLength={200} readOnly={Boolean(intent)}
+        onChange={event => setGeography(event.target.value)} />
+      <button type="submit" disabled={busy || !question.trim()}>
+        {busy ? 'Submitting…' : intent ? 'Retry same request' : 'Request research'}
+      </button>
+    </form>
+    {notice && <p role="status">{notice}</p>}
+    {!view && <p role="status">{unavailable ? 'Research history is unavailable.' : 'Loading research history…'}</p>}
+    {view && <>
+      <h3>Research history</h3>
+      {view.jobs.length === 0 ? <p>No research requests yet.</p> : <ul>{view.jobs.map(job => <li key={job.id}>
+        <strong>{job.question}</strong>
+        <p>{statusText[job.status]}{job.geography ? ' · ' + job.geography : ''}</p>
+        {job.failure === 'PROVIDER_OUTCOME_UNKNOWN' && <p>The outcome could not be confirmed.</p>}
+        {view.evidence.find(entry => entry.researchJobId === job.id) && <a href={'#research-evidence-' + job.id}>View findings</a>}
+      </li>)}</ul>}
+      {(jobCursor || view.nextJobs) && <nav aria-label="Research history pages">
+        {jobCursor && <button type="button" onClick={() => { setView(undefined); setJobCursor(null); }}>Newest requests</button>}
+        {view.nextJobs && <button type="button" onClick={() => { setView(undefined); setJobCursor(view.nextJobs); }}>Older requests</button>}
+      </nav>}
+      <h3>Evidence</h3>
+      {view.evidence.length === 0 ? <p>No evidence has been committed.</p> : <ul>{view.evidence.map(entry =>
+        <li key={entry.id} id={entry.researchJobId && view.evidence.find(result => result.researchJobId === entry.researchJobId)?.id === entry.id
+          ? 'research-evidence-' + entry.researchJobId : undefined}><Evidence entry={entry} /></li>)}</ul>}
+      {(evidenceCursor || view.nextEvidence) && <nav aria-label="Evidence pages">
+        {evidenceCursor && <button type="button" onClick={() => { setView(undefined); setEvidenceCursor(null); }}>Newest evidence</button>}
+        {view.nextEvidence && <button type="button" onClick={() => { setView(undefined); setEvidenceCursor(view.nextEvidence); }}>Older evidence</button>}
+      </nav>}
+    </>}
+    {(unavailable || view?.paused) && <button type="button" onClick={() => setRefresh(value => value + 1)}>Check research status</button>}
+  </section>;
+}
+
+function Evidence({ entry }: { entry: ResearchEvidence }) {
+  return <article>
+    {entry.origin === 'SYNTHETIC' && <strong>Synthetic test finding</strong>}
+    <p>{entry.finding}</p>
+    {entry.sourceUrl ? <a href={entry.sourceUrl} rel="noreferrer">{entry.sourceTitle ?? 'View source'}</a> : entry.sourceTitle}
+    {entry.sourcePublisher && <p>Publisher {entry.sourcePublisher}</p>}
+    {entry.sourceObservedAt && <p>Observed {entry.sourceObservedAt.slice(0, 10)}</p>}
+    {entry.retrievedAt && <p>Retrieved {entry.retrievedAt.slice(0, 10)}</p>}
+    {entry.geography && <p>Scope {entry.geography}</p>}
+    {(entry.periodStart || entry.periodEnd) && <p>Period {entry.periodStart ?? 'Unknown'} to {entry.periodEnd ?? 'Unknown'}</p>}
+    {entry.limitations && <p>{entry.limitations}</p>}
+  </article>;
+}

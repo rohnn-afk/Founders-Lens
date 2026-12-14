@@ -2,7 +2,8 @@
 import { generation } from '../generation/contracts.js';
 import { messageDto, userMessageDto } from '@founders-lens/transcript-contract';
 import { acceptanceRef, messageCreate, transcriptQuery } from '../submission/contracts.js';
-import { conversationCreate, conversationDto, ideaCreate, ideaDetailsPatch, ideaDto, idempotencyKey, listQuery, uuid } from '../workspace/contracts.js';
+import { researchEvidenceDto, researchJobDto, researchRequest } from '../research/contracts.js';
+import { conversationConsentPatch, conversationCreate, conversationDto, ideaCreate, ideaDetailsPatch, ideaDto, idempotencyKey, listQuery, uuid } from '../workspace/contracts.js';
 import { workspacePrefix, type RegisteredOperation } from './routes.js';
 
 const tags = ['Health', 'Ideas', 'Conversations', 'Messages', 'Generation', 'Memory', 'Research'] as const;
@@ -20,6 +21,8 @@ const idea = { id, title: 'Synthetic study planner', status: 'ACTIVE', version: 
 const conversation = { id: otherId, ideaId: id, status: 'ACTIVE', proactiveResearch: false, version: 1, createdAt: time };
 const message = { id, conversationId: otherId, sequence: 1, role: 'USER', content: 'Compare two study schedules.', createdAt: time };
 const page = { hasMore: false, nextCursor: null };
+const researchJob = { id: otherId, ideaId: id, status: 'QUEUED', createdAt: time,
+  question: 'Compare synthetic examples.', geography: null, failure: null };
 const listIdeaDto = ideaDto.extend({ status: ideaDto.shape.status.extract(['ACTIVE', 'ARCHIVED']) });
 const activeIdeaDto = ideaDto.extend({ status: z.literal('ACTIVE') });
 const activeConversationDto = conversationDto.extend({ status: z.literal('ACTIVE') });
@@ -149,8 +152,46 @@ const catalog: Record<string, Operation> = {
     description: 'Returns an active conversation in an active idea after checking account and parent access.',
     extraErrors: [404], responses: { 200: { ...success(activeConversationDto, conversation), headers: {
       'X-Workspace-Message-Save': { description: 'Present when the local save-only message route is admitted.',
+        schema: { type: 'string', enum: ['enabled'] } },
+      'X-Workspace-Research-Consent': { description: 'Present when local consent updates are available.',
         schema: { type: 'string', enum: ['enabled'] } }
     } } }
+  },
+  'patch /conversations/:conversationId': {
+    operationId: 'updateConversationResearchConsent', tag: 'Conversations', summary: 'Update proactive research consent',
+    description: 'Set consent for new automatic research in this conversation. Accepted jobs retain their lifecycle.',
+    parameters: [parameter('If-Match', 'header', 'Strong version validator from the current conversation.',
+      { type: 'string', pattern: '^"v[1-9][0-9]*"$' }, '"v1"')],
+    requestBody: body(schema(conversationConsentPatch), { proactiveResearch: true }, '64 KiB'),
+    extraErrors: [404, 412, 413, 415, 428],
+    responses: { 200: { ...success(activeConversationDto, { ...conversation, proactiveResearch: true, version: 2 }),
+      headers: { ETag: { description: 'Updated version validator.', schema: { type: 'string' }, example: '"v2"' } } } }
+  },
+  'get /ideas/:ideaId/research-jobs': {
+    operationId: 'listResearchJobs', tag: 'Research', summary: 'List research jobs',
+    description: 'Returns authorized jobs ordered by creation time and ID, newest first.',
+    parameters: workspaceQuery, extraErrors: [404],
+    responses: { 200: success(pageOf(researchJobDto), { items: [researchJob], page }) }
+  },
+  'post /ideas/:ideaId/research-jobs': {
+    operationId: 'requestResearch', tag: 'Research', summary: 'Request targeted research',
+    description: 'Accepts a manual request and returns the committed job. Retry uncertain admission with the original key.',
+    parameters: [key], requestBody: body(schema(researchRequest), { question: 'Compare synthetic examples.' }, '64 KiB'),
+    extraErrors: [404, 409, 413, 415, 429],
+    responses: { 202: { ...success(researchJobDto, researchJob), headers: {
+      Location: { description: 'Path of the committed research job.', schema: { type: 'string' } }
+    } } }
+  },
+  'get /research-jobs/:researchJobId': {
+    operationId: 'getResearchJob', tag: 'Research', summary: 'Read a research job',
+    description: 'Returns the current durable status after checking idea ownership and privacy clearance.',
+    extraErrors: [404], responses: { 200: success(researchJobDto, researchJob) }
+  },
+  'get /ideas/:ideaId/evidence': {
+    operationId: 'listEvidence', tag: 'Research', summary: 'List evidence',
+    description: 'Returns authorized evidence. Synthetic findings carry the SYNTHETIC origin.',
+    parameters: workspaceQuery, extraErrors: [404],
+    responses: { 200: success(pageOf(researchEvidenceDto), { items: [], page }) }
   },
   'get /conversations/:conversationId/messages': {
     operationId: 'listMessages', tag: 'Messages', summary: 'Read the conversation transcript',
