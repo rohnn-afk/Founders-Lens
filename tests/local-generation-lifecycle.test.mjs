@@ -922,13 +922,16 @@ async function postgres(id, run, credentials) {
         await admin.query(`GRANT SELECT ("accountId",key), UPDATE ("expiresAt")
           ON public."IdempotencyRecord" TO ${roles.fixture}`);
         await admin.query(`CREATE ROLE fl_purge_owner NOLOGIN NOINHERIT;
-          GRANT fl_purge_owner TO ${roles.fixture};
-          GRANT USAGE ON SCHEMA public TO fl_purge_owner;
+          CREATE ROLE fl_learning_purge_fixture_setup NOLOGIN NOINHERIT;
+          GRANT fl_purge_owner,fl_learning_purge_fixture_setup TO ${roles.fixture} WITH INHERIT FALSE;
+          GRANT USAGE ON SCHEMA public TO fl_purge_owner,fl_learning_purge_fixture_setup;
           GRANT SELECT ON public."Idea",public."DataOperation" TO fl_purge_owner;
           GRANT SELECT (id),DELETE ON public."Learning" TO fl_purge_owner;
           GRANT SELECT ("learningId"),DELETE ON public."LearningEvidence" TO fl_purge_owner;
-          GRANT UPDATE (status) ON public."Idea" TO ${roles.fixture};
-          GRANT INSERT (status,"leaseEpoch","leaseUntil") ON public."DataOperation" TO ${roles.fixture};
+          GRANT SELECT (id), UPDATE (status) ON public."Idea" TO fl_learning_purge_fixture_setup;
+          GRANT INSERT (id,"accountId","ideaId",kind,status,"deadlineAt","leaseEpoch","leaseUntil","clerkInstanceId",
+            "ownerSubjectKey","deletionScopeKey","deletionState","policyVersion")
+            ON public."DataOperation" TO fl_learning_purge_fixture_setup;
           GRANT INSERT (id,"ideaId","experimentId",interpretation,"approvedById") ON public."Learning" TO ${roles.fixture}`);
         await admin.query((await readFile('apps/api/prisma/migrations/0002_p9_context/migration.sql')).toString());
         await admin.query((await readFile('apps/api/prisma/migrations/0003_p9_provider_receipt/migration.sql')).toString());
@@ -1423,6 +1426,7 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
       const purge = await fixture.connect();
       try {
         await purge.query('BEGIN');
+        await purge.query('SET LOCAL ROLE fl_learning_purge_fixture_setup');
         await purge.query('UPDATE public."Idea" SET status=\'PURGING\' WHERE id=$1', [idea]);
         const operation = randomUUID();
         await purge.query(`INSERT INTO public."DataOperation"
