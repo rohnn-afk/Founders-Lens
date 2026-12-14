@@ -6,7 +6,10 @@ import { useWorkspace } from './workspace-provider';
 import styles from './workspace.module.css';
 
 type Intent = { key: string; draft: ExperimentDraft };
-type View = { assumptions: Assumption[]; experiments: Experiment[]; evidence: ResearchEvidence[]; links: EvidenceLink[] };
+type Collection = 'assumptions' | 'experiments' | 'evidence' | 'links';
+type Cursors = Record<Collection, string | null>;
+type View = { assumptions: Assumption[]; experiments: Experiment[]; evidence: ResearchEvidence[]; links: EvidenceLink[]; next: Cursors };
+const firstPages: Cursors = { assumptions: null, experiments: null, evidence: null, links: null };
 type Edit = { id: string; version: number; title: string; hypothesis: string; method: string };
 const relationships: readonly EvidenceRelationship[] = ['SUPPORTS', 'CHALLENGES', 'INCONCLUSIVE'];
 
@@ -15,6 +18,7 @@ export function ValidationPanel({ ideaId }: { ideaId: string }) {
   const validation = api.validation;
   const research = api.research;
   const [view, setView] = useState<View>();
+  const [after, setAfter] = useState(firstPages);
   const [selected, setSelected] = useState('');
   const [evidenceId, setEvidenceId] = useState('');
   const [relationship, setRelationship] = useState<EvidenceRelationship>('SUPPORTS');
@@ -34,11 +38,11 @@ export function ValidationPanel({ ideaId }: { ideaId: string }) {
     if (!validation || !research) return;
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, scope.signal]);
-    const links = selected ? validation.links(selected, null, signal)
-      : Promise.resolve({ status: 200 as const, data: { items: [] as EvidenceLink[] } });
+    const links = selected ? validation.links(selected, after.links, signal)
+      : Promise.resolve({ status: 200 as const, data: { items: [] as EvidenceLink[], page: { nextCursor: null } } });
     void Promise.all([
-      validation.assumptions(ideaId, null, signal), validation.experiments(ideaId, null, signal),
-      research.evidence(ideaId, null, signal), links
+      validation.assumptions(ideaId, after.assumptions, signal), validation.experiments(ideaId, after.experiments, signal),
+      research.evidence(ideaId, after.evidence, signal), links
     ]).then(([assumptions, experiments, evidence, linked]) => {
       if (signal.aborted || !reads.isCurrent(scope)) return;
       const denied = [assumptions.status, experiments.status, evidence.status, linked.status].find(status => status === 401 || status === 403);
@@ -47,13 +51,16 @@ export function ValidationPanel({ ideaId }: { ideaId: string }) {
         throw new Error('Validation data unavailable');
       }
       setView({ assumptions: assumptions.data.items, experiments: experiments.data.items,
-        evidence: evidence.data.items, links: linked.data.items });
+        evidence: evidence.data.items, links: linked.data.items, next: {
+          assumptions: assumptions.data.page.nextCursor, experiments: experiments.data.page.nextCursor,
+          evidence: evidence.data.page.nextCursor, links: linked.data.page.nextCursor
+        } });
       setUnavailable(false);
     }).catch(() => {
       if (!signal.aborted && reads.isCurrent(scope)) { setView(undefined); setUnavailable(true); }
     });
     return () => controller.abort();
-  }, [validation, research, ideaId, reads, scope, selected, revision, invalidateSession]);
+  }, [validation, research, ideaId, reads, scope, selected, revision, after, invalidateSession]);
 
   async function mutate<T>(run: (signal: AbortSignal) => Promise<Reply<T>>, saved: (data: T) => void,
     rejected?: (status: number) => void) {
@@ -92,6 +99,22 @@ export function ValidationPanel({ ideaId }: { ideaId: string }) {
   if (!validation || !research) return null;
   const association = view?.assumptions.find(item => item.id === selected);
   const evidence = new Map(view?.evidence.map(item => [item.id, item]));
+  const selectAssumption = (id: string) => {
+    setSelected(id);
+    setEvidenceId('');
+    setAfter(current => current.links ? { ...current, links: null } : current);
+  };
+  function pageControls(collection: Collection) {
+    if (!view || (!after[collection] && !view.next[collection])) return null;
+    const show = (cursor: string | null) => {
+      setView(undefined);
+      setAfter(current => ({ ...current, [collection]: cursor }));
+    };
+    return <nav aria-label={'Pages for ' + collection}>
+      {after[collection] && <button type="button" disabled={busy} onClick={() => show(null)}>Newest {collection}</button>}
+      {view.next[collection] && <button type="button" disabled={busy} onClick={() => show(view.next[collection])}>Older {collection}</button>}
+    </nav>;
+  }
   const create = () => {
     const current = intent ?? { key: crypto.randomUUID(), draft: { title: draft.title, hypothesis: draft.hypothesis,
       method: draft.method, ...(draft.assumptionId && { assumptionId: draft.assumptionId }),
@@ -99,6 +122,7 @@ export function ValidationPanel({ ideaId }: { ideaId: string }) {
     setIntent(current);
     void mutate(signal => validation.createExperiment(ideaId, current.draft, current.key, signal), () => {
       setIntent(undefined);
+      setAfter(current => current.experiments ? { ...current, experiments: null } : current);
       setDraft({ title: '', hypothesis: '', method: '', successCriteria: '' });
     }, status => { if (status < 500) setIntent(undefined); });
   };
@@ -114,7 +138,8 @@ export function ValidationPanel({ ideaId }: { ideaId: string }) {
       <form className={styles['composer']} onSubmit={event => {
         event.preventDefault();
         void mutate(signal => validation.createAssumption(ideaId, statement, signal), value => {
-          setStatement(''); setSelected(value.id);
+          setStatement(''); selectAssumption(value.id);
+          setAfter(current => current.assumptions ? { ...current, assumptions: null } : current);
         });
       }}>
         <label htmlFor="validation-assumption">Assumption</label>
@@ -124,7 +149,7 @@ export function ValidationPanel({ ideaId }: { ideaId: string }) {
       {!view.assumptions.length && <p>No assumptions recorded.</p>}
       <ul>{view.assumptions.map(item => <li key={item.id}>
         <strong>{item.statement}</strong> · {item.status}
-        <button type="button" disabled={busy} onClick={() => setSelected(item.id)}>Review evidence</button>
+        <button type="button" disabled={busy} onClick={() => selectAssumption(item.id)}>Review evidence</button>
         {['PROPOSED', 'ACTIVE', 'REVISED'].includes(item.status) && <button type="button" disabled={busy}
           onClick={() => setAssumptionEdit(item)}>Edit assumption</button>}
         {(item.status === 'PROPOSED' ? ['ACTIVE', 'DISMISSED'] : item.status === 'ACTIVE' ? ['REVISED', 'ARCHIVED']
@@ -134,6 +159,7 @@ export function ValidationPanel({ ideaId }: { ideaId: string }) {
             {{ ACTIVE: 'Activate assumption', DISMISSED: 'Dismiss assumption', REVISED: 'Mark revised', ARCHIVED: 'Archive assumption' }[status]}
           </button>)}
       </li>)}</ul>
+      {pageControls('assumptions')}
       {assumptionEdit && <form onSubmit={event => {
         event.preventDefault();
         void mutate(signal => validation.patchAssumption(ideaId, assumptionEdit.id, assumptionEdit.version,
@@ -163,6 +189,7 @@ export function ValidationPanel({ ideaId }: { ideaId: string }) {
           }}>{relationships.map(value => <option key={value}>{value}</option>)}</select></label>
           <button disabled={busy || !evidenceId}>Associate evidence</button>
         </form>
+        {pageControls('evidence')}
         {!view.links.some(item => item.assumptionId === association.id) && <p>No evidence associations recorded.</p>}
         <ul>{view.links.filter(item => item.assumptionId === association.id).map(item => {
           const record = evidence.get(item.evidenceId);
@@ -173,6 +200,7 @@ export function ValidationPanel({ ideaId }: { ideaId: string }) {
               signal => validation.detach(association.id, item.evidenceId, signal), () => {})}>Remove association</button>
           </li>;
         })}</ul>
+        {pageControls('links')}
       </section>}
       <h3>Experiments</h3>
       <form className={styles['composer']} onSubmit={event => { event.preventDefault(); create(); }}>
@@ -211,6 +239,7 @@ export function ValidationPanel({ ideaId }: { ideaId: string }) {
             </button>)}
         </>}
       </article>)}
+      {pageControls('experiments')}
       {edit && <form className={styles['composer']} onSubmit={event => {
         event.preventDefault();
         const { id, version, title, hypothesis, method } = edit;

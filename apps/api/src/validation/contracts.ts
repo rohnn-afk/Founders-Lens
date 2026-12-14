@@ -19,16 +19,17 @@ const relationship = z.enum(['SUPPORTS', 'CHALLENGES', 'INCONCLUSIVE']);
 export const linkDto = z.strictObject({ assumptionId: uuid, evidenceId: uuid, relationship });
 export const linkCreate = linkDto.omit({ assumptionId: true });
 export const experimentReceipt = z.strictObject({ ...identity, status: experimentStatus });
-export const experimentLegacy = experimentReceipt.extend({ title, assumptionId: uuid.nullable().optional() });
-export const experimentV2 = experimentLegacy.extend({ method: bodyText.nullable(), successCriteria: criteria.nullable() });
-export const experimentV3 = experimentV2.extend({ title: title.nullable(), hypothesis: z.string() });
+export const experimentLegacy = experimentReceipt.extend({ title: boundedText(200), assumptionId: uuid.nullable().optional() });
+export const experimentV2 = experimentLegacy.extend({ method: boundedText(5000).nullable(), successCriteria: criteria.nullable() });
+export const experimentV3 = experimentV2.extend({ title: experimentLegacy.shape.title.nullable(), hypothesis: z.string() });
 export const experimentCreateLegacy = z.strictObject({
   title, method: boundedText(5000), assumptionId: uuid.optional(), successCriteria: criteria.optional()
 });
 export const experimentCreate = experimentCreateLegacy.extend({ method: bodyText, hypothesis: bodyText });
 const patchFields = { title: title.optional(), method: bodyText.optional(),
   status: experimentStatus.exclude(['SUGGESTED']).optional() };
-export const experimentPatchLegacy = z.strictObject(patchFields).refine(body => Object.keys(body).length > 0).meta({ minProperties: 1 });
+export const experimentPatchLegacy = z.strictObject({ ...patchFields, title: boundedText(200).optional(), method: boundedText(5000).optional() })
+  .refine(body => Object.keys(body).length > 0).meta({ minProperties: 1 });
 export const experimentPatch = z.strictObject({ ...patchFields, hypothesis: bodyText.optional() })
   .refine(body => Object.keys(body).length > 0).meta({ minProperties: 1 });
 export const experimentListQuery = listQuery.extend({ projectionVersion: z.enum(['1', '2', '3']).default('1') });

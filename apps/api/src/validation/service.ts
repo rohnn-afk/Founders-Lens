@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { Prisma, type PrismaClient } from '../generated/prisma/client.js';
 import { lockWorkspaceAccount } from '../persistence/workspace-transaction.js';
@@ -30,7 +30,7 @@ function requireVersion(version: number, match: string) {
 function asPlan(value: Prisma.JsonValue): Prisma.JsonObject | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : undefined;
 }
-const storedText = (value: unknown, limit: number) => typeof value === 'string' && value.trim() &&
+const storedText = (value: unknown, limit: number) => typeof value === 'string' &&
   value.isWellFormed() && !value.includes('\0') && Array.from(value).length <= limit ? value : null;
 const projectAssumption = (row: Prisma.AssumptionGetPayload<{ select: typeof assumptionSelect }>) =>
   output(assumptionDto, { id: row.id, ideaId: row.ideaId, statement: row.statement, status: row.status, version: row.version });
@@ -123,9 +123,14 @@ export function createValidationService(client: PrismaClient, authority: Suppres
       });
     },
     createAssumption(principal: Principal, ideaId: string, statement: string) {
-      return scoped(principal, ideaId, 'write', async tx => projectAssumption(await tx.assumption.create({
-        data: { ideaId, statement }, select: assumptionSelect
-      })));
+      return scoped(principal, ideaId, 'write', async (tx, now) => {
+        const [row] = await tx.$queryRaw<Prisma.AssumptionGetPayload<{ select: typeof assumptionSelect }>[]> `
+          INSERT INTO public."Assumption" (id,"ideaId",statement,"createdAt","updatedAt")
+          VALUES (${randomUUID()}::uuid,${ideaId}::uuid,${statement},${now},${now})
+          RETURNING id,"ideaId",statement,status::text AS status,version,"createdAt"`;
+        if (!row) throw new SecurityError('DEPENDENCY_UNAVAILABLE');
+        return projectAssumption(row);
+      });
     },
     async patchAssumption(principal: Principal, id: string, match: string, patch: z.infer<typeof assumptionPatch>) {
       const ideaId = await parent(principal, 'assumption', id);
@@ -150,7 +155,7 @@ export function createValidationService(client: PrismaClient, authority: Suppres
     },
     async attach(principal: Principal, assumptionId: string, body: z.infer<typeof linkCreate>) {
       const ideaId = await parent(principal, 'assumption', assumptionId);
-      return scoped(principal, ideaId, 'write', async tx => {
+      return scoped(principal, ideaId, 'write', async (tx, now) => {
         await requireAssumption(tx, assumptionId, ideaId);
         await requireEvidence(tx, body.evidenceId, ideaId);
         const previous = await tx.assumptionEvidence.findFirst({
@@ -160,7 +165,12 @@ export function createValidationService(client: PrismaClient, authority: Suppres
           if (previous.relationship !== body.relationship) throw new WorkspaceError(409, 'EVIDENCE_LINK_CONFLICT');
           return projectLink(previous);
         }
-        return projectLink(await tx.assumptionEvidence.create({ data: { ideaId, assumptionId, ...body }, select: linkSelect }));
+        const [row] = await tx.$queryRaw<Prisma.AssumptionEvidenceGetPayload<{ select: typeof linkSelect }>[]> `
+          INSERT INTO public."AssumptionEvidence" ("ideaId","assumptionId","evidenceId",relationship,"createdAt")
+          VALUES (${ideaId}::uuid,${assumptionId}::uuid,${body.evidenceId}::uuid,${body.relationship}::public."EvidenceRelation",${now})
+          RETURNING "assumptionId","evidenceId",relationship::text AS relationship,"createdAt"`;
+        if (!row) throw new SecurityError('DEPENDENCY_UNAVAILABLE');
+        return projectLink(row);
       });
     },
     async detach(principal: Principal, assumptionId: string, evidenceId: string) {
@@ -201,15 +211,21 @@ export function createValidationService(client: PrismaClient, authority: Suppres
         if (intent.projection === '1') throw new WorkspaceError(409, 'EXPERIMENT_HYPOTHESIS_REQUIRED');
         const { assumptionId, title, hypothesis, method, successCriteria } = intent.body;
         if (assumptionId) await requireAssumption(tx, assumptionId, ideaId);
-        const receipt = output(experimentReceipt, await tx.experiment.create({
-          data: { ideaId, assumptionId: assumptionId ?? null, hypothesis, plan: { title, method },
-            successCriteria: successCriteria ?? Prisma.JsonNull },
-          select: { id: true, ideaId: true, status: true, version: true }
-        }));
+        const [experiment] = await tx.$queryRaw<z.infer<typeof experimentReceipt>[]> `
+          INSERT INTO public."Experiment" (id,"ideaId","assumptionId",hypothesis,plan,"successCriteria","createdAt","updatedAt")
+          VALUES (${randomUUID()}::uuid,${ideaId}::uuid,${assumptionId ?? null}::uuid,${hypothesis},
+            ${JSON.stringify({ title, method })}::jsonb,${JSON.stringify(successCriteria ?? null)}::jsonb,${now},${now})
+          RETURNING id,"ideaId",status::text AS status,version`;
+        const receipt = output(experimentReceipt, experiment);
         const record = { algorithmVersion: 3, requestFingerprint: fingerprint, status: 'SUCCEEDED', responseStatus: 201,
           responseRef: receipt, expiresAt: new Date(now.getTime() + receiptLifetimeMs) };
         if (previous) await tx.idempotencyRecord.update({ where: { id: previous.id }, data: record, select: { id: true } });
-        else await tx.idempotencyRecord.create({ data: { ...scope, ...record }, select: { id: true } });
+        else await tx.$executeRaw`
+          INSERT INTO public."IdempotencyRecord"
+            (id,"accountId","operationType","targetScope",key,"algorithmVersion","requestFingerprint",status,"responseStatus",
+              "responseRef","createdAt","expiresAt")
+          VALUES (${randomUUID()}::uuid,${scope.accountId}::uuid,${scope.operationType},${scope.targetScope},${scope.key},
+            ${record.algorithmVersion},${fingerprint},'SUCCEEDED',201,${JSON.stringify(receipt)}::jsonb,${now},${record.expiresAt})`;
         return receipt;
       });
     },

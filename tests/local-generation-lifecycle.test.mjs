@@ -465,6 +465,11 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       })()`);
       await press('Associate evidence');
       await text('SUPPORTS ·');
+      await evaluate(`(() => {
+        const field = [...document.querySelectorAll('select')].find(el => el.options[0]?.textContent === 'No assumption selected');
+        field.value = field.options[1].value;
+        field.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`);
       await fill('Experiment title', 'Browser experiment label');
       await fill('Hypothesis', 'Browser independent hypothesis');
       await fill('Method', 'Browser experiment method');
@@ -488,6 +493,7 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       await text('Browser independent hypothesis');
       await text('Browser experiment method');
       await text('Browser criteria');
+      await text('Assumption Browser founder assumption');
       await press('Review evidence');
       await text('SUPPORTS ·');
       return;
@@ -1305,6 +1311,9 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
       const linked = await Promise.all([validation.attach(principal, assumption.id, link), validation.attach(principal, assumption.id, link)]);
       assert.deepEqual(linked[0], linked[1]);
       assert.deepEqual((await validation.links(principal, assumption.id, {})).items, [linked[0]]);
+      const insertLink = `INSERT INTO public."AssumptionEvidence" ("ideaId","assumptionId","evidenceId",relationship)
+        VALUES ($1,$2,$3,'CHALLENGES')`;
+      await assert.rejects(validationPool.query(insertLink, [idea, assumption.id, evidenceId]), { code: '23505' });
       await assert.rejects(validation.attach(principal, assumption.id, { ...link, relationship: 'SUPPORTS' }),
         { code: 'EVIDENCE_LINK_CONFLICT' });
       await assert.rejects(validation.attach(principal, assumption.id, { ...link, evidenceId: randomUUID() }),
@@ -1314,6 +1323,7 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
         [otherIdea, principal.localUserId, 'Synthetic other validation idea']);
       const other = await validation.createAssumption(principal, otherIdea, 'Another assumption');
       await assert.rejects(validation.attach(principal, other.id, link), { code: 'RESOURCE_NOT_FOUND' });
+      await assert.rejects(validationPool.query(insertLink, [otherIdea, other.id, evidenceId]), { code: '23503' });
       const draft = { title: 'Trial label', method: 'Invite five founders', hypothesis: 'Three founders will return',
         assumptionId: assumption.id, successCriteria: 'At least three return' };
       const receipt = await validation.createExperiment(principal, idea, 'fixture-experiment-key', { projection: '3', body: draft });
@@ -1362,6 +1372,27 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
         await expiredWrite;
       }
       assert.equal((await validation.experiments(principal, idea, {}, '3')).items[0].version, 4);
+      const omitted = await validation.createExperiment(principal, idea, 'fixture-unknown-criteria', {
+        projection: '3', body: { title: 'Unknown criteria', method: 'Watch activity', hypothesis: 'Activity will increase' }
+      });
+      const experiments = (await validation.experiments(principal, idea, {}, '3')).items;
+      assert.equal(experiments.find(item => item.id === omitted.id).successCriteria, null);
+      const firstPage = await validation.experiments(principal, idea, { limit: 1 }, '3');
+      assert.ok(firstPage.page.nextCursor);
+      await assert.rejects(validation.experiments(principal, idea, { limit: 1, cursor: firstPage.page.nextCursor }, '2'),
+        { code: 'VALIDATION_ERROR' });
+      const priorPlan = randomUUID(), unsupportedPlan = randomUUID();
+      const seedPlan = `INSERT INTO public."Experiment" (id,"ideaId",hypothesis,plan,"successCriteria","updatedAt")
+        VALUES ($1,$2,'Stored hypothesis',$3::jsonb,'null'::jsonb,clock_timestamp())`;
+      await validationPool.query(seedPlan, [priorPlan, idea, JSON.stringify({ title: 'Stored title', method: 'Earlier method', retained: ['opaque'] })]);
+      await validation.patchExperiment(principal, priorPlan, '"v1"', { method: 'Revised method' }, '3');
+      assert.deepEqual((await validationPool.query('SELECT plan FROM public."Experiment" WHERE id=$1', [priorPlan])).rows[0].plan,
+        { title: 'Stored title', method: 'Revised method', retained: ['opaque'] });
+      await validationPool.query(seedPlan, [unsupportedPlan, idea, JSON.stringify('Opaque historical plan')]);
+      await assert.rejects(validation.patchExperiment(principal, unsupportedPlan, '"v1"', { title: 'Replacement' }, '3'),
+        { code: 'LEGACY_PLAN_REQUIRES_REVIEW' });
+      assert.equal((await validationPool.query('SELECT plan FROM public."Experiment" WHERE id=$1', [unsupportedPlan])).rows[0].plan,
+        'Opaque historical plan');
       await validation.detach(principal, assumption.id, evidenceId);
       assert.deepEqual((await validation.links(principal, assumption.id, {})).items, []);
       assert.ok((await reads.listEvidence(principal, idea, {})).items.some(item => item.id === evidenceId));
@@ -1421,6 +1452,13 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
       const port = await loopback(server);
       await browserJourney({ account: browserAccount, idea: browserIdea, url: 'http://127.0.0.1:' + port + '/api/v1',
         token, allowed: new Set(), researchCase: { conversation: browserConversation } });
+      const browserAssumptions = (await validation.assumptions(browserPrincipal, browserIdea, {})).items;
+      assert.equal(browserAssumptions.length, 1);
+      await assert.rejects(validation.links(principal, browserAssumptions[0].id, {}), { code: 'RESOURCE_NOT_FOUND' });
+      await assert.rejects(validation.experiments(principal, browserIdea, {}, '3'), { code: 'RESOURCE_NOT_FOUND' });
+      const browserExperiments = (await validation.experiments(browserPrincipal, browserIdea, {}, '3')).items;
+      assert.equal(browserExperiments.length, 1);
+      assert.equal(browserExperiments[0].assumptionId, browserAssumptions[0].id);
       const jobs = await browserReads.listJobs(browserPrincipal, browserIdea, {});
       assert.equal(jobs.items.length, 1);
       assert.equal(jobs.items[0].status, 'SUCCEEDED');
