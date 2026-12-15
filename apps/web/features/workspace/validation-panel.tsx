@@ -12,6 +12,8 @@ type View = { assumptions: Assumption[]; experiments: Experiment[]; evidence: Re
   learnings: Learning[]; next: Cursors };
 const firstPages: Cursors = { assumptions: null, experiments: null, evidence: null, links: null, learnings: null };
 type Edit = { id: string; version: number; title: string; hypothesis: string; method: string };
+type LearningEditor = { experiment: Pick<Experiment, 'id' | 'title' | 'hypothesis'>; body: Omit<LearningDraft, 'evidenceIds'>;
+  selectedEvidence: Pick<ResearchEvidence, 'id' | 'finding' | 'origin'>[]; key?: string };
 const relationships: readonly EvidenceRelationship[] = ['SUPPORTS', 'CHALLENGES', 'INCONCLUSIVE'];
 const experimentDecisions: Record<string, readonly { status: string; label: string }[]> = {
   SUGGESTED: [{ status: 'PLANNED', label: 'Confirm experiment' }, { status: 'CANCELLED', label: 'Cancel experiment' }],
@@ -32,7 +34,7 @@ export function ValidationPanel({ ideaId }: { ideaId: string }) {
   const [assumptionEdit, setAssumptionEdit] = useState<Pick<Assumption, 'id' | 'statement' | 'version'>>();
   const [draft, setDraft] = useState<ExperimentDraft>({ title: '', hypothesis: '', method: '', successCriteria: '' });
   const [intent, setIntent] = useState<Intent>();
-  const [learningDraft, setLearningDraft] = useState<{ experimentId: string; body: LearningDraft; key?: string }>();
+  const [learningDraft, setLearningDraft] = useState<LearningEditor>();
   const [edit, setEdit] = useState<Edit>();
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -255,7 +257,8 @@ export function ValidationPanel({ ideaId }: { ideaId: string }) {
         <p>Method {item.method ?? 'Unknown'}</p>
         <p>Success criteria {item.successCriteria ?? 'Unknown'}</p>
         <button type="button" disabled={busy || Boolean(learningDraft)} onClick={() =>
-          setLearningDraft({ experimentId: item.id, body: { interpretation: '', evidenceIds: [] } })}>Record learning</button>
+          setLearningDraft({ experiment: { id: item.id, title: item.title, hypothesis: item.hypothesis },
+            body: { interpretation: '' }, selectedEvidence: [] })}>Record learning</button>
         {item.assumptionId && <p>Assumption {view.assumptions.find(a => a.id === item.assumptionId)?.statement ?? 'Details unavailable'}</p>}
         {item.status !== 'COMPLETED' && item.status !== 'CANCELLED' && <>
           <button type="button" disabled={busy} onClick={() => setEdit({ id: item.id, version: item.version,
@@ -272,7 +275,8 @@ export function ValidationPanel({ ideaId }: { ideaId: string }) {
         event.preventDefault();
         const current = { ...learningDraft, key: learningDraft.key ?? crypto.randomUUID() };
         setLearningDraft(current);
-        void mutate(signal => validation.createLearning(ideaId, current.experimentId, current.body, current.key, signal), () => {
+        const body = { ...current.body, evidenceIds: current.selectedEvidence.map(item => item.id) };
+        void mutate(signal => validation.createLearning(ideaId, current.experiment.id, body, current.key, signal), () => {
           setLearningDraft(undefined);
           setAfter(value => ({ ...value, learnings: null }));
         }, status => {
@@ -281,10 +285,12 @@ export function ValidationPanel({ ideaId }: { ideaId: string }) {
             setAfter(value => ({ ...value, learnings: null }));
             return 'This request cannot be replayed. Check saved learning before starting a new entry.';
           }
-          if (status < 500 && status !== 429) setLearningDraft(learningDraft.key ? undefined : learningDraft);
+          if (status < 500 && status !== 429 && !learningDraft.key) setLearningDraft(learningDraft);
         });
       }}>
         <h3>Record experiment learning</h3>
+        <p>Experiment {learningDraft.experiment.title ?? 'Title not recorded'}</p>
+        <p>Hypothesis {learningDraft.experiment.hypothesis}</p>
         <label>Observation (optional) <textarea maxLength={10000} readOnly={Boolean(learningDraft.key)}
           value={learningDraft.body.observation ?? ''} onChange={event =>
             setLearningDraft({ ...learningDraft, body: { ...learningDraft.body, observation: event.target.value || null } })} /></label>
@@ -292,21 +298,34 @@ export function ValidationPanel({ ideaId }: { ideaId: string }) {
           value={learningDraft.body.interpretation} onChange={event =>
             setLearningDraft({ ...learningDraft, body: { ...learningDraft.body, interpretation: event.target.value } })} /></label>
         <fieldset disabled={Boolean(learningDraft.key) || busy}>
-          <legend>Supporting evidence ({learningDraft.body.evidenceIds.length} selected)</legend>
+          <legend>Supporting evidence ({learningDraft.selectedEvidence.length} selected)</legend>
           {view.evidence.map(record => {
-            const ids = learningDraft.body.evidenceIds;
-            const checked = ids.includes(record.id);
-            return <label key={record.id}><input type="checkbox" checked={checked} disabled={!checked && ids.length >= 20}
-              onChange={() => setLearningDraft({ ...learningDraft, body: { ...learningDraft.body,
-                evidenceIds: checked ? ids.filter(id => id !== record.id) : [...ids, record.id] } })} />
+            const checked = learningDraft.selectedEvidence.some(item => item.id === record.id);
+            return <label key={record.id}><input type="checkbox" checked={checked} disabled={!checked && learningDraft.selectedEvidence.length >= 20}
+              onChange={() => {
+                const selectedEvidence = checked ? learningDraft.selectedEvidence.filter(item => item.id !== record.id)
+                  : [...learningDraft.selectedEvidence, { id: record.id, origin: record.origin, finding: record.finding }];
+                setLearningDraft({ ...learningDraft, selectedEvidence });
+              }} />
               {record.origin === 'SYNTHETIC' ? 'Synthetic test finding · ' : ''}{record.finding}</label>;
           })}
         </fieldset>
+        {learningDraft.selectedEvidence.length > 0 && <section aria-label="Selected evidence for learning">
+          <h4>Selected evidence</h4>
+          <ul>{learningDraft.selectedEvidence.map(record => <li key={record.id}>
+            {record.origin === 'SYNTHETIC' && 'Synthetic test finding · '}{record.finding}
+            <button type="button" disabled={busy || Boolean(learningDraft.key)} onClick={() => {
+              const selectedEvidence = learningDraft.selectedEvidence.filter(item => item.id !== record.id);
+              setLearningDraft({ ...learningDraft, selectedEvidence });
+            }}>Remove from selection</button>
+          </li>)}</ul>
+        </section>}
         {!association && pageControls('evidence')}
         <button disabled={busy || !learningDraft.body.interpretation.trim()}>{learningDraft.key ? 'Retry same learning request' : 'Save learning'}</button>
         {!learningDraft.key && <button type="button" onClick={() => setLearningDraft(undefined)}>Discard learning draft</button>}
       </form>}
       <h3>Saved learning</h3>
+      <p>If a save is uncertain, review saved learning before starting another request. While this form stays open, you can retry the same request.</p>
       {!view.learnings.length && <p>No learning recorded.</p>}
       {view.learnings.map(item => <article key={item.id}>
         {item.experimentId && <h4>{view.experiments.find(experiment => experiment.id === item.experimentId)?.title ?? 'Linked experiment'}</h4>}

@@ -184,6 +184,7 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
     let loseExperiment = Boolean(researchCase), browserExperimentId;
     const researchKeys = [];
     const experimentKeys = [];
+    const learningRequests = [];
     let memoryListReads = 0;
     let browserMemoryId;
     const browserCorrection = 'Confirmed through browser correction';
@@ -327,6 +328,12 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
           if (reply.status === 201) browserExperimentId = data.id;
           if (loseExperiment && reply.status === 201) {
             loseExperiment = false;
+            return json(res, 503, { error: { code: 'FIXTURE_LOST_ACKNOWLEDGEMENT' } });
+          }
+        }
+        if (validation && method === 'POST' && path.endsWith('/learnings')) {
+          learningRequests.push({ key: req.headers['idempotency-key'], body: Buffer.concat(chunks).toString(), path, id: data.id });
+          if (learningRequests.length <= 2 && reply.status === 201) {
             return json(res, 503, { error: { code: 'FIXTURE_LOST_ACKNOWLEDGEMENT' } });
           }
         }
@@ -480,10 +487,20 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       await press('Confirm experiment');
       await text('PLANNED');
       await press('Record learning');
+      await text('Experiment Browser experiment label');
       await fill('Observation (optional)', 'Three founders returned.');
       await fill('Interpretation', 'Follow up with a larger group.');
       await evaluate(`document.querySelector('[aria-label="Business validation"] fieldset input[type="checkbox"]').click()`);
+      await press('Newest evidence', '[aria-label="Assumption evidence"] button');
+      await text('Linked evidence is outside this page or unavailable.');
+      assert.match(await evaluate(`document.querySelector('[aria-label="Selected evidence for learning"]').innerText`), /Synthetic test finding/);
       await press('Save learning');
+      await text('The result could not be confirmed.');
+      await press('Retry same learning request');
+      await text('The result could not be confirmed.');
+      assert.equal(learningRequests.length, 2);
+      assert.ok(learningRequests[0].key && learningRequests[0].id);
+      assert.deepEqual(learningRequests[1], learningRequests[0]);
       await text('Observation Three founders returned.');
       await text('Interpretation Follow up with a larger group.');
       await press('Edit experiment');
@@ -511,6 +528,8 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       await press('Review evidence');
       await text('SUPPORTS ·');
       assert.equal(experimentKeys.length, 2, 'Reload reconciles through reads without submitting another experiment');
+      assert.equal(learningRequests.length, 2, 'Reload reads learning without resubmitting it');
+      assert.equal(await evaluate(`document.body.innerText.includes('Retry same learning request')`), false);
       return;
     }
     if (memoryReviewCase) {
@@ -1402,6 +1421,13 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
       assert.equal(learned.evidenceLinkage, 'RECORDED');
       await assert.rejects(validation.createLearning(principal, receipt.id, 'fixture-learning-key',
         { projection: '2', body: learningBody }), { code: 'IDEMPOTENCY_KEY_REUSED' });
+      await assert.rejects(validation.createLearning(principal, receipt.id, 'fixture-learning-key',
+        { projection: '3', body: { ...learningBody, interpretation: 'Changed interpretation' } }), { code: 'IDEMPOTENCY_KEY_REUSED' });
+      await fixture.query('UPDATE public."IdempotencyRecord" SET "expiresAt"=clock_timestamp() WHERE "accountId"=$1 AND key=$2',
+        [principal.localUserId, 'fixture-learning-key']);
+      await assert.rejects(validation.createLearning(principal, receipt.id, 'fixture-learning-key',
+        { projection: '3', body: learningBody }), { code: 'IDEMPOTENCY_KEY_REUSED' });
+      assert.deepEqual((await validation.learnings(principal, idea, {}, '3')).items, [learned]);
       await assert.rejects(validation.createLearning(principal, receipt.id, 'fixture-missing-source',
         { projection: '3', body: { ...learningBody, evidenceIds: [randomUUID()] } }), { code: 'RESOURCE_NOT_FOUND' });
       const foreignEvidence = randomUUID();
@@ -1413,11 +1439,16 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
         VALUES ($1,$2,$3)`, [idea, learned.id, foreignEvidence]), { code: '23503' });
       const empty = await validation.createLearning(principal, receipt.id, 'fixture-empty-evidence',
         { projection: '1', body: { reflection: 'No evidence selected' } });
+      const v1 = await validation.createLearning(principal, receipt.id, 'fixture-v1-evidence',
+        { projection: '1', body: { reflection: 'First projection', evidenceIds: [evidenceId] } });
+      const v2 = await validation.createLearning(principal, receipt.id, 'fixture-v2-evidence',
+        { projection: '2', body: { interpretation: 'Second projection', evidenceIds: [evidenceId] } });
       const legacyLearning = randomUUID();
       await fixture.query(`INSERT INTO public."Learning" (id,"ideaId","experimentId",interpretation,"approvedById")
         VALUES ($1,$2,$3,'Historical reflection',$4)`, [legacyLearning, idea, receipt.id, principal.localUserId]);
       const savedLearnings = (await validation.learnings(principal, idea, {}, '3')).items;
-      assert.equal(savedLearnings.length, 3);
+      assert.equal(savedLearnings.length, 5);
+      for (const accepted of [v1, v2]) assert.deepEqual(savedLearnings.find(item => item.id === accepted.id).evidenceIds, [evidenceId]);
       assert.deepEqual(savedLearnings.find(item => item.id === empty.id).evidenceIds, []);
       assert.equal(savedLearnings.find(item => item.id === legacyLearning).evidenceLinkage, 'LEGACY_UNKNOWN');
       assert.equal(savedLearnings.find(item => item.id === legacyLearning).evidenceIds, null);
@@ -1568,6 +1599,10 @@ async function verifyResearchAdmission({ trusted, fixture, principal, idea, firs
       assert.equal(browserLearnings.length, 1);
       assert.equal(browserLearnings[0].experimentId, browserExperiments[0].id);
       assert.equal(browserLearnings[0].evidenceIds.length, 1);
+      const newestEvidence = await browserReads.listEvidence(browserPrincipal, browserIdea, {});
+      assert.ok(newestEvidence.page.nextCursor);
+      const olderEvidence = await browserReads.listEvidence(browserPrincipal, browserIdea, { cursor: newestEvidence.page.nextCursor });
+      assert.deepEqual(browserLearnings[0].evidenceIds, olderEvidence.items.filter(item => item.origin === 'SYNTHETIC').map(item => item.id));
       await assert.rejects(validation.learnings(principal, browserIdea, {}, '3'), { code: 'RESOURCE_NOT_FOUND' });
       const jobs = await browserReads.listJobs(browserPrincipal, browserIdea, {});
       assert.equal(jobs.items.length, 1);
