@@ -30,14 +30,16 @@ export function workspaceCors(allowCreate: boolean, conversations?: { create: bo
     const researchRead = allowResearch && (researchCollection || /^\/ideas\/[^/]+\/evidence$/.test(path) ||
       /^\/research-jobs\/[^/]+$/.test(path));
     const experimentCollection = allowValidation && /^\/ideas\/[^/]+\/experiments$/.test(path);
+    const learningList = allowValidation && /^\/ideas\/[^/]+\/learnings$/.test(path);
+    const learningCreate = allowValidation && /^\/experiments\/[^/]+\/learnings$/.test(path);
     const assumptionCollection = allowValidation && /^\/ideas\/[^/]+\/assumptions$/.test(path);
     const evidenceLinks = allowValidation && /^\/assumptions\/[^/]+\/evidence-links$/.test(path);
     const validationPatch = allowValidation && /^\/(?:assumptions|experiments)\/[^/]+$/.test(path);
     const detach = allowValidation && /^\/assumptions\/[^/]+\/evidence-links\/[^/]+$/.test(path);
     const allowRead = ideas || conversationRead || generationRead || memoryList || researchRead ||
-      experimentCollection || assumptionCollection || evidenceLinks;
+      experimentCollection || assumptionCollection || evidenceLinks || learningList;
     const postHeaders = memoryDecision ? 'authorization,content-type,idempotency-key,if-match'
-      : (ideas && allowCreate) || save || submit || researchCollection || experimentCollection ? 'authorization,content-type,idempotency-key'
+      : (ideas && allowCreate) || save || submit || researchCollection || experimentCollection || learningCreate ? 'authorization,content-type,idempotency-key'
       : (conversations?.create && conversationCollection) || assumptionCollection || evidenceLinks ? 'authorization,content-type' : undefined;
     const rejectRoute = (status: 403 | 404) => {
       if (isConversationSubmission(request.method, path)) {
@@ -48,7 +50,7 @@ export function workspaceCors(allowCreate: boolean, conversations?: { create: bo
     };
     const patchHeaders = 'authorization,content-type,if-match';
     const allowPatch = edit || memoryPatch || consent || validationPatch;
-    if (request.baseUrl !== '/api/v1' || !(allowRead || save || allowPatch || memoryDecision || detach)) { rejectRoute(404); return; }
+    if (request.baseUrl !== '/api/v1' || !(allowRead || save || allowPatch || memoryDecision || detach || learningCreate)) { rejectRoute(404); return; }
     response.vary('Origin');
     const caller = request.get('Origin');
     if (caller && caller !== origin) { rejectRoute(403); return; }

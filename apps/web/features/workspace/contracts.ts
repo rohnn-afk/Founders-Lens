@@ -85,8 +85,13 @@ export type MemoryRevision = { id: string; memoryId: string; version: number; te
   createdAt: string; provenance: MemoryProvenance };
 export type MemoryPatch = { text: string } | { status: 'REMOVED' };
 export type MemoryDecision = { action: 'accept' | 'dismiss'; id: string; version: number; key: string; approvedText?: string };
+export type LearningDraft = { observation?: string | null; interpretation: string; evidenceIds: string[] };
+export type Learning = { id: string; ideaId: string; experimentId: string | null; observation: string | null; interpretation: string } &
+  ({ evidenceLinkage: 'RECORDED'; evidenceIds: string[] } | { evidenceLinkage: 'LEGACY_UNKNOWN'; evidenceIds: null });
 export interface WorkspaceApi {
   validation?: {
+    learnings(ideaId: string, cursor: string | null, signal: AbortSignal): Promise<Reply<Page<Learning>>>;
+    createLearning(ideaId: string, experimentId: string, draft: LearningDraft, key: string, signal: AbortSignal): Promise<Reply<Learning>>;
     assumptions(ideaId: string, cursor: string | null, signal: AbortSignal): Promise<Reply<Page<Assumption>>>;
     createAssumption(ideaId: string, statement: string, signal: AbortSignal): Promise<Reply<Assumption>>;
     patchAssumption(ideaId: string, id: string, version: number, patch: { statement?: string; status?: string }, signal: AbortSignal): Promise<Reply<Assumption>>;
