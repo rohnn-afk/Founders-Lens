@@ -345,7 +345,7 @@
 }
 .dashboardHeader h1 { margin: 0; }
 .ideaGrid {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
   gap: var(--space-3);
 }
 .ideaGrid > li {
