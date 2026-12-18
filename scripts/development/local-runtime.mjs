@@ -12,6 +12,7 @@ import { watchBackend } from './backend-watch.mjs';
 
 const stateDir = '.dev-local';
 const stateFile = `${stateDir}/state.json`;
+const controlPort = 3002;
 const childProcesses = [];
 let webProcess;
 let controlServer;
@@ -28,16 +29,27 @@ function run(command, args, env = process.env) {
     child.once('exit', code => code === 0 ? resolve() : reject(new Error(`${command} exited with ${code}`)));
   });
 }
-async function waitFor(url, expected = 200) {
-  for (let i = 0; i < 50; i++) {
-    const response = await fetch(url).catch(() => undefined);
-    if (response?.status === expected) return;
+async function waitFor(url, child) {
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    if (child && (child.exitCode !== null || child.signalCode !== null)) {
+      fail('Next.js exited before reporting readiness. Inspect the frontend output above.');
+    }
+    const response = await fetch(url, { signal: AbortSignal.timeout(3000) }).catch(() => undefined);
+    if (response?.status === 200) return;
     await new Promise(resolve => setTimeout(resolve, 200));
   }
   fail(`Readiness check failed: ${url}`);
 }
-async function ready(url) {
-  return (await fetch(url).catch(() => undefined))?.status === 200;
+function portInUse(port) {
+  return new Promise(resolve => {
+    const socket = connect({ host: '127.0.0.1', port });
+    socket.setTimeout(1000);
+    const finish = occupied => { socket.destroy(); resolve(occupied); };
+    socket.once('connect', () => finish(true));
+    socket.once('error', error => finish(error.code !== 'ECONNREFUSED'));
+    socket.once('timeout', () => finish(true));
+  });
 }
 async function persistentValue(path, validate, generate) {
   await mkdir(stateDir, { recursive: true });
@@ -121,10 +133,11 @@ async function shutdown() {
   shuttingDown = (async () => {
     try { await cleanupChildren(); }
     finally {
-      controlServer?.close();
-      stopDaily();
-      await writeFile(stateFile, JSON.stringify({ status: 'stopped', stoppedAt: new Date().toISOString() }) + '\n',
-        { mode: 0o600 });
+      try {
+        stopDaily();
+        await writeFile(stateFile, JSON.stringify({ status: 'stopped', stoppedAt: new Date().toISOString() }) + '\n',
+          { mode: 0o600 });
+      } finally { controlServer?.close(); }
     }
   })();
   return shuttingDown;
@@ -142,6 +155,28 @@ function requestStop(state) {
     socket.once('timeout', () => { socket.destroy(); reject(new Error('Daily runtime control timed out.')); });
   });
 }
+async function claimRuntimeControl(controlToken) {
+  controlServer = createServer(socket => {
+    let value = '';
+    socket.setTimeout(3000, () => socket.destroy());
+    socket.on('error', () => socket.destroy());
+    socket.on('data', data => {
+      value += data.toString();
+      if (value.length > 64 || (value.length === 64 && value !== controlToken)) { socket.destroy(); return; }
+      if (value !== controlToken) return;
+      socket.end('stopping');
+      void shutdown().catch(() => { process.exitCode = 1; });
+    });
+  });
+  // The OS owns this lease, so concurrent startups cannot both reach Next's dev directory.
+  await new Promise((resolve, reject) => {
+    controlServer.once('error', reject);
+    controlServer.listen({ host: '127.0.0.1', port: controlPort, exclusive: true }, resolve);
+  }).catch(error => {
+    if (error.code === 'EADDRINUSE') fail(`Daily development control port ${controlPort} is occupied. Check npm run dev:status.`);
+    throw error;
+  });
+}
 async function start() {
   if (process.env.FL_DEPLOYMENT || process.env.NODE_ENV === 'production') fail('Daily development runtime is local-only.');
   // Next's workspace-relative dotenv loading must not supply values omitted
@@ -149,11 +184,14 @@ async function start() {
   for (const name of ['.env', '.env.local', '.env.development', '.env.development.local']) {
     if (existsSync(`apps/web/${name}`)) fail(`Move apps/web/${name} settings to the documented root configuration before starting.`);
   }
+  const controlToken = randomBytes(32).toString('hex');
+  await claimRuntimeControl(controlToken);
+  console.log('Daily development startup claimed.');
   if (existsSync(stateFile)) {
     const state = await loadState();
     if ((state.pids ?? []).some(processAlive)) fail('Daily development processes are already running. Use npm run dev:status or npm run dev:stop.');
   }
-  if (await ready('http://127.0.0.1:3001/health/live') || await ready('http://127.0.0.1:3000/health/live')) {
+  if ((await Promise.all([portInUse(3000), portInUse(3001)])).some(Boolean)) {
     fail('A local application port is already in use. Stop that process before starting the daily runtime.');
   }
   await loadDevelopmentClerk();
@@ -226,25 +264,13 @@ async function start() {
     { env: webEnv, stdio: 'inherit', windowsHide: true });
   webProcess = web;
   childProcesses.push(web);
-  await waitFor('http://127.0.0.1:3000/health/ready');
-  const controlToken = randomBytes(32).toString('hex');
-  controlServer = createServer(socket => {
-    let value = '';
-    socket.setTimeout(3000, () => socket.destroy());
-    socket.on('data', data => {
-      value += data.toString();
-      if (value.length > 64 || (value.length === 64 && value !== controlToken)) { socket.destroy(); return; }
-      if (value !== controlToken) return;
-      socket.end('stopping');
-      void shutdown().catch(() => { process.exitCode = 1; });
-    });
+  web.once('error', () => console.error('Unable to start the Next.js process.'));
+  web.once('exit', () => {
+    if (!shuttingDown) console.error('Next.js exited. Use npm run dev:status and inspect frontend output before restarting.');
   });
-  await new Promise((resolve, reject) => controlServer.once('error', reject)
-    .listen({ host: '127.0.0.1', port: 0 }, resolve));
-  const address = controlServer.address();
-  if (!address || typeof address === 'string') fail('Daily runtime control failed to bind');
+  await waitFor('http://127.0.0.1:3000/health/ready', web);
   runtimeState = { pids: [process.pid, ...backend.pids(), ...childProcesses.map(child => child.pid)],
-    controlPort: address.port, controlToken, startedAt: new Date().toISOString() };
+    controlPort, controlToken, startedAt: new Date().toISOString() };
   await writeFile(stateFile, JSON.stringify(runtimeState) + '\n', { mode: 0o600 });
   process.once('SIGINT', () => void shutdown().catch(() => { process.exitCode = 1; }));
   process.once('SIGTERM', () => void shutdown().catch(() => { process.exitCode = 1; }));

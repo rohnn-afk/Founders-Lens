@@ -8,6 +8,9 @@ import type { NextConfig } from 'next';
 const config: NextConfig = {
   poweredByHeader: false,
   reactStrictMode: true,
+  // The repository owns engineering guidance and dependency review.
+  agentRules: false,
+  experimental: { agentUpgrade: false },
   transpilePackages: ['@founders-lens/transcript-contract'],
   ...(process.env.FL_WEB_STANDALONE === '1' && {
     output: 'standalone',
