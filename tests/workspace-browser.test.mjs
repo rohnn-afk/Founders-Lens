@@ -244,7 +244,7 @@ test('Edge synthetic navigation, history, accessibility and identity isolation',
   await mkdir(path.join(web, 'app/idea-edit-fixture'));
   await writeFile(path.join(web, 'app/idea-edit-fixture/page.tsx'), `
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { IdeaEditForm } from '../../features/workspace/idea-edit-form';
 import type { Idea } from '../../features/workspace/contracts';
 export default function Page() {
@@ -252,7 +252,9 @@ export default function Page() {
     status: 'ACTIVE', version: 1, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' });
   const [version, setVersion] = useState(2);
   const [saved, setSaved] = useState(false);
-  return <main><h1>{idea.title}</h1>{saved ? <p role="status">Idea updated.</p> :
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
+  return <main data-hydrated={hydrated}><h1>{idea.title}</h1>{saved ? <p role="status">Idea updated.</p> :
     <IdeaEditForm key={idea.version} idea={idea}
       edit={async (id, expected, patch) => {
         if (id !== idea.id || expected !== version) return { status: 412 };
@@ -507,6 +509,7 @@ export default function Page() {
   assert.equal(await evaluate('sessionStorage.getItem(' + JSON.stringify(key) + ')'), null);
   await open('/idea-edit-fixture');
   await text('Original idea');
+  await waitFor(() => evaluate('Boolean(document.querySelector("main[data-hydrated=true]"))'), 'idea editor hydration');
   const rename = value => evaluate(`(() => {
     const input = document.querySelector('#edit-idea-title');
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(value)});
