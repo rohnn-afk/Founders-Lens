@@ -18,8 +18,8 @@ function restorePosition(key: string) {
   }
 }
 
-export function Transcript({ conversationId, page, pageIndex, archived }: {
-  conversationId: string; page: Page<Message> | undefined; pageIndex: number; archived: boolean;
+export function Transcript({ conversationId, page, pageIndex, archived, visible }: {
+  conversationId: string; page: Page<Message> | undefined; pageIndex: number; archived: boolean; visible: boolean;
 }) {
   const element = useRef<HTMLDivElement>(null);
   const positions = useRef(new Map<number, { top: number; follow: boolean }>());
@@ -42,7 +42,8 @@ export function Transcript({ conversationId, page, pageIndex, archived }: {
 
   useLayoutEffect(() => {
     const scroller = element.current;
-    if (!scroller || !page) return;
+    // Hidden workspace views have no layout and cannot supply a scroll position.
+    if (!visible || !scroller || !page) return;
     const previous = positions.current.get(pageIndex);
     const saved = !previous && pageIndex === 0 ? restorePosition(key) : null;
     if (previous) {
@@ -51,11 +52,11 @@ export function Transcript({ conversationId, page, pageIndex, archived }: {
       scroller.scrollTop = saved ?? (!page.page.hasMore ? scroller.scrollHeight : 0);
     }
     record(scroller);
-  }, [key, page, pageIndex]);
+  }, [key, page, pageIndex, visible]);
 
   return <>
     <div ref={element} className={styles['transcriptViewport']} role="region" aria-label="Conversation transcript"
-      tabIndex={0} aria-busy={!page} onScroll={event => { if (page) record(event.currentTarget); }}>
+      tabIndex={0} aria-busy={!page} onScroll={event => { if (visible && page) record(event.currentTarget); }}>
       {page && (page.items.length ? <ol className={styles['transcript']}>
         {page.items.map(item => <li key={item.id} className={styles['turn']} data-speaker={item.role === 'USER' ? 'founder' : 'assistant'}>
           <div className={styles['speaker']}>{item.role === 'USER' ? 'You' : 'Assistant'}</div>
@@ -80,7 +81,7 @@ export function Transcript({ conversationId, page, pageIndex, archived }: {
         </li>)}
       </ol> : <div className={styles['empty']}>
         <p>No saved messages.</p>
-        {!archived && <p>Start with a decision you are weighing or an assumption you want to test.</p>}
+        {!archived && <p>Start with a decision you are weighing. Try “What should I test before spending money on this idea?”</p>}
       </div>)}
     </div>
     {page && canJump && <button type="button" onClick={() => {

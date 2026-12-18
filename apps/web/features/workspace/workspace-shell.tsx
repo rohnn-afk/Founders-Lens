@@ -2,48 +2,14 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { appearanceKey, appearances, type Appearance } from './appearance';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import styles from './workspace.module.css';
 
-function AppearanceControl() {
-  const [appearance, setAppearance] = useState<Appearance>('system');
-
-  useLayoutEffect(() => {
-    // Match the selector to the preference already applied by the document.
-    const applied = document.documentElement.dataset['workspaceAppearance'];
-    setAppearance(appearances.find(option => option === applied) ?? 'system');
-  }, []);
-
-  function applyAppearance(value: Appearance) {
-    document.documentElement.dataset['workspaceAppearance'] = value;
-    setAppearance(value);
-  }
-
-  function choose(value: string) {
-    const choice = appearances.find(option => option === value);
-    if (!choice) return;
-    applyAppearance(choice);
-    try {
-      window.localStorage.setItem(appearanceKey, choice);
-    } catch {
-      // A display choice can be applied without writing any browser storage.
-    }
-  }
-
-  return <label className={styles['appearance']}>Appearance
-    <select value={appearance} onChange={event => choose(event.target.value)}>
-      <option value="system">System</option>
-      <option value="light">Light</option>
-      <option value="dark">Dark</option>
-    </select>
-  </label>;
-}
-
-/** Shared landmarks and appearance controls for workspace routes. */
+/** Shared landmarks and navigation for workspace routes. */
 export function WorkspaceShell({ children, accountAction }: { children: ReactNode; accountAction?: ReactNode }) {
   const pathname = usePathname();
   const mobileNav = useRef<HTMLDetailsElement>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const ideaLink = <Link href="/app" prefetch={false} onClick={() => {
     if (mobileNav.current?.open) {
       mobileNav.current.open = false;
@@ -68,7 +34,14 @@ export function WorkspaceShell({ children, accountAction }: { children: ReactNod
           <summary>Menu</summary>
           <nav aria-label="Workspace" className={styles['menu']}>{ideaLink}</nav>
         </details>
-        <Link className={styles['brand']} href="/" prefetch={false}>Founder&apos;s Lens</Link>
+        <Link className={styles['brand']} href="/" prefetch={false}>
+          <span className={styles['brandMark']} aria-hidden="true" />
+          Founder&apos;s Lens
+        </Link>
+        <button type="button" className={styles['sidebarToggle']} aria-expanded={sidebarOpen}
+          aria-controls="workspace-sidebar" onClick={() => setSidebarOpen(open => !open)}>
+          {sidebarOpen ? 'Hide sidebar' : 'Show sidebar'}
+        </button>
         {accountAction ? <details className={styles['account']} onKeyDown={event => {
           if (event.key === 'Escape' && event.currentTarget.open) {
             event.currentTarget.open = false;
@@ -76,11 +49,11 @@ export function WorkspaceShell({ children, accountAction }: { children: ReactNod
           }
         }}>
           <summary>Account</summary>
-          <div className={styles['menu']}><AppearanceControl />{accountAction}</div>
-        </details> : <div className={styles['account']}><AppearanceControl /></div>}
+          <div className={styles['menu']}>{accountAction}</div>
+        </details> : null}
       </header>
       <div className={styles['body']}>
-        <nav aria-label="Workspace" className={styles['sidebar']}>{ideaLink}</nav>
+        <nav id="workspace-sidebar" aria-label="Workspace" className={styles['sidebar']} hidden={!sidebarOpen}>{ideaLink}</nav>
         <main id="workspace-main" tabIndex={-1} className={styles['main']}>
           {children}
         </main>
