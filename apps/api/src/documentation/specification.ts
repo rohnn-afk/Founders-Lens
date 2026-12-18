@@ -3,6 +3,7 @@ import { generation } from '../generation/contracts.js';
 import { messageDto, userMessageDto } from '@founders-lens/transcript-contract';
 import { acceptanceRef, messageCreate, transcriptQuery } from '../submission/contracts.js';
 import { researchEvidenceDto, researchJobDto, researchRequest } from '../research/contracts.js';
+import { confirmed, decisionBody, memoryList, memoryPatch, proposal, proposalList, removed, revisionList } from '../memory-review/contracts.js';
 import { assumptionCreate, assumptionDto, assumptionPatch, experimentCreate, experimentCreateLegacy, experimentLegacy,
   experimentPatch, experimentPatchLegacy, experimentReceipt, experimentV2, experimentV3, learningCreate, learningCreateLegacy,
   learningLegacy, learningV2, learningV3, linkCreate, linkDto } from '../validation/contracts.js';
@@ -253,6 +254,47 @@ const catalog: Record<string, Operation> = {
     description: 'Returns authorized jobs ordered by creation time and ID, newest first.',
     parameters: workspaceQuery, extraErrors: [404],
     responses: { 200: success(pageOf(researchJobDto), { items: [researchJob], page }) }
+  },
+  'get /ideas/:ideaId/memory': {
+    operationId: 'getIdeasIdeaIdMemory', tag: 'Memory', summary: 'List approved memory',
+    description: 'Lists active memory for the authorized idea.', parameters: workspaceQuery, extraErrors: [404],
+    responses: { 200: success(memoryList, { items: [], page }) }
+  },
+  'get /ideas/:ideaId/memory-proposals': {
+    operationId: 'getIdeasIdeaIdMemoryProposals', tag: 'Memory', summary: 'List memory proposals',
+    description: 'Lists pending proposals for the authorized idea.', parameters: workspaceQuery, extraErrors: [404],
+    responses: { 200: success(proposalList, { items: [], page }) }
+  },
+  'get /memory/:memoryId/revisions': {
+    operationId: 'getMemoryMemoryIdRevisions', tag: 'Memory', summary: 'List memory revisions',
+    description: 'Returns authorized revision history.', parameters: workspaceQuery, extraErrors: [404],
+    responses: { 200: success(revisionList, { items: [], page }) }
+  },
+  'patch /memory/:memoryId': {
+    operationId: 'patchMemoryMemoryId', tag: 'Memory', summary: 'Correct or remove approved memory',
+    description: 'Applies a versioned founder correction or removal.', parameters: [validationMatch],
+    requestBody: body(schema(memoryPatch), { text: 'Approved evaluation fact.' }, '64 KiB'),
+    extraErrors: [404, 409, 412, 413, 415, 428],
+    responses: { 200: { ...success(z.union([confirmed, removed]),
+      { id, ideaId: otherId, kind: 'FACT', version: 2, text: 'Approved evaluation fact.', status: 'ACTIVE' }),
+      headers: { ETag: { description: 'Current memory version.', schema: { type: 'string' } } } } }
+  },
+  'post /memory-proposals/:proposalId/accept': {
+    operationId: 'postMemoryProposalsProposalIdAccept', tag: 'Memory', summary: 'Approve a memory proposal',
+    description: 'Accepts the reviewed proposal, with optional founder edits.', parameters: [key, validationMatch],
+    requestBody: { ...body(schema(decisionBody), { approvedText: 'Approved evaluation fact.' }, '64 KiB'), required: false },
+    extraErrors: [404, 409, 412, 413, 415, 428],
+    responses: { 200: { ...success(confirmed,
+      { id, ideaId: otherId, kind: 'FACT', version: 1, text: 'Approved evaluation fact.', status: 'ACTIVE' }),
+      headers: { ETag: { description: 'Accepted memory version.', schema: { type: 'string' } } } } }
+  },
+  'post /memory-proposals/:proposalId/dismiss': {
+    operationId: 'postMemoryProposalsProposalIdDismiss', tag: 'Memory', summary: 'Dismiss a memory proposal',
+    description: 'Records the founder’s decision to dismiss the reviewed proposal.', parameters: [key, validationMatch],
+    extraErrors: [404, 409, 412, 428],
+    responses: { 200: { ...success(proposal, { id, ideaId: otherId, kind: 'FACT', proposedText: 'Evaluation fact.',
+      status: 'DISMISSED', version: 2, source: { availability: 'UNKNOWN', messageId: null, conversationId: null, messageRole: null } }),
+      headers: { ETag: { description: 'Current proposal version.', schema: { type: 'string' } } } } }
   },
   'post /ideas/:ideaId/research-jobs': {
     operationId: 'requestResearch', tag: 'Research', summary: 'Request targeted research',
