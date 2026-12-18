@@ -129,7 +129,7 @@ export function MemoryWorkspace({ ideaId }: { ideaId: string }) {
       <h2>Approved memory</h2>
       <p role="status">{notice}</p>
       <button type="button" disabled={saving} onClick={() => void load(null)}>Refresh approved memory</button>
-      {page?.items.map(item => <article key={item.id}>
+      {page?.items.map(item => <article className={styles['record']} key={item.id}>
         <h3>{item.kind.toLowerCase()}</h3>
         <p>{item.text}</p>
         <Provenance value={item.provenance} ideaId={ideaId} />

@@ -28,6 +28,7 @@ export function ResearchPanel({ ideaId }: { ideaId: string }) {
     nextJobs: string | null; nextEvidence: string | null; paused: boolean }>();
   const [unavailable, setUnavailable] = useState(false);
   const command = useRef<AbortController | null>(null);
+  const requestForm = useRef<HTMLDetailsElement>(null);
   useEffect(() => () => command.current?.abort(), []);
 
   useEffect(() => {
@@ -81,6 +82,12 @@ export function ResearchPanel({ ideaId }: { ideaId: string }) {
       const result = await research.submit(ideaId, current.body, current.key, signal);
       if (signal.aborted || !reads.isCurrent(scope)) return;
       if (result.status === 201) {
+        const disclosure = requestForm.current;
+        if (disclosure) {
+          const returnFocus = disclosure.contains(document.activeElement);
+          disclosure.open = false;
+          if (returnFocus) disclosure.querySelector('summary')?.focus({ preventScroll: true });
+        }
         setIntent(undefined);
         setQuestion('');
         setGeography('');
@@ -105,6 +112,8 @@ export function ResearchPanel({ ideaId }: { ideaId: string }) {
 
   return <section aria-label="Research">
     <h2>Research</h2>
+    <details ref={requestForm} className={styles['disclosure']}>
+    <summary>New research request</summary>
     <form className={styles['composer']} onSubmit={event => { event.preventDefault(); void submit(); }}>
       <label htmlFor="research-question">Research question</label>
       <textarea id="research-question" value={question} maxLength={1000} required readOnly={Boolean(intent)}
@@ -112,33 +121,41 @@ export function ResearchPanel({ ideaId }: { ideaId: string }) {
       <label htmlFor="research-geography">Geographic scope (optional)</label>
       <input id="research-geography" value={geography} maxLength={200} readOnly={Boolean(intent)}
         onChange={event => setGeography(event.target.value)} />
-      <button type="submit" disabled={busy || !question.trim()}>
+      <button className={styles['primary']} type="submit" disabled={busy || !question.trim()}>
         {busy ? 'Submitting…' : intent ? 'Retry same request' : 'Request research'}
       </button>
     </form>
+    </details>
     {notice && <p role="status">{notice}</p>}
     {!view && <p role="status">{unavailable ? 'Research history is unavailable.' : 'Loading research history…'}</p>}
-    {view && <>
-      <h3>Research history</h3>
-      {view.jobs.length === 0 ? <p>No research requests yet.</p> : <ul>{view.jobs.map(job => <li key={job.id}>
-        <strong>{job.question}</strong>
-        <p>{statusText[job.status]}{job.geography ? ' · ' + job.geography : ''}</p>
-        {job.failure === 'PROVIDER_OUTCOME_UNKNOWN' && <p>The outcome could not be confirmed.</p>}
-        {view.evidence.find(entry => entry.researchJobId === job.id) && <a href={'#research-evidence-' + job.id}>View findings</a>}
-      </li>)}</ul>}
-      {(jobCursor || view.nextJobs) && <nav aria-label="Research history pages">
-        {jobCursor && <button type="button" onClick={() => { setView(undefined); setJobCursor(null); }}>Newest requests</button>}
-        {view.nextJobs && <button type="button" onClick={() => { setView(undefined); setJobCursor(view.nextJobs); }}>Older requests</button>}
-      </nav>}
-      <h3>Evidence</h3>
-      {view.evidence.length === 0 ? <p>No evidence has been committed.</p> : <ul>{view.evidence.map(entry =>
-        <li key={entry.id} id={entry.researchJobId && view.evidence.find(result => result.researchJobId === entry.researchJobId)?.id === entry.id
-          ? 'research-evidence-' + entry.researchJobId : undefined}><Evidence entry={entry} /></li>)}</ul>}
-      {(evidenceCursor || view.nextEvidence) && <nav aria-label="Evidence pages">
-        {evidenceCursor && <button type="button" onClick={() => { setView(undefined); setEvidenceCursor(null); }}>Newest evidence</button>}
-        {view.nextEvidence && <button type="button" onClick={() => { setView(undefined); setEvidenceCursor(view.nextEvidence); }}>Older evidence</button>}
-      </nav>}
-    </>}
+    {view && <div className={styles['researchOverview']}>
+      <section aria-label="Research requests">
+        <h3>Research history</h3>
+        {view.jobs.length === 0 ? <p>No research requests yet.</p> : <ul className={styles['records']}>{view.jobs.map(job => <li key={job.id}>
+          <strong>{job.question}</strong>
+          <p>{statusText[job.status]}{job.geography ? ' · ' + job.geography : ''}</p>
+          {job.failure === 'PROVIDER_OUTCOME_UNKNOWN' && <p>The outcome could not be confirmed.</p>}
+          {view.evidence.some(entry => entry.researchJobId === job.id) && <button type="button" onClick={() => {
+            // Navigating the URL fragment would reopen the authorized route and discard local intent.
+            document.getElementById('research-evidence-' + job.id)?.focus();
+          }}>View findings</button>}
+        </li>)}</ul>}
+        {(jobCursor || view.nextJobs) && <nav aria-label="Research history pages">
+          {jobCursor && <button type="button" onClick={() => { setView(undefined); setJobCursor(null); }}>Newest requests</button>}
+          {view.nextJobs && <button type="button" onClick={() => { setView(undefined); setJobCursor(view.nextJobs); }}>Older requests</button>}
+        </nav>}
+      </section>
+      <section aria-label="Research evidence">
+        <h3>Evidence</h3>
+        {view.evidence.length === 0 ? <p>No evidence has been committed.</p> : <ul className={styles['records']}>{view.evidence.map(entry =>
+          <li key={entry.id} tabIndex={-1} id={entry.researchJobId && view.evidence.find(result => result.researchJobId === entry.researchJobId)?.id === entry.id
+            ? 'research-evidence-' + entry.researchJobId : undefined}><Evidence entry={entry} /></li>)}</ul>}
+        {(evidenceCursor || view.nextEvidence) && <nav aria-label="Evidence pages">
+          {evidenceCursor && <button type="button" onClick={() => { setView(undefined); setEvidenceCursor(null); }}>Newest evidence</button>}
+          {view.nextEvidence && <button type="button" onClick={() => { setView(undefined); setEvidenceCursor(view.nextEvidence); }}>Older evidence</button>}
+        </nav>}
+      </section>
+    </div>}
     {(unavailable || view?.paused) && <button type="button" onClick={() => setRefresh(value => value + 1)}>Check research status</button>}
   </section>;
 }
@@ -147,7 +164,8 @@ function Evidence({ entry }: { entry: ResearchEvidence }) {
   return <article>
     {entry.origin === 'SYNTHETIC' && <strong>Synthetic test finding</strong>}
     <p>{entry.finding}</p>
-    {entry.sourceUrl ? <a href={entry.sourceUrl} rel="noreferrer">{entry.sourceTitle ?? 'View source'}</a> : entry.sourceTitle}
+    {entry.sourceUrl ? <a href={entry.sourceUrl} rel="noreferrer">{entry.sourceTitle ?? 'View source'}</a> :
+      entry.sourceTitle ?? (entry.origin !== 'SYNTHETIC' && <p>Source not recorded.</p>)}
     {entry.sourcePublisher && <p>Publisher {entry.sourcePublisher}</p>}
     {entry.sourceObservedAt && <p>Observed {entry.sourceObservedAt.slice(0, 10)}</p>}
     {entry.retrievedAt && <p>Retrieved {entry.retrievedAt.slice(0, 10)}</p>}

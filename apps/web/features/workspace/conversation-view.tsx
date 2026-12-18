@@ -16,6 +16,9 @@ import { ValidationPanel } from './validation-panel';
 import { Transcript } from './transcript';
 import styles from './workspace.module.css';
 
+type WorkspaceArea = 'think' | 'idea' | 'learning';
+type IdeaArea = 'memory' | 'research' | 'assumptions';
+
 export function ConversationView({ ideaId, conversationId }: { ideaId: string; conversationId: string }) {
   const [revision, setRevision] = useState(0);
   const { readOnly, savedMessages } = useWorkspace();
@@ -35,18 +38,72 @@ export function ConversationView({ ideaId, conversationId }: { ideaId: string; c
   if (result.kind !== 'ready') return <><h1>Conversation</h1>{readNotice(result.kind, () => setRevision(value => value + 1))}</>;
   const { idea, conversation } = result.data;
   const archived = idea.status === 'ARCHIVED' || conversation.status === 'ARCHIVED';
+  return <ConversationWorkspace key={JSON.stringify([idea.id, conversation.id])}
+    ideaTitle={idea.title} conversation={conversation} archived={archived} readOnly={readOnly} />;
+}
+
+function ConversationWorkspace({ ideaTitle, conversation, archived, readOnly }: {
+  ideaTitle: string; conversation: Conversation; archived: boolean; readOnly: boolean;
+}) {
+  const { ideaId, id: conversationId } = conversation;
+  const [area, setArea] = useState<WorkspaceArea>('think');
+  const [selectedIdeaArea, setIdeaArea] = useState<IdeaArea>();
+  const editable = !archived && !readOnly;
+  const memory = editable && conversation.canReviewMemory;
+  const research = editable && conversation.canResearch;
+  const validation = editable && conversation.canValidate;
+  const ideaAreas = [
+    ...(memory ? [{ id: 'memory' as const, label: 'Memory' }] : []),
+    ...(research ? [{ id: 'research' as const, label: 'Research' }] : []),
+    ...(validation ? [{ id: 'assumptions' as const, label: 'Assumptions' }] : [])
+  ];
+  const ideaArea = ideaAreas.find(item => item.id === selectedIdeaArea)?.id ?? ideaAreas[0]?.id;
+  const currentArea = (area === 'idea' && !ideaArea) || (area === 'learning' && !validation) ? 'think' : area;
   return <>
-    <header className={styles['pageHeader']}>
-      <Link prefetch={false} href={'/app/ideas/' + encodeURIComponent(ideaId) + '/think'}>{idea.title}</Link>
-      <h1>{conversation.title || 'Untitled conversation'}</h1>
+    <header className={styles['conversationHeader']}>
+      <div>
+        <Link className={styles['ideaIdentity']} prefetch={false}
+          href={'/app/ideas/' + encodeURIComponent(ideaId) + '/think'}>{ideaTitle}<span aria-hidden="true"> / </span><span>Conversations</span></Link>
+        <h1>{conversation.title || 'Untitled conversation'}</h1>
+      </div>
+      {editable && conversation.canUpdateResearchConsent && <details className={styles['conversationSettings']} onKeyDown={event => {
+        if (event.key !== 'Escape' || !event.currentTarget.open) return;
+        event.preventDefault();
+        event.currentTarget.open = false;
+        event.currentTarget.querySelector('summary')?.focus();
+      }}>
+        <summary>Conversation settings</summary>
+        <ResearchConsent key={'consent:' + conversationId} conversation={conversation} />
+      </details>}
     </header>
     {archived && <p className={styles['feedback']} role="status">Archived (read only)</p>}
-    {conversation.canUpdateResearchConsent && !archived && !readOnly &&
-      <ResearchConsent key={conversationId} conversation={conversation} />}
-    {conversation.canReviewMemory && !archived && !readOnly && <MemoryWorkspace key={conversationId} ideaId={ideaId} />}
-    <ConversationMessages ideaId={ideaId} conversationId={conversationId} archived={readOnly || archived} />
-    {conversation.canResearch && !archived && !readOnly && <ResearchPanel key={ideaId} ideaId={ideaId} />}
-    {conversation.canValidate && !archived && !readOnly && <ValidationPanel key={ideaId} ideaId={ideaId} />}
+    {(ideaArea || validation) && <nav className={styles['areaNav']} aria-label="Idea workspace">
+      <button type="button" aria-pressed={currentArea === 'think'} aria-controls="workspace-think"
+        onClick={() => setArea('think')}>Think</button>
+      {ideaArea && <button type="button" aria-pressed={currentArea === 'idea'} aria-controls="workspace-idea-controls"
+        onClick={() => setArea('idea')}>My Idea</button>}
+      {validation && <button type="button" aria-pressed={currentArea === 'learning'} aria-controls="workspace-validation"
+        onClick={() => setArea('learning')}>My Learning</button>}
+    </nav>}
+    <section id="workspace-think" hidden={currentArea !== 'think'} aria-label="Think">
+      <ConversationMessages key={'messages:' + conversationId} ideaId={ideaId} conversationId={conversationId}
+        active={currentArea === 'think'} archived={readOnly || archived} />
+    </section>
+    {ideaArea && <nav id="workspace-idea-controls" hidden={currentArea !== 'idea'} className={styles['supportNav']} aria-label="My Idea">
+      {ideaAreas.map(item => <button key={item.id} type="button" aria-pressed={ideaArea === item.id}
+        aria-controls={item.id === 'assumptions' ? 'workspace-validation' : 'workspace-' + item.id}
+        onClick={() => setIdeaArea(item.id)}>{item.label}</button>)}
+    </nav>}
+    {memory && <div id="workspace-memory" hidden={currentArea !== 'idea' || ideaArea !== 'memory'} className={styles['supportArea']}>
+      <MemoryWorkspace key={'memory:' + ideaId} ideaId={ideaId} />
+    </div>}
+    {research && <div id="workspace-research" hidden={currentArea !== 'idea' || ideaArea !== 'research'} className={styles['supportArea']}>
+      <ResearchPanel key={'research:' + ideaId} ideaId={ideaId} />
+    </div>}
+    {validation && <div id="workspace-validation" className={styles['supportArea']}
+      hidden={currentArea !== 'learning' && (currentArea !== 'idea' || ideaArea !== 'assumptions')}>
+      <ValidationPanel key={'validation:' + ideaId} ideaId={ideaId} section={currentArea === 'learning' ? 'learning' : 'assumptions'} />
+    </div>}
   </>;
 }
 
@@ -94,28 +151,28 @@ function ResearchConsent({ conversation }: { conversation: Conversation }) {
 
   return <section aria-label="Proactive research">
     <p role="status">{needsRefresh ? 'Last confirmed: proactive research' : 'Proactive research'} {current.proactiveResearch ? 'On' : 'Off'}. {notice}</p>
-    {needsRefresh ? <button type="button" disabled={busy} onClick={() => void act()}>Check current setting</button>
-      : <button type="button" disabled={busy} onClick={() => void act(!current.proactiveResearch)}>
-        {busy ? 'Saving setting…' : current.proactiveResearch ? 'Turn proactive research off' : 'Turn proactive research on'}
-      </button>}
+    <button type="button" aria-disabled={busy} onClick={() => void act(needsRefresh ? undefined : !current.proactiveResearch)}>
+      {busy ? 'Updating setting…' : needsRefresh ? 'Check current setting' :
+        current.proactiveResearch ? 'Turn proactive research off' : 'Turn proactive research on'}
+    </button>
   </section>;
 }
 
-function ConversationMessages({ ideaId, conversationId, archived }: {
-  ideaId: string; conversationId: string; archived: boolean;
+function ConversationMessages({ ideaId, conversationId, archived, active }: {
+  ideaId: string; conversationId: string; archived: boolean; active: boolean;
 }) {
   const { messageApi, recovery, savedMessages, canSaveMessages } = useWorkspace();
   // Prefer generation only when a complete generation transport is injected.
   if (messageApi?.generation && recovery) {
-    return <MessagePanel api={messageApi} recovery={recovery} ideaId={ideaId} conversationId={conversationId} archived={archived} />;
+    return <MessagePanel api={messageApi} recovery={recovery} ideaId={ideaId} conversationId={conversationId} archived={archived} visible={active} />;
   }
-  if (savedMessages) return <SavedTranscript api={savedMessages} conversationId={conversationId} archived={archived || !canSaveMessages} />;
+  if (savedMessages) return <SavedTranscript api={savedMessages} conversationId={conversationId} archived={archived || !canSaveMessages} visible={active} />;
   if (!messageApi || !recovery) return null;
-  return <MessagePanel api={messageApi} recovery={recovery} ideaId={ideaId} conversationId={conversationId} archived={archived} />;
+  return <MessagePanel api={messageApi} recovery={recovery} ideaId={ideaId} conversationId={conversationId} archived={archived} visible={active} />;
 }
 
 /** Show committed turns and retain only the in-memory intent for an uncertain save. */
-function SavedTranscript({ api, conversationId, archived }: { api: SavedMessageApi; conversationId: string; archived: boolean }) {
+function SavedTranscript({ api, conversationId, archived, visible }: { api: SavedMessageApi; conversationId: string; archived: boolean; visible: boolean }) {
   const { scope, reads, invalidateSession } = useWorkspace();
   const [draft, setDraft] = useState(() => api.pending(conversationId) ?? '');
   const [saving, setSaving] = useState(false);
@@ -171,7 +228,7 @@ function SavedTranscript({ api, conversationId, archived }: { api: SavedMessageA
   return <section aria-label="Saved messages" className={styles['messages']}>
     <h2>Message history</h2>
     <TranscriptPages conversationId={conversationId} history={history} cursors={cursors} changePage={setCursors}
-      archived={archived} retry={() => refresh(value => value + 1)} />
+      archived={archived} visible={visible} retry={() => refresh(value => value + 1)} />
     {!archived && (history.kind === 'ready' || history.kind === 'loading') && <form className={styles['composer']} onSubmit={event => {
         event.preventDefault();
         if (history.kind !== 'ready') return;
@@ -188,8 +245,8 @@ function SavedTranscript({ api, conversationId, archived }: { api: SavedMessageA
   </section>;
 }
 
-function MessagePanel({ api, recovery, ideaId, conversationId, archived }: {
-  api: MessageApi; recovery: RecoveryStorage; ideaId: string; conversationId: string; archived: boolean;
+function MessagePanel({ api, recovery, ideaId, conversationId, archived, visible }: {
+  api: MessageApi; recovery: RecoveryStorage; ideaId: string; conversationId: string; archived: boolean; visible: boolean;
 }) {
   const { scope, reads, invalidateSession } = useWorkspace();
   const controller = useMemo(() => createMessageController(api, recovery, scope, ideaId, conversationId,
@@ -266,7 +323,7 @@ function MessagePanel({ api, recovery, ideaId, conversationId, archived }: {
   return <section aria-label="Messages" className={styles['messages']}>
     <h2>Message history</h2>
     <TranscriptPages conversationId={conversationId} history={history} cursors={cursors} changePage={setCursors}
-      archived={archived} retry={reloadHistory} />
+      archived={archived} visible={visible} retry={reloadHistory} />
     <div className={styles['messageStatus']} role="status">
       {state === 'sending' && 'Sending…'}
       {state === 'accepted' && 'Message accepted.'}
@@ -319,16 +376,16 @@ function MessagePanel({ api, recovery, ideaId, conversationId, archived }: {
   </section>;
 }
 
-function TranscriptPages({ conversationId, history, cursors, changePage, archived, retry }: {
+function TranscriptPages({ conversationId, history, cursors, changePage, archived, visible, retry }: {
   conversationId: string; history: ReadResult<Page<Message>> | { kind: 'loading' };
-  cursors: (string | null)[]; changePage: (cursors: (string | null)[]) => void; archived: boolean; retry: () => void;
+  cursors: (string | null)[]; changePage: (cursors: (string | null)[]) => void; archived: boolean; visible: boolean; retry: () => void;
 }) {
   const page = history.kind === 'ready' ? history.data : undefined;
   const next = page?.page.nextCursor;
   const index = cursors.length - 1;
   const loading = history.kind === 'loading';
   return <>
-    {(loading || page) && <Transcript conversationId={conversationId} page={page} pageIndex={index} archived={archived} />}
+    {(loading || page) && <Transcript conversationId={conversationId} page={page} pageIndex={index} archived={archived} visible={visible} />}
     {history.kind !== 'ready' && readNotice(history.kind, retry)}
     {(index > 0 || next) && <nav className={styles['actions']} aria-label="Transcript pages">
       {index > 0 && <button type="button" disabled={loading} onClick={() => changePage(cursors.slice(0, -1))}>Older messages</button>}

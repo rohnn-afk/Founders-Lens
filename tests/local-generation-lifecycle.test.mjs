@@ -380,6 +380,15 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
     assert.equal(new URL(endpoint).hostname, '127.0.0.1');
     socket = new WebSocket(endpoint);
     await once(socket, 'open');
+    const workspaceErrors = [];
+    socket.addEventListener('message', event => {
+      const { method, params } = JSON.parse(event.data);
+      if (method === 'Runtime.exceptionThrown') workspaceErrors.push('Uncaught browser exception');
+      if (method === 'Runtime.consoleAPICalled' && ['error', 'warning'].includes(params.type) &&
+        params.args.some(arg => typeof arg.value === 'string' && /same key|hydration|did not match/i.test(arg.value))) {
+        workspaceErrors.push('React key or hydration diagnostic');
+      }
+    });
     let sequence = 0;
     async function cdp(method, params = {}) {
       const id = ++sequence, result = Promise.withResolvers();
@@ -411,7 +420,7 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
     }
     async function press(name, buttons = 'button') {
       const selector = '[...document.querySelectorAll(' + JSON.stringify(buttons) +
-        ')].find(b=>b.textContent.trim()===' + JSON.stringify(name) + '&&!b.disabled)';
+        ')].find(b=>b.textContent.trim()===' + JSON.stringify(name) + '&&!b.disabled&&b.getClientRects().length)';
       await browserWait(() => evaluate('Boolean(' + selector + ')'), name);
       await evaluate(selector + '.focus()');
       assert.equal(await evaluate('document.activeElement.textContent.trim()'), name);
@@ -420,10 +429,30 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...space });
     }
     await cdp('Page.bringToFront');
+    await cdp('Runtime.enable');
     await cdp('Emulation.setFocusEmulationEnabled', { enabled: true });
     await cdp('Emulation.setDeviceMetricsOverride', { width: 375, height: 720, deviceScaleFactor: 1, mobile: true });
+    async function captureWorkspace(label, selector) {
+      const directory = process.env.FL_WORKSPACE_SCREENSHOTS;
+      if (!directory) return;
+      await mkdir(directory, { recursive: true });
+      for (const [device, width, height] of [['desktop', 1440, 900], ['mobile', 375, 720]]) {
+        await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: device === 'mobile' });
+        await evaluate(`document.querySelector('#workspace-think') ? window.scrollTo(0, 0) :
+          document.querySelector(${JSON.stringify(selector)})?.scrollIntoView({block:'start'})`);
+        await cdp('Runtime.evaluate', { expression: 'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))', awaitPromise: true });
+        assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true, label + ' ' + device + ' overflow');
+        const shot = await cdp('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false });
+        await writeFile(join(directory, label + '-' + device + '.png'), Buffer.from(shot.data, 'base64'));
+      }
+    }
     if (researchCase) {
       await cdp('Page.navigate', { url: origin + '/app/ideas/' + idea + '/conversations/' + first });
+      await text('Conversation settings');
+      assert.equal(await evaluate('document.querySelectorAll("#workspace-think").length'), 1);
+      assert.equal(await evaluate('document.querySelectorAll("[aria-label=Research]").length'), 1);
+      assert.equal(await evaluate('document.querySelector("[aria-label=Research]").getClientRects().length'), 0);
+      await press('Conversation settings', 'summary');
       await text('Proactive research Off');
       await press('Turn proactive research on');
       await text('Consent changed.');
@@ -431,6 +460,20 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       await text('Proactive research On');
       await press('Turn proactive research off');
       await text('Proactive research Off');
+      await browserWait(() => evaluate(`(() => {
+        const button = [...document.querySelectorAll('[aria-label="Proactive research"] button')]
+          .find(item => item.textContent.trim() === 'Turn proactive research on' && !item.disabled);
+        if (!button) return false;
+        button.focus();
+        return document.activeElement === button;
+      })()`), 'focus the confirmed consent control');
+      const escape = { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 };
+      await cdp('Input.dispatchKeyEvent', { type: 'keyDown', ...escape });
+      await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...escape });
+      assert.equal(await evaluate('document.activeElement.matches("details > summary") && document.activeElement.textContent.trim() === "Conversation settings"'), true);
+      await press('My Idea');
+      await press('Research');
+      await press('New research request', 'summary');
       await evaluate(`(() => {
         const field = document.querySelector('#research-question');
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, 'Browser synthetic research');
@@ -438,23 +481,35 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       })()`);
       await press('Request research');
       await text('Acceptance could not be confirmed');
+      await press('Think');
+      await browserWait(() => evaluate('document.querySelector("#workspace-research")?.hidden === true'),
+        'Think hides the research view');
+      await press('My Idea');
       await press('Retry same request');
       await text('Research request accepted.');
       await text('Synthetic test finding');
+      await captureWorkspace('research', '[aria-label="Research"]');
       assert.equal(researchKeys.length, 2);
       assert.ok(researchKeys[0] && researchKeys[0] === researchKeys[1]);
       const documentStart = await evaluate('performance.timeOrigin');
       await cdp('Page.reload');
       await browserWait(async () => (await evaluate('performance.timeOrigin')) !== documentStart, 'research page reload');
+      await press('Conversation settings', 'summary');
       await text('Proactive research Off');
+      await press('Conversation settings', 'summary');
+      await press('My Idea');
+      await press('Research');
       await text('Browser synthetic research');
       await text('Synthetic test finding');
+      await press('Assumptions');
       const fill = (label, value) => evaluate(`(() => {
         const field = [...document.querySelectorAll('label')].find(el => el.textContent.trim() === ${JSON.stringify(label)})?.control;
         const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
         Object.getOwnPropertyDescriptor(proto, 'value').set.call(field, ${JSON.stringify(value)});
         field.dispatchEvent(new Event('input', { bubbles: true }));
       })()`);
+      await browserWait(() => evaluate('Boolean(document.querySelector("#validation-assumption"))'), 'assumption form');
+      await press('New assumption', 'summary');
       await fill('Assumption', 'Browser founder assumption');
       await press('Save proposed assumption');
       await text('Evidence for Browser founder assumption');
@@ -464,12 +519,15 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
         field.dispatchEvent(new Event('change', { bubbles: true }));
       })()`);
       await press('Associate evidence');
-      await text('SUPPORTS ·');
+      await text('Supports ·');
       await researchCase.addNewerEvidence();
       await press('Refresh validation records');
       await text('Linked evidence is outside this page or unavailable.');
       await press('Older evidence', '[aria-label="Assumption evidence"] button');
-      await text('Synthetic test finding · SUPPORTS');
+      await text('Synthetic test finding · Supports');
+      await captureWorkspace('assumptions', '[aria-label="Business validation"]');
+      await press('My Learning');
+      await press('Design an experiment', 'summary');
       await evaluate(`(() => {
         const field = [...document.querySelectorAll('select')].find(el => el.options[0]?.textContent === 'No assumption selected');
         field.value = field.options[1].value;
@@ -485,17 +543,19 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       assert.equal(experimentKeys.length, 2);
       assert.ok(experimentKeys[0] && experimentKeys[0] === experimentKeys[1]);
       await press('Confirm experiment');
-      await text('PLANNED');
+      await text('Planned');
       await press('Record learning');
       await text('Experiment Browser experiment label');
       await fill('Observation (optional)', 'Three founders returned.');
       await fill('Interpretation', 'Follow up with a larger group.');
       await evaluate(`document.querySelector('[aria-label="Business validation"] fieldset input[type="checkbox"]').click()`);
-      await press('Newest evidence', '[aria-label="Assumption evidence"] button');
-      await text('Linked evidence is outside this page or unavailable.');
+      await press('Newest evidence', '[aria-label="Business validation"] form nav button');
+      await text('Fixture evidence on the newer page');
       assert.match(await evaluate(`document.querySelector('[aria-label="Selected evidence for learning"]').innerText`), /Synthetic test finding/);
       await press('Save learning');
       await text('The result could not be confirmed.');
+      await press('Think');
+      await press('My Learning');
       await press('Retry same learning request');
       await text('The result could not be confirmed.');
       assert.equal(learningRequests.length, 2);
@@ -518,18 +578,24 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       const validationDocument = await evaluate('performance.timeOrigin');
       await cdp('Page.reload');
       await browserWait(async () => (await evaluate('performance.timeOrigin')) !== validationDocument, 'validation page reload');
+      await press('My Learning');
       await text('Browser competing label');
       await text('Browser independent hypothesis');
       await text('Browser experiment method');
       await text('Browser criteria');
+      await text('Assumption Browser founder assumption');
       await text('Observation Three founders returned.');
       await text('Interpretation Follow up with a larger group.');
-      await text('Assumption Browser founder assumption');
+      await captureWorkspace('learning', '[aria-label="Business validation"]');
+      await press('My Idea');
+      await press('Assumptions');
+      await text('Browser founder assumption');
       await press('Review evidence');
-      await text('SUPPORTS ·');
+      await text('Supports ·');
       assert.equal(experimentKeys.length, 2, 'Reload reconciles through reads without submitting another experiment');
       assert.equal(learningRequests.length, 2, 'Reload reads learning without resubmitting it');
       assert.equal(await evaluate(`document.body.innerText.includes('Retry same learning request')`), false);
+      assert.deepEqual(workspaceErrors, []);
       return;
     }
     if (memoryReviewCase) {
@@ -548,7 +614,10 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
         assert.equal((await reply.json()).version, version + 1);
       };
       await cdp('Page.navigate', { url: origin + '/app/ideas/' + idea + '/conversations/' + first });
+      await press('My Idea');
+      await press('Memory');
       await text(memoryReviewCase.text);
+      await captureWorkspace('memory', '[aria-label="Memory review"]');
       await text('Source conversation');
       await press('Edit and approve');
       await fillText('[aria-label="Memory review"] textarea', 'Old proposal draft');
@@ -569,6 +638,8 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       await browserWait(() => evaluate(targetGone), 'completed proposal leaves the pending list');
       const readsBeforeReload = memoryListReads;
       await cdp('Page.reload');
+      await press('My Idea');
+      await press('Memory');
       await browserWait(() => memoryListReads > readsBeforeReload, 'fresh proposal GET after reload');
       await text(memoryReviewCase.remainingText);
       assert.equal(await evaluate(targetGone), true);
@@ -616,11 +687,14 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       await press('View last changed memory history');
       await text('Removed by founder');
       await cdp('Page.reload');
+      await press('My Idea');
+      await press('Memory');
       await text('Approved memory');
       await browserWait(() => evaluate(`(() => {
         const active = document.querySelector('[aria-label="Approved memory"]');
         return active?.querySelector('article') && !active.innerText.includes(${JSON.stringify(browserCorrection)});
       })()`), 'removed correction stays outside active memory after reload');
+      assert.deepEqual(workspaceErrors, []);
       return;
     }
     await cdp('Page.navigate', { url: origin + '/app/ideas/' + idea + '/think' });
@@ -656,6 +730,7 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
     const reconnect = await observe();
     assert.match(await reconnect.text(), /^event: generation\.completed/);
     await text(assistantText);
+    await captureWorkspace('think', '[aria-label="Messages"]');
     await verifyUsage(accepted, first);
     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true);
     let release, entered;
