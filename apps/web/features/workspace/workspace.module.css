@@ -562,16 +562,10 @@
   .railToggle .toggleIcons > svg { transform: none; filter: none; }
   .transcriptViewport { overscroll-behavior-block: none; }
 }
-@supports (interpolate-size: allow-keywords) {
-  @media (prefers-reduced-motion: no-preference) {
-    .disclosure::details-content {
-      interpolate-size: allow-keywords;
-      block-size: 0;
-      overflow: clip;
-      opacity: 0;
-      transition: block-size var(--workspace-transition), opacity var(--workspace-transition),
-        content-visibility var(--workspace-transition) allow-discrete;
-    }
-    .disclosure[open]::details-content { block-size: auto; opacity: 1; }
+@media (prefers-reduced-motion: no-preference) {
+  .disclosure[open] > .composer:not(:focus-within) { animation: disclosureReveal 160ms ease-out; }
+  @keyframes disclosureReveal {
+    from { opacity: .65; transform: translateY(-.2rem); }
+    to { opacity: 1; transform: none; }
   }
 }
