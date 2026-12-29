@@ -14,7 +14,7 @@ function SignInLoading() {
 
 export default function SignInPage() {
   if (publicDemo) notFound();
-  const clerkConfigured = Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY && process.env.CLERK_SECRET_KEY);
+  const clerkConfigured = Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY) && !!process.env.CLERK_SECRET_KEY;
   return <EntryShell>
     <main className={styles.auth}>
       <section className={styles.authIntro} aria-labelledby="sign-in-title">
