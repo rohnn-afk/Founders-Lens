@@ -2,12 +2,12 @@
 // creation intents through the workspace controllers.
 'use client';
 
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useState, type FormEvent } from 'react';
 import type { Idea } from './contracts';
 import type { CreateResult } from './create-controller';
 import { createNotice, readNotice, useWorkspace, useWorkspaceRead } from './workspace-provider';
+import { Icon, IdeaCard, WorkspaceDialog } from './workspace-ui';
 import styles from './workspace.module.css';
 
 export function IdeaChooser() {
@@ -42,13 +42,10 @@ export function IdeaChooser() {
 
   return <>
     <header className={styles['dashboardHeader']}>
-      <h1>My ideas</h1>
-      <button className={styles['primary']} aria-expanded={creating} aria-controls="idea-create"
-        onClick={() => setCreating(value => !value)}>{creating ? 'Close new idea form' : 'New idea'}</button>
+      <h1>Your ideas</h1>
+      <button className={styles['primary']} onClick={() => setCreating(true)}><Icon name="plus" /> New idea</button>
     </header>
-    <section id="idea-create" className={styles['ideaCreate']} aria-labelledby="idea-create-heading"
-      hidden={!creating && !workspace.commands.ideaUncertain()}>
-      <h2 id="idea-create-heading">Create an idea</h2>
+    {creating && <WorkspaceDialog title="Create an idea" busy={creation === 'pending'} close={() => setCreating(false)}>
       {createNotice(creation)}
       {creation === 'uncertain' || workspace.commands.ideaUncertain()
         ? <><p role="status">Creation could not be confirmed. Retrying uses the original idea and key.</p>
@@ -58,24 +55,11 @@ export function IdeaChooser() {
           <input id="idea-title" required value={title} onChange={event => setTitle(event.target.value)} />
           <button className={styles['primary']} disabled={creation === 'pending'}>Create idea</button>
         </form>}
-    </section>
+    </WorkspaceDialog>}
     {result.kind !== 'ready' ? readNotice(result.kind, retry) : <>
       {result.data.items.length === 0 && <p role="status">{cursor ? 'No ideas on this page.' : 'Your first idea starts with a conversation.'}</p>}
       {result.data.items.length > 0 && <ul className={styles['list'] + ' ' + styles['ideaGrid']}>
-        {result.data.items.map(idea => {
-          const available = idea.status === 'ACTIVE' || idea.status === 'ARCHIVED';
-          return <li key={idea.id}>
-            <div className={styles['ideaCover']} aria-hidden="true" />
-            <div className={styles['ideaDescription']}>
-              <h2>{available ? idea.title : 'Idea unavailable'}</h2>
-              {available && idea.summary && <p>{idea.summary}</p>}
-              {idea.status === 'ARCHIVED' && <p>Archived (read only)</p>}
-            </div>
-            {available && <Link className={styles['openIdea']} prefetch={false}
-              href={'/app/ideas/' + encodeURIComponent(idea.id) + '/think'}
-              aria-label={'Open workspace: ' + idea.title}>Open workspace</Link>}
-          </li>;
-        })}
+        {result.data.items.map(idea => <IdeaCard key={idea.id} idea={idea} open />)}
       </ul>}
       <nav aria-label="Idea pages" className={styles['actions']}>
         {cursors.length > 1 && <button onClick={() => setCursors(cursors.slice(0, -1))}>Previous page</button>}

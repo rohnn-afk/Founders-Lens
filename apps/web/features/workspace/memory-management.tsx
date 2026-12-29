@@ -123,7 +123,7 @@ export function MemoryWorkspace({ ideaId }: { ideaId: string }) {
     }
   }
 
-  return <>
+  return <div className={styles['memoryLayout']}>
     <MemoryReview ideaId={ideaId} onDecided={() => void load(null)} />
     <section aria-label="Approved memory" className={styles['messages']}>
       <h2>Approved memory</h2>
@@ -173,5 +173,5 @@ export function MemoryWorkspace({ ideaId }: { ideaId: string }) {
           onClick={() => void loadHistory(history.id, history.page?.page.nextCursor ?? null)}>Next revisions</button>}
       </section>}
     </section>
-  </>;
+  </div>;
 }

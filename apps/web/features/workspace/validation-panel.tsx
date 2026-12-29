@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Assumption, EvidenceLink, EvidenceRelationship, Experiment, ExperimentDraft, Learning, LearningDraft, Reply, ResearchEvidence } from './contracts';
 import { useWorkspace } from './workspace-provider';
+import { Icon } from './workspace-ui';
 import styles from './workspace.module.css';
 
 type Intent = { key: string; draft: ExperimentDraft };
@@ -25,7 +26,10 @@ const experimentDecisions: Record<string, readonly { status: string; label: stri
   IN_PROGRESS: [{ status: 'COMPLETED', label: 'Mark experiment complete' }, { status: 'CANCELLED', label: 'Cancel experiment' }]
 };
 
-export function ValidationPanel({ ideaId, section }: { ideaId: string; section: 'assumptions' | 'learning' }) {
+export function ValidationPanel({ ideaId, section, onLearnings }: {
+  ideaId: string; section: 'assumptions' | 'experiments' | 'learnings'; onLearnings(): void;
+}) {
+  const [selectedId, setSelectedId] = useState<string>();
   const { api, scope, reads, invalidateSession } = useWorkspace();
   const validation = api.validation;
   const research = api.research;
@@ -156,9 +160,10 @@ export function ValidationPanel({ ideaId, section }: { ideaId: string; section: 
     });
   };
 
+  const selectedExperiment = view?.experiments.find(item => item.id === selectedId) ?? view?.experiments[0];
+  const related = view?.assumptions.find(item => item.id === selectedExperiment?.assumptionId);
   return <section aria-label="Business validation">
-    <h2>{section === 'assumptions' ? 'Assumptions' : 'Experiments and learning'}</h2>
-    {section === 'learning' && view?.learnings.length ? <a href="#workspace-saved-learning">Jump to saved learning</a> : null}
+    <h1>{section === 'assumptions' ? 'Assumptions' : section === 'experiments' ? 'Experiments' : 'Learnings'}</h1>
     {notice && <p role="status">{notice}</p>}
     {unavailable ? <p role="alert">Saved validation records are unavailable.</p>
       : !view && <p role="status">Loading validation records…</p>}
@@ -183,8 +188,9 @@ export function ValidationPanel({ ideaId, section }: { ideaId: string; section: 
         </form>
         </details>
         {!view.assumptions.length && <p>No assumptions recorded.</p>}
-        <ul className={styles['records']}>{view.assumptions.map(item => <li key={item.id}>
-          <p><strong>{item.statement}</strong> · {statusLabel(item.status)}</p>
+        <ul className={styles['list']}>{view.assumptions.map(item => <li key={item.id}>
+          <h3>{item.statement}</h3>
+          <p className={styles['recordStatus']}>{statusLabel(item.status)}</p>
           <button type="button" disabled={busy} onClick={() => selectAssumption(item.id)}>Review evidence</button>
           {['PROPOSED', 'ACTIVE', 'REVISED'].includes(item.status) && <button type="button" disabled={busy}
             onClick={() => setAssumptionEdit(item)}>Edit assumption</button>}
@@ -231,7 +237,7 @@ export function ValidationPanel({ ideaId, section }: { ideaId: string; section: 
             const record = evidence.get(item.evidenceId);
             return <li key={item.evidenceId}>
               {record?.origin === 'SYNTHETIC' && <strong>Synthetic test finding · </strong>}
-              {relationshipLabel[item.relationship]} · {record?.finding ?? 'Linked evidence is outside this page or unavailable. Check the evidence pages for its finding and origin.'}
+              <strong className={styles['recordStatus']}>{relationshipLabel[item.relationship]}</strong> · {record?.finding ?? 'Linked evidence is outside this page or unavailable. Check the evidence pages for its finding and origin.'}
               <button type="button" disabled={busy} onClick={() => void mutate(
                 signal => validation.detach(association.id, item.evidenceId, signal), () => {})}>Remove association</button>
             </li>;
@@ -239,7 +245,7 @@ export function ValidationPanel({ ideaId, section }: { ideaId: string; section: 
           {pageControls('links')}
         </section>}
       </div>
-      <div hidden={section !== 'learning'}>
+      <div hidden={section !== 'experiments'}>
         <details className={styles['disclosure']}>
         <summary>Design an experiment</summary>
         <p>After a lost response, retry the same request here. If you leave or reload this view, check saved experiments before submitting again.</p>
@@ -262,27 +268,45 @@ export function ValidationPanel({ ideaId, section }: { ideaId: string; section: 
         </form>
         </details>
         {!view.experiments.length && <p>No experiments saved.</p>}
-        {view.experiments.map(item => <article className={styles['validationCard']} key={item.id}>
-          <h4>{item.title ?? 'Title not recorded'}</h4>
-          <p className={styles['recordStatus']}>{statusLabel(item.status)}</p>
-          <p><strong>Hypothesis</strong> {item.hypothesis}</p>
-          <p><strong>Method</strong> {item.method ?? 'Unknown'}</p>
-          <p><strong>Success criteria</strong> {item.successCriteria ?? 'Unknown'}</p>
+        <div className={styles['researchOverview'] + ' ' + styles['experimentOverview']}>
+          <section aria-label="Experiment list">
+            <h3>Saved experiments</h3>
+            <ul className={styles['selectionList']}>{view.experiments.map(item => <li key={item.id}>
+              <button type="button" aria-pressed={selectedExperiment?.id === item.id} onClick={() => setSelectedId(item.id)}>
+                <strong>{item.title ?? 'Title not recorded'}</strong>
+                <span className={styles['recordStatus']} data-status={item.status}>{statusLabel(item.status)}</span>
+              </button>
+            </li>)}</ul>
+            {pageControls('experiments')}
+          </section>
+          {selectedExperiment && <section aria-label="Selected experiment">
+          {related && <div className={styles['finding']}><strong>Related assumption</strong><p>{related.statement}</p></div>}
+          <h2>{selectedExperiment.title ?? 'Title not recorded'}</h2>
+          <span className={styles['recordStatus']} data-status={selectedExperiment.status}>{statusLabel(selectedExperiment.status)}</span>
+          <dl className={styles['detailFields']}>
+            <div><dt><Icon name="target" /> Hypothesis</dt><dd>{selectedExperiment.hypothesis}</dd></div>
+            <div><dt><Icon name="flask" /> Method</dt><dd>{selectedExperiment.method ?? 'Unknown'}</dd></div>
+            <div><dt><Icon name="target" /> Success criteria</dt><dd>{selectedExperiment.successCriteria ?? 'Not specified'}</dd></div>
+          </dl>
+          <div className={styles['actions']}>
+          {view.learnings.some(learning => learning.experimentId === selectedExperiment.id) && <button type="button"
+            className={styles['primary']} onClick={onLearnings}>View learnings</button>}
           <button type="button" disabled={busy || Boolean(learningDraft)} onClick={() =>
-            setLearningDraft({ experiment: { id: item.id, title: item.title, hypothesis: item.hypothesis },
+            setLearningDraft({ experiment: { id: selectedExperiment.id, title: selectedExperiment.title, hypothesis: selectedExperiment.hypothesis },
               body: { interpretation: '' }, selectedEvidence: [] })}>Record learning</button>
-          {item.assumptionId && <p>Assumption {view.assumptions.find(a => a.id === item.assumptionId)?.statement ?? 'Details unavailable'}</p>}
-          {item.status !== 'COMPLETED' && item.status !== 'CANCELLED' && <>
-            <button type="button" disabled={busy} onClick={() => setEdit({ id: item.id, version: item.version,
-              title: item.title ?? '', method: item.method ?? '', hypothesis: item.hypothesis })}>Edit experiment</button>
-            {experimentDecisions[item.status]?.map(({ status, label }) =>
+          {selectedExperiment.assumptionId && !related && <p>Related assumption details are unavailable on this page.</p>}
+          {selectedExperiment.status !== 'COMPLETED' && selectedExperiment.status !== 'CANCELLED' && <>
+            <button type="button" disabled={busy} onClick={() => setEdit({ id: selectedExperiment.id, version: selectedExperiment.version,
+              title: selectedExperiment.title ?? '', method: selectedExperiment.method ?? '', hypothesis: selectedExperiment.hypothesis })}>Edit experiment</button>
+            {experimentDecisions[selectedExperiment.status]?.map(({ status, label }) =>
               <button key={status} type="button" disabled={busy} onClick={() => void mutate(
-                signal => validation.patchExperiment(ideaId, item.id, item.version, { status }, signal), () => {})}>
+                signal => validation.patchExperiment(ideaId, selectedExperiment.id, selectedExperiment.version, { status }, signal), () => {})}>
                 {label}
               </button>)}
           </>}
-        </article>)}
-        {pageControls('experiments')}
+          </div>
+          </section>}
+        </div>
         {learningDraft && <form className={styles['composer']} onSubmit={event => {
           event.preventDefault();
           const current = { ...learningDraft, key: learningDraft.key ?? crypto.randomUUID() };
@@ -336,7 +360,9 @@ export function ValidationPanel({ ideaId, section }: { ideaId: string; section: 
           <button disabled={busy || !learningDraft.body.interpretation.trim()}>{learningDraft.key ? 'Retry same learning request' : 'Save learning'}</button>
           {!learningDraft.key && <button type="button" onClick={() => setLearningDraft(undefined)}>Discard learning draft</button>}
         </form>}
-        <h3 id="workspace-saved-learning">Saved learning</h3>
+      </div>
+      <div hidden={section !== 'learnings'}>
+        <h2 id="workspace-saved-learning">Saved learning</h2>
         <p>If a save is uncertain, review saved learning before starting another request. While this form stays open, you can retry the same request.</p>
         {!view.learnings.length && <p>No learning recorded.</p>}
         {view.learnings.map(item => <article className={styles['validationCard']} key={item.id}>

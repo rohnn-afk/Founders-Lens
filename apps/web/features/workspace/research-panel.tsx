@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ResearchEvidence, ResearchJob, ResearchRequest } from './contracts';
 import { useWorkspace } from './workspace-provider';
+import { Icon } from './workspace-ui';
 import styles from './workspace.module.css';
 
 const statusText: Record<ResearchJob['status'], string> = {
@@ -28,6 +29,7 @@ export function ResearchPanel({ ideaId }: { ideaId: string }) {
     nextJobs: string | null; nextEvidence: string | null; paused: boolean }>();
   const [unavailable, setUnavailable] = useState(false);
   const command = useRef<AbortController | null>(null);
+  const [selectedJob, setSelectedJob] = useState<string>();
   const requestForm = useRef<HTMLDetailsElement>(null);
   useEffect(() => () => command.current?.abort(), []);
 
@@ -110,10 +112,12 @@ export function ResearchPanel({ ideaId }: { ideaId: string }) {
     }
   }
 
-  return <section aria-label="Research">
-    <h2>Research</h2>
+  const selected = view?.jobs.find(job => job.id === selectedJob);
+  const evidence = selected ? view?.evidence.filter(entry => entry.researchJobId === selected.id) : view?.evidence;
+  return <section aria-label="Research" className={styles['researchPage']}>
+    <h1>Research</h1>
     <details ref={requestForm} className={styles['disclosure']}>
-    <summary>New research request</summary>
+    <summary><Icon name="plus" /> New research request</summary>
     <form className={styles['composer']} onSubmit={event => { event.preventDefault(); void submit(); }}>
       <label htmlFor="research-question">Research question</label>
       <textarea id="research-question" value={question} maxLength={1000} required readOnly={Boolean(intent)}
@@ -128,28 +132,29 @@ export function ResearchPanel({ ideaId }: { ideaId: string }) {
     </details>
     {notice && <p role="status">{notice}</p>}
     {!view && <p role="status">{unavailable ? 'Research history is unavailable.' : 'Loading research history…'}</p>}
-    {view && <div className={styles['researchOverview']}>
-      <section aria-label="Research requests">
-        <h3>Research history</h3>
-        {view.jobs.length === 0 ? <p>No research requests yet.</p> : <ul className={styles['records']}>{view.jobs.map(job => <li key={job.id}>
-          <strong>{job.question}</strong>
-          <p>{statusText[job.status]}{job.geography ? ' · ' + job.geography : ''}</p>
-          {job.failure === 'PROVIDER_OUTCOME_UNKNOWN' && <p>The outcome could not be confirmed.</p>}
-          {view.evidence.some(entry => entry.researchJobId === job.id) && <button type="button" onClick={() => {
-            // Navigating the URL fragment would reopen the authorized route and discard local intent.
-            document.getElementById('research-evidence-' + job.id)?.focus();
-          }}>View findings</button>}
+    {view && <div className={styles['researchOverview']} data-detail={Boolean(selected)}>
+      <section aria-label="Research requests" className={styles['researchRequests']}>
+        <h3>Previous requests</h3>
+        {view.jobs.length === 0 ? <p>No research requests yet.</p> : <ul className={styles['selectionList']}>{view.jobs.map(job => <li key={job.id}>
+          <button type="button" aria-pressed={selected?.id === job.id} onClick={() => setSelectedJob(job.id)}>
+            <strong>{job.question}</strong>
+            <span className={styles['recordStatus']} data-status={job.status === 'SUCCEEDED' ? 'COMPLETED' : job.status}>{statusText[job.status]}</span>
+          </button>
         </li>)}</ul>}
         {(jobCursor || view.nextJobs) && <nav aria-label="Research history pages">
           {jobCursor && <button type="button" onClick={() => { setView(undefined); setJobCursor(null); }}>Newest requests</button>}
           {view.nextJobs && <button type="button" onClick={() => { setView(undefined); setJobCursor(view.nextJobs); }}>Older requests</button>}
         </nav>}
       </section>
-      <section aria-label="Research evidence">
-        <h3>Evidence</h3>
-        {view.evidence.length === 0 ? <p>No evidence has been committed.</p> : <ul className={styles['records']}>{view.evidence.map(entry =>
-          <li key={entry.id} tabIndex={-1} id={entry.researchJobId && view.evidence.find(result => result.researchJobId === entry.researchJobId)?.id === entry.id
-            ? 'research-evidence-' + entry.researchJobId : undefined}><Evidence entry={entry} /></li>)}</ul>}
+      <section aria-label="Research evidence" className={styles['researchDetail']}>
+        {selected && <button type="button" onClick={() => setSelectedJob(undefined)}><Icon name="back" /> All research</button>}
+        <h2>{selected?.question ?? 'Evidence'}</h2>
+        {selected && <p><span className={styles['recordStatus']} data-status={selected.status === 'SUCCEEDED' ? 'COMPLETED' : selected.status}>{statusText[selected.status]}</span>
+          {selected.geography && ' · ' + selected.geography}</p>}
+        {selected?.failure === 'PROVIDER_OUTCOME_UNKNOWN' && <p>The outcome could not be confirmed.</p>}
+        {!evidence?.length ? <p>No evidence has been committed for this selection.</p> :
+          <ul className={styles['records']}>{evidence.map(entry =>
+            <li key={entry.id}><Evidence entry={entry} /></li>)}</ul>}
         {(evidenceCursor || view.nextEvidence) && <nav aria-label="Evidence pages">
           {evidenceCursor && <button type="button" onClick={() => { setView(undefined); setEvidenceCursor(null); }}>Newest evidence</button>}
           {view.nextEvidence && <button type="button" onClick={() => { setView(undefined); setEvidenceCursor(view.nextEvidence); }}>Older evidence</button>}
@@ -162,8 +167,11 @@ export function ResearchPanel({ ideaId }: { ideaId: string }) {
 
 function Evidence({ entry }: { entry: ResearchEvidence }) {
   return <article>
-    {entry.origin === 'SYNTHETIC' && <strong>Synthetic test finding</strong>}
-    <p>{entry.finding}</p>
+    <div className={styles['finding']}>
+      <strong>{entry.origin === 'SYNTHETIC' ? 'Synthetic test finding' : 'Finding'}</strong>
+      <h3>{entry.finding}</h3>
+    </div>
+    {entry.origin === 'SYNTHETIC' && <p className={styles['feedback']}>Synthetic evidence · not a verified source</p>}
     {entry.sourceUrl ? <a href={entry.sourceUrl} rel="noreferrer">{entry.sourceTitle ?? 'View source'}</a> :
       entry.sourceTitle ?? (entry.origin !== 'SYNTHETIC' && <p>Source not recorded.</p>)}
     {entry.sourcePublisher && <p>Publisher {entry.sourcePublisher}</p>}

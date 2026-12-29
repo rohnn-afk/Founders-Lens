@@ -419,11 +419,17 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       throw new Error('Browser did not reach: ' + label + '. View: ' + page.slice(researchCase ? -1000 : 0, researchCase ? undefined : 500));
     }
     async function press(name, buttons = 'button') {
+      if (['Think', 'Research', 'Assumptions', 'Memory', 'Experiments', 'Learnings'].includes(name)) {
+        await browserWait(() => evaluate('Boolean(document.querySelector("#idea-navigation"))'), 'workspace navigation');
+        if (await evaluate('document.querySelector("#idea-navigation").getClientRects().length === 0')) {
+          await press('Workspace menu');
+        }
+      }
       const selector = '[...document.querySelectorAll(' + JSON.stringify(buttons) +
-        ')].find(b=>b.textContent.trim()===' + JSON.stringify(name) + '&&!b.disabled&&b.getClientRects().length)';
+        ')].find(b=>(b.getAttribute("aria-label") ?? b.textContent.trim())===' + JSON.stringify(name) + '&&!b.disabled&&b.getClientRects().length)';
       await browserWait(() => evaluate('Boolean(' + selector + ')'), name);
       await evaluate(selector + '.focus()');
-      assert.equal(await evaluate('document.activeElement.textContent.trim()'), name);
+      assert.equal(await evaluate('(document.activeElement.getAttribute("aria-label") ?? document.activeElement.textContent.trim())'), name);
       const space = { key: ' ', code: 'Space', windowsVirtualKeyCode: 32, nativeVirtualKeyCode: 32 };
       await cdp('Input.dispatchKeyEvent', { type: 'keyDown', ...space, text: ' ', unmodifiedText: ' ' });
       await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...space });
@@ -448,7 +454,7 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
     }
     if (researchCase) {
       await cdp('Page.navigate', { url: origin + '/app/ideas/' + idea + '/conversations/' + first });
-      await text('Conversation settings');
+      await browserWait(() => evaluate("Boolean(document.querySelector('summary[aria-label=\"Conversation settings\"]'))"), 'conversation settings');
       assert.equal(await evaluate('document.querySelectorAll("#workspace-think").length'), 1);
       assert.equal(await evaluate('document.querySelectorAll("[aria-label=Research]").length'), 1);
       assert.equal(await evaluate('document.querySelector("[aria-label=Research]").getClientRects().length'), 0);
@@ -470,9 +476,10 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       const escape = { key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 };
       await cdp('Input.dispatchKeyEvent', { type: 'keyDown', ...escape });
       await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...escape });
-      assert.equal(await evaluate('document.activeElement.matches("details > summary") && document.activeElement.textContent.trim() === "Conversation settings"'), true);
-      await press('My Idea');
+      assert.equal(await evaluate('document.activeElement.matches("details > summary") && document.activeElement.getAttribute("aria-label") === "Conversation settings"'), true);
       await press('Research');
+      await text('No research requests yet.');
+      await captureWorkspace('research-empty', '[aria-label="Research"]');
       await press('New research request', 'summary');
       await evaluate(`(() => {
         const field = document.querySelector('#research-question');
@@ -484,10 +491,12 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       await press('Think');
       await browserWait(() => evaluate('document.querySelector("#workspace-research")?.hidden === true'),
         'Think hides the research view');
-      await press('My Idea');
+      await press('Research');
       await press('Retry same request');
       await text('Research request accepted.');
       await text('Synthetic test finding');
+      await evaluate(`document.querySelector('[aria-label="Research requests"] li button').click()`);
+      await text('Synthetic evidence · not a verified source');
       await captureWorkspace('research', '[aria-label="Research"]');
       assert.equal(researchKeys.length, 2);
       assert.ok(researchKeys[0] && researchKeys[0] === researchKeys[1]);
@@ -497,7 +506,6 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       await press('Conversation settings', 'summary');
       await text('Proactive research Off');
       await press('Conversation settings', 'summary');
-      await press('My Idea');
       await press('Research');
       await text('Browser synthetic research');
       await text('Synthetic test finding');
@@ -526,7 +534,9 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       await press('Older evidence', '[aria-label="Assumption evidence"] button');
       await text('Synthetic test finding · Supports');
       await captureWorkspace('assumptions', '[aria-label="Business validation"]');
-      await press('My Learning');
+      await press('Experiments');
+      await text('No experiments saved.');
+      await captureWorkspace('experiments-empty', '[aria-label="Business validation"]');
       await press('Design an experiment', 'summary');
       await evaluate(`(() => {
         const field = [...document.querySelectorAll('select')].find(el => el.options[0]?.textContent === 'No assumption selected');
@@ -555,14 +565,16 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       await press('Save learning');
       await text('The result could not be confirmed.');
       await press('Think');
-      await press('My Learning');
+      await press('Experiments');
       await press('Retry same learning request');
       await text('The result could not be confirmed.');
       assert.equal(learningRequests.length, 2);
       assert.ok(learningRequests[0].key && learningRequests[0].id);
       assert.deepEqual(learningRequests[1], learningRequests[0]);
-      await text('Observation Three founders returned.');
-      await text('Interpretation Follow up with a larger group.');
+      await press('Learnings');
+      await text('Three founders returned.');
+      await text('Follow up with a larger group.');
+      await press('Experiments');
       await press('Edit experiment');
       await fill('Edited title', 'Browser stale label');
       assert.ok(browserExperimentId);
@@ -578,16 +590,17 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       const validationDocument = await evaluate('performance.timeOrigin');
       await cdp('Page.reload');
       await browserWait(async () => (await evaluate('performance.timeOrigin')) !== validationDocument, 'validation page reload');
-      await press('My Learning');
+      await press('Experiments');
       await text('Browser competing label');
       await text('Browser independent hypothesis');
       await text('Browser experiment method');
       await text('Browser criteria');
-      await text('Assumption Browser founder assumption');
-      await text('Observation Three founders returned.');
-      await text('Interpretation Follow up with a larger group.');
+      await text('Browser founder assumption');
+      await captureWorkspace('experiments', '[aria-label="Business validation"]');
+      await press('Learnings');
+      await text('Three founders returned.');
+      await text('Follow up with a larger group.');
       await captureWorkspace('learning', '[aria-label="Business validation"]');
-      await press('My Idea');
       await press('Assumptions');
       await text('Browser founder assumption');
       await press('Review evidence');
@@ -614,7 +627,6 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
         assert.equal((await reply.json()).version, version + 1);
       };
       await cdp('Page.navigate', { url: origin + '/app/ideas/' + idea + '/conversations/' + first });
-      await press('My Idea');
       await press('Memory');
       await text(memoryReviewCase.text);
       await captureWorkspace('memory', '[aria-label="Memory review"]');
@@ -638,7 +650,6 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       await browserWait(() => evaluate(targetGone), 'completed proposal leaves the pending list');
       const readsBeforeReload = memoryListReads;
       await cdp('Page.reload');
-      await press('My Idea');
       await press('Memory');
       await browserWait(() => memoryListReads > readsBeforeReload, 'fresh proposal GET after reload');
       await text(memoryReviewCase.remainingText);
@@ -687,7 +698,6 @@ async function browserJourney({ account, idea, url, token, allowed, delivered, s
       await press('View last changed memory history');
       await text('Removed by founder');
       await cdp('Page.reload');
-      await press('My Idea');
       await press('Memory');
       await text('Approved memory');
       await browserWait(() => evaluate(`(() => {

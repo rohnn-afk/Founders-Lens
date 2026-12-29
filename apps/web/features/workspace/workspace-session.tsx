@@ -10,6 +10,7 @@ import { IdeaEditForm } from './idea-edit-form';
 import { createLocalConversationApi } from './local-conversation-api';
 import { createRecoveryStorage } from './submission-recovery-storage';
 import styles from './workspace.module.css';
+import { Icon, IdeaCard, WorkspaceDialog } from './workspace-ui';
 import { WorkspaceShell } from './workspace-shell';
 import { WorkspaceProvider } from './workspace-provider';
 
@@ -104,6 +105,7 @@ function IdeasForSession({ account, getToken }: { account: string; getToken: Ret
   const latestToken = useRef(getToken);
   const [canCreate, setCanCreate] = useState(false);
   const [canEdit, setCanEdit] = useState(false);
+  const [creating, setCreating] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [savedEdit, setSavedEdit] = useState(false);
   const [title, setTitle] = useState('');
@@ -207,12 +209,12 @@ function IdeasForSession({ account, getToken }: { account: string; getToken: Ret
   }
   const retryPending = commands.ideaUncertain();
   return <>
-    <div className={styles['pageHeader']}>
+    <header className={styles['dashboardHeader']}>
       <h1>Your ideas</h1>
-      <p>Review your idea context and open saved conversations when available.</p>
-    </div>
+      {view.kind === 'ready' && canCreate && <button type="button" className={styles['primary']}
+        onClick={() => setCreating(true)}><Icon name="plus" /> New idea</button>}
+    </header>
     {view.kind === 'ready' && origin.startsWith('https://') && <p className={styles['feedback']}>This workspace is read-only.</p>}
-    <div className={styles['overview']}>
       <section aria-label="Owned ideas">
         {savedEdit && <p role="status">Idea updated.</p>}
         {view.kind === 'loading' && <p className={styles['feedback']} role="status">Loading ideas…</p>}
@@ -229,21 +231,22 @@ function IdeasForSession({ account, getToken }: { account: string; getToken: Ret
           <button type="button" onClick={() => load(null)}>Retry</button></>}
         {creation === 'blocked' && <p role="alert">You do not currently have access to save ideas.</p>}
         {view.kind === 'ready' && (view.ideas.length === 0 ? <p className={styles['feedback']} role="status">You don’t have any ideas yet.{canCreate && ' Save an idea to start a conversation.'}</p> :
-          <ul className={styles['list']}>{view.ideas.map(idea => <li key={idea.id}><h2>{idea.title}</h2>{idea.summary && <p>{idea.summary}</p>}
-            {idea.status === 'ARCHIVED' && <p>Archived</p>}
-            {canEdit && idea.status === 'ACTIVE' && (editingId === idea.id
-              ? <IdeaEditForm idea={idea} edit={transport.editIdea} denied={editDenied} reload={() => load(null)}
-                close={() => setEditingId(null)} saved={() => { setSavedEdit(true); load(null); }} />
-              : <button type="button" onClick={() => { setSavedEdit(false); setEditingId(idea.id); }}>Edit {idea.title}</button>)}
-            {view.conversations && idea.status === 'ACTIVE' && <Link prefetch={false} aria-label={`Open conversations for ${idea.title}`}
-              href={'/app/ideas/' + encodeURIComponent(idea.id) + '/think'}>Open conversations</Link>}</li>)}</ul>)}
+          <ul className={styles['list'] + ' ' + styles['ideaGrid']}>{view.ideas.map(idea =>
+            <IdeaCard key={idea.id} idea={idea} open={view.conversations}
+              edit={canEdit && idea.status === 'ACTIVE' ? () => { setSavedEdit(false); setEditingId(idea.id); } : undefined} />
+          )}</ul>)}
+        {view.kind === 'ready' && canEdit && view.ideas.filter(idea => idea.id === editingId).map(idea =>
+          <WorkspaceDialog key={idea.id} title="Edit idea details" close={() => setEditingId(null)}>
+            <IdeaEditForm idea={idea} edit={transport.editIdea} denied={editDenied} reload={() => load(null)}
+              close={() => setEditingId(null)} saved={() => { setSavedEdit(true); load(null); }} />
+          </WorkspaceDialog>)}
         {view.kind === 'ready' && view.cursor && <button type="button" onClick={() => load(view.cursor, view.ideas)}>
           Load more ideas
         </button>}
       </section>
-      {(view.kind === 'ready' && (canCreate || creation === 'uncertain')) && <form className={styles['panel']} onSubmit={event => { event.preventDefault(); void create(); }}>
+      {(view.kind === 'ready' && (canCreate || creation === 'uncertain')) && creating && <WorkspaceDialog title="Create an idea" busy={creation === 'pending'}
+        close={() => setCreating(false)}><form onSubmit={event => { event.preventDefault(); void create(); }}>
         <fieldset className={styles['form']} disabled={creation === 'pending' || retryPending}>
-          <legend>New idea</legend>
           <label htmlFor="idea-title">Title</label>
           <input id="idea-title" required value={title} onChange={event => setTitle(event.target.value)} />
           <label htmlFor="idea-summary">Summary (optional)</label>
@@ -255,7 +258,6 @@ function IdeasForSession({ account, getToken }: { account: string; getToken: Ret
           <button type="button" onClick={() => void create(true)}>Retry original idea</button></>}
         {creation === 'rejected' && <p role="alert">Enter a nonblank title up to 200 characters and a summary up to 5,000 characters.</p>}
         {creation === 'conflict' && <p role="alert">This save conflicts with an earlier request. Check your ideas before saving again.</p>}
-      </form>}
-    </div>
+      </form></WorkspaceDialog>}
   </>;
 }
