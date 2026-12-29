@@ -89,7 +89,7 @@ export function MemoryReview({ ideaId, onDecided }: { ideaId: string; onDecided:
     <p role="status">{notice}</p>
     <button type="button" disabled={Boolean(pending)} onClick={() => void load(null, scope.signal)}>Refresh proposals</button>
     {pending && !submitting && <button type="button" onClick={() => void review(pending)}>Retry decision</button>}
-    {page?.items.map(item => <article key={item.id}>
+    {page?.items.map(item => <article className={styles['record']} key={item.id}>
       <h3>{item.kind.toLowerCase()}</h3>
       <p>{item.proposedText}</p>
       {item.source.availability === 'AVAILABLE' && item.source.conversationId

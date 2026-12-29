@@ -1,0 +1,115 @@
+@font-face {
+  font-family: Manrope;
+  src: url('../features/workspace/fonts/manrope-variable.ttf') format('truetype');
+  font-weight: 200 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+.aurora {
+  color-scheme: light;
+  --workspace-text: #21263a;
+  --workspace-muted: #656c80;
+  --workspace-background: #f5f6fc;
+  --workspace-surface: #fff;
+  --workspace-subtle: #eeeaff;
+  --workspace-lavender: #ddd8ff;
+  --workspace-ice: #d8edff;
+  --workspace-rose: #ffe1dc;
+  --workspace-success: #e4f7ee;
+  --workspace-success-text: #176446;
+  --workspace-scrim: rgb(33 38 58 / 36%);
+  --workspace-divider: #dbddeb;
+  --workspace-control-border: #777e95;
+  --workspace-link: #5142bd;
+  --workspace-focus: #5142bd;
+  --workspace-accent: #6555d9;
+  --workspace-on-accent: #fff;
+  --workspace-shadow: 0 8px 24px rgb(33 38 58 / 7%);
+  --workspace-transition: 160ms ease;
+  font-family: Manrope, "Segoe UI", system-ui, sans-serif;
+  --space-1: 0.5rem;
+  --space-2: 0.75rem;
+  --space-3: 1rem;
+  --space-4: 1.5rem;
+  --space-5: 2rem;
+  --radius: 0.75rem;
+  color: var(--workspace-text);
+  background: var(--workspace-background);
+  --workspace-error: #8d2d43;
+  --workspace-error-surface: #fff1f4;
+  --tap-target: 2.75rem;
+}
+
+.auroraIcon { inline-size: 1.25rem; block-size: 1.25rem; flex: none; vertical-align: middle; }
+
+.auroraMark { position: relative; display: inline-block; width: 1.9rem; height: 1.3rem; flex: none; }
+.auroraMark::before, .auroraMark::after {
+  position: absolute;
+  content: '';
+  width: .85rem;
+  height: 1.3rem;
+  border-radius: 1rem;
+  transform: rotate(34deg);
+}
+.auroraMark::before { inset-inline-start: .15rem; background: var(--workspace-accent); }
+.auroraMark::after { inset-inline-start: .82rem; background: var(--workspace-lavender); }
+
+.auroraAction {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  min-height: var(--tap-target);
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  padding: .65rem 1rem;
+  background: var(--workspace-accent);
+  color: var(--workspace-on-accent);
+  font: inherit;
+  font-weight: 750;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color var(--workspace-transition), transform var(--workspace-transition);
+}
+.auroraAction:hover { background: var(--workspace-link); }
+.auroraAction:active { transform: scale(.98); }
+.aurora :is(a, button, input, select, summary, textarea):focus-visible {
+  outline: 3px solid var(--workspace-focus);
+  outline-offset: 3px;
+}
+.auroraFeedback {
+  display: flex;
+  align-items: start;
+  gap: var(--space-2);
+  margin-block: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--workspace-divider);
+  border-radius: var(--radius);
+  color: var(--workspace-text);
+  background: var(--workspace-surface);
+}
+.auroraFeedback[data-tone='error'] { background: var(--workspace-error-surface); color: var(--workspace-error); }
+.auroraFeedback[data-tone='success'] { background: var(--workspace-success); color: var(--workspace-success-text); }
+.auroraFeedback[data-tone='success'] > svg { animation: auroraConfirm 240ms ease-out both; }
+.auroraSpinner {
+  display: inline-block;
+  flex: none;
+  width: 1.1rem;
+  height: 1.1rem;
+  margin-block-start: .15rem;
+  border: 2px solid var(--workspace-lavender);
+  border-block-start-color: var(--workspace-link);
+  border-radius: 50%;
+  animation: auroraSpin 750ms linear infinite;
+}
+@keyframes auroraConfirm {
+  0% { opacity: .4; transform: scale(.8); }
+  65% { opacity: 1; transform: scale(1.14); }
+  100% { transform: scale(1); }
+}
+@keyframes auroraSpin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .auroraAction, .auroraSpinner, .auroraFeedback[data-tone='success'] > svg { animation: none; transition: none; }
+  .auroraAction:active { transform: none; }
+}

@@ -28,6 +28,7 @@
     "typecheck": "npm run db:generate && npm run typecheck --workspaces",
     "test": "npm run build && node --test tests/*.test.mjs",
     "test:smoke": "node --test tests/shell-smoke.test.mjs",
+    "test:dev-browser": "node tests/local-development-browser.test.mjs --local-dev",
     "test:boundaries": "node --test tests/import-boundaries.test.mjs",
     "test:infrastructure": "node tests/local-infrastructure.test.mjs --live",
     "db:validate": "node node_modules/prisma/build/index.js validate --config prisma.config.mjs",
@@ -40,6 +41,9 @@
   "overrides": {
     "@prisma/config": {
       "effect": "3.22.5"
+    },
+    "prisma": {
+      "mysql2": "3.25.0"
     }
   },
   "devDependencies": {

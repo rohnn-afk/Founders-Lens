@@ -14,7 +14,7 @@ import { userMessageDto } from '@founders-lens/transcript-contract';
 import { messageCreate } from '../apps/api/dist/submission/contracts.js';
 import { submissionRoutes } from '../apps/api/dist/submission/routes.js';
 import { ideaCreate, ideaDetailsPatch, ideaDto, conversationCreate, conversationDto } from '../apps/api/dist/workspace/contracts.js';
-import { localConversationRoutes, workspaceIdeaListRoutes } from '../apps/api/dist/workspace/routes.js';
+import { localConversationRoutes, memoryReviewRoutes, workspaceIdeaListRoutes } from '../apps/api/dist/workspace/routes.js';
 import { stagingReadRoutes } from '../apps/api/dist/workspace/staging-composition.js';
 
 const origin = 'https://authorized.example.test';
@@ -78,6 +78,13 @@ function checkCoverage(spec, router) {
     }
   }
 }
+
+test('reference starts with all memory review and lifecycle routes mounted', async t => {
+  const router = memoryReviewRoutes({}, authenticate);
+  const spec = await readSpec(await serve(t, router, 'reference'));
+  checkCoverage(spec, router);
+  assert.equal(Object.keys(spec.paths).filter(path => path.startsWith('/api/v1/')).length, 6);
+});
 
 async function checkUi(base, interactive) {
   const response = await fetch(base + '/docs');

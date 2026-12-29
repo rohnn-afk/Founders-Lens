@@ -11,7 +11,7 @@ import { createReadController, type ReadController, type ReadResult } from './re
 import { createCommandController, type CreateResult } from './create-controller';
 import { createRecoveryStorage, type RecoveryStorage } from './submission-recovery-storage';
 import { WorkspaceShell } from './workspace-shell';
-import styles from './workspace.module.css';
+import { Feedback } from '../aurora/feedback';
 
 type Workspace = {
   readOnly: boolean;
@@ -166,13 +166,13 @@ export function useWorkspaceRead<T>(load: (workspace: Workspace) => Promise<Read
 }
 
 export function readNotice(kind: 'loading' | 'missing' | 'blocked' | 'signed-out' | 'error' | 'stale', retry: () => void) {
-  if (kind === 'loading' || kind === 'stale') return <p className={styles['feedback']} role="status">Loading workspace...</p>;
-  if (kind === 'missing') return <><p role="status">This workspace item is unavailable.</p><Link href="/app" prefetch={false}>Back to my ideas</Link></>;
-  return <><p className={styles['feedback']} role="alert">The workspace could not be loaded.</p><button onClick={retry}>Retry read</button></>;
+  if (kind === 'loading' || kind === 'stale') return <Feedback tone="loading">Loading workspace...</Feedback>;
+  if (kind === 'missing') return <><Feedback>This workspace item is unavailable.</Feedback><Link href="/app" prefetch={false}>Back to my ideas</Link></>;
+  return <><Feedback tone="error">The workspace could not be loaded.</Feedback><button onClick={retry}>Retry read</button></>;
 }
 
 export function createNotice(kind: CreateResult<unknown>['kind'] | undefined) {
-  if (kind === 'pending') return <p role="status">Creating...</p>;
-  if (kind === 'rejected') return <p role="alert">The create request was rejected.</p>;
+  if (kind === 'pending') return <Feedback tone="loading">Creating...</Feedback>;
+  if (kind === 'rejected') return <Feedback tone="error">The create request was rejected.</Feedback>;
   return null;
 }

@@ -66,7 +66,13 @@ npm.cmd run dev:status
 npm.cmd run dev:stop
 ```
 
-The launcher watches API, dispatcher and worker TypeScript with the installed compiler. After a successful build it gracefully restarts the backend group; type errors keep the last successful processes running until corrected. Next.js handles frontend updates. `dev:status` follows the current process IDs across restarts. Use `dev:stop` for clean shutdown on Windows; it closes backend resources before stopping the persistent Compose services. The compiled dispatcher publishes and reconciles outbox events; the compiled worker consumes generation jobs and recovers expired leases. Their normal `start` commands require explicit local admission and reject hosted activation.
+The launcher holds loopback port 3002 from preflight through shutdown, so two daily launches cannot share the generated runtime directories. The frontend uses Turbopack and its default development cache. The production build uses webpack. Run builds and Next type generation after the daily runtime has stopped to avoid competing writes to generated web files.
+
+The launcher watches API, dispatcher and worker TypeScript with the installed compiler. After a successful build it gracefully restarts the backend group. Type errors keep the last successful processes running until corrected. `dev:status` follows the active process IDs. Use `dev:stop` to stop the owned process tree and persistent Compose services. On Windows the web tree is terminated together to avoid orphaning the Next.js server.
+
+With daily services stopped and Playwright Chromium installed, run `npm run test:dev-browser` to check launch exclusivity, a real hot edit, four warm restarts, idle behavior in existing and fresh tabs, and navigation to the signed-out workspace boundary. It briefly edits and restores the homepage source. Keep the checkout idle while it runs.
+
+The compiled dispatcher publishes and reconciles outbox events. The compiled worker consumes generation jobs and recovers expired leases. Their normal `start` commands require explicit local admission and reject hosted activation.
 
 If Clerk sign-in succeeds but the workspace reports that it could not verify your session and the ideas request returns HTTP 401, check the workstation clock. The API verifies session token timestamps with zero clock tolerance. On Windows, open **Settings → Time & language → Date & time**, select **Sync now**, and reload the workspace. See the [local Clerk clock check](scripts/acceptance/local-generation.md#local-clerk-clock-check) for an offset measurement command.
 

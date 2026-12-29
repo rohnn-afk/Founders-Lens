@@ -9,6 +9,8 @@ import type { Conversation } from './contracts';
 import type { CreateResult } from './create-controller';
 import { readThink } from './read-controller';
 import { createNotice, readNotice, useWorkspace, useWorkspaceRead } from './workspace-provider';
+import { IdeaWorkspace } from './workspace-shell';
+import { Icon } from '../aurora/icon';
 import styles from './workspace.module.css';
 
 export function ThinkView({ ideaId }: { ideaId: string }) {
@@ -46,19 +48,13 @@ export function ThinkView({ ideaId }: { ideaId: string }) {
     }
   }
 
-  return <>
-    <header className={styles['pageHeader']}>
-      <Link href="/app" prefetch={false}>All ideas</Link>
-      <h1>{idea.title}</h1>
-      {idea.summary && <p>{idea.summary}</p>}
-    </header>
-    <div className={styles['overview']}>
-      <section aria-labelledby="conversation-list">
-        <h2 id="conversation-list">Conversations</h2>
-        {idea.status === 'ARCHIVED' && <p role="status">Archived (read only)</p>}
+  return <IdeaWorkspace title={idea.title} summary={idea.summary} navigation={<>
+      <span className={styles['railLabel']}><Icon name="chat" /> Think</span>
+      {canCreate && <a href="#new-conversation"><Icon name="plus" /> New conversation</a>}
+      <section aria-label="Conversation history">
         {conversations.items.length === 0 ? <div className={styles['empty']}><p>{cursor ? 'No conversations on this page.' : 'No conversations yet.'}</p>
           {!cursor && canCreate && <p>Start with a question about this idea.</p>}</div> :
-          <ul className={styles['list']}>
+          <ul className={styles['conversationList']}>
             {conversations.items.map(item => <li key={item.id}>
               <Link prefetch={false} href={base + '/conversations/' + encodeURIComponent(item.id)}>{item.title || 'Untitled conversation'}</Link>
               {item.status === 'ARCHIVED' && <p>Archived (read only)</p>}
@@ -70,6 +66,9 @@ export function ThinkView({ ideaId }: { ideaId: string }) {
             <button onClick={() => setCursors([...cursors, conversations.page.nextCursor])}>Next page</button>}
         </nav>
       </section>
+    </>}>
+      <header className={styles['pageHeader']}><h1>Think</h1></header>
+      {idea.status === 'ARCHIVED' && <p role="status">Archived (read only)</p>}
       {canCreate && <section aria-labelledby="new-conversation" className={styles['panel']}>
         <h2 id="new-conversation">New conversation</h2>
         {createNotice(commandState)}
@@ -82,6 +81,6 @@ export function ThinkView({ ideaId }: { ideaId: string }) {
             <button className={styles['primary']} disabled={commandState === 'pending'}>{workspace.savedMessages ? 'Start conversation' : 'Create conversation'}</button>
           </form>}
       </section>}
-    </div>
-  </>;
+      {!canCreate && <div className={styles['empty']}>Choose a saved conversation from the workspace menu.</div>}
+  </IdeaWorkspace>;
 }

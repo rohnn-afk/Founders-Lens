@@ -163,7 +163,7 @@ test('production web renders the public entry and gates the workspace without Cl
   assert.equal(response.headers.get('x-powered-by'), null);
   const html = await response.text();
   assert.match(html, /Founder(?:&#x27;|&#39;|&apos;|')s Lens/);
-  assert.match(html, /href="\/app"[^>]*>Open workspace<\/a>/);
+  assert.match(html, /href="\/app"[^>]*>[\s\S]*?Open workspace<\/a>/);
   assert.doesNotMatch(html, /m01-web-secret-canary|fonts\.googleapis|fonts\.gstatic/);
   const workspace = await fetch(`http://127.0.0.1:${port}/app`);
   assert.equal(workspace.status, 200);

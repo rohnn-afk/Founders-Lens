@@ -105,7 +105,7 @@ test('P8 interactive Clerk saves a conversation message without generation', { s
   const ready = `${local} && window.Clerk?.session?.status === 'active'`;
   console.info('Sign in with the approved development account. Wait for the prompt before starting a conversation.');
   await waitForBrowser(async () => await evaluate(`${ready} && location.pathname === '/app' &&
-    [...document.querySelectorAll('a')].some(a => a.textContent === 'Open conversations')`) === true, manualSignInTimeout);
+    [...document.querySelectorAll('a')].some(a => a.textContent.trim() === 'Open workspace')`) === true, manualSignInTimeout);
   const bearer = async () => {
     const token = await evaluate(`(${ready}) ? window.Clerk.session.getToken({ skipCache: true }) : null`, 10_000);
     assert.ok(typeof token === 'string' && token.split('.').length === 3, 'Fresh Clerk session required');
@@ -161,7 +161,8 @@ test('Approved Clerk session exercises the local idea workspace', { skip: !works
   const provider = new ClerkIdentityProvider(boundary.client);
   const evaluate = await openEdge(t, origin + '/app', true);
   const shell = `location.origin === ${JSON.stringify(origin)} && location.pathname === '/app' &&
-    window.Clerk?.session?.status === 'active' && !!document.querySelector('#idea-title')`;
+    window.Clerk?.session?.status === 'active' &&
+    [...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'New idea')`;
   console.info(ideaManagementLive
     ? 'Sign in with the approved development account. The test will create and edit one synthetic local idea.'
     : 'Sign in with the approved P7 development account. Wait for the prompt before saving.');
@@ -194,6 +195,8 @@ test('Approved Clerk session exercises the local idea workspace', { skip: !works
     };
   })()`);
   if (ideaManagementLive) {
+    await evaluate("[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'New idea').click()");
+    await waitForBrowser(() => evaluate('Boolean(document.querySelector("dialog[open] #idea-title"))'));
     await evaluate(`(() => {
       const input = document.querySelector('#idea-title');
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'Local idea verification ' + Date.now());
@@ -218,9 +221,11 @@ test('Approved Clerk session exercises the local idea workspace', { skip: !works
   assert.equal(await count(), before + 1);
   if (ideaManagementLive) {
     const updatedTitle = title + ' (edited)';
-    const edit = `[...document.querySelectorAll('button')].find(button => button.textContent === ${JSON.stringify('Edit ' + title)})`;
-    await waitForBrowser(() => evaluate(`Boolean(${edit})`));
-    await evaluate(edit + '.click()');
+    const actions = `[...document.querySelectorAll('summary')].find(item =>
+      item.getAttribute('aria-label') === ${JSON.stringify('Actions for ' + title)})`;
+    await waitForBrowser(() => evaluate(`Boolean(${actions})`));
+    await evaluate(actions + '.click()');
+    await evaluate(`${actions}.parentElement.querySelector('button').click()`);
     await waitForBrowser(() => evaluate('Boolean(document.querySelector("#edit-idea-title"))'));
     await evaluate(`(() => {
       const input = document.querySelector('#edit-idea-title');

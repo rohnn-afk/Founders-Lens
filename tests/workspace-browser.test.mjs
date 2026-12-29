@@ -1,5 +1,4 @@
-// Opt-in Edge journey using its built-in DevTools protocol. An isolated
-// Next.js build supplies synthetic identities and responses only in this test.
+// Opt-in Chromium journey against an isolated Next.js production build.
 import assert from 'node:assert/strict';
 import { spawn, execFile } from 'node:child_process';
 import { cp, mkdir, mkdtemp, symlink, writeFile } from 'node:fs/promises';
@@ -11,16 +10,16 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import test from 'node:test';
+import { chromium } from 'playwright';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const edge = process.env.WORKSPACE_EDGE ?? 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 const next = path.join(root, 'node_modules/next/dist/bin/next');
 const run = promisify(execFile);
 
 const fixture = `// Temporary test composition. Never copied into the real application.
 'use client';
 import { WorkspaceProvider } from '../../features/workspace/workspace-provider';
-import type { Conversation, Idea, Message, MessageApi, SavedMessageApi, SessionSource, WorkspaceApi } from '../../features/workspace/contracts';
+import type { Assumption, Conversation, Experiment, Idea, Learning, Message, MessageApi, Page, ResearchEvidence, ResearchJob, SavedMessageApi, SessionSource, WorkspaceApi } from '../../features/workspace/contracts';
 import { usePathname } from 'next/navigation';
 import { useMemo, type ReactNode } from 'react';
 
@@ -28,6 +27,7 @@ function fixture() {
   let account = { localAccountId: 'a' } as ReturnType<SessionSource['getSnapshot']>;
   const founderA = '11111111-1111-4111-8111-111111111111';
   const founderB = '22222222-2222-4222-8222-222222222222';
+  const emptyFounder = '33333333-3333-4333-8333-333333333333';
   const recoveryIdeaId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   const recoveryChatId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
   const messageId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
@@ -44,30 +44,58 @@ function fixture() {
   };
   const idea = (id: string, title: string, status: Idea['status'] = 'ACTIVE'): Idea =>
     ({ id, title, status, version: 1, createdAt: '2026-01-01', updatedAt: '2026-01-01' });
-  const a = idea('a', 'Alpha idea');
+  const a = { ...idea('a', 'Alpha idea'), summary: 'A lightweight way to compare early product hypotheses.' };
   const archived = idea('archived', 'Archived idea', 'ARCHIVED');
   const b = idea('b', 'Beta idea ' + 'LongTitle'.repeat(12));
   const saved: Conversation = { id: 'saved', ideaId: 'a', title: 'Saved conversation', status: 'ACTIVE',
-    proactiveResearch: false, version: 1 };
-  const ideas = [a, archived];
+    proactiveResearch: false, version: 1, canResearch: true, canValidate: true };
+  const ideas = [a, { ...idea('pitch', 'Pitch review'), summary: 'Help founders practice concise investor conversations.' },
+    { ...idea('interviews', 'Interview planner'), summary: 'Coordinate discovery interviews with early users.' }, archived];
   const conversations = [saved];
   let unlock: (() => void) | undefined;
   let blockedRead: Promise<void> | undefined;
   const session: SessionSource = {
-    getSnapshot: () => account && ({ localAccountId: account.localAccountId === 'a' ? founderA : founderB }),
+    getSnapshot: () => account && ({ localAccountId: account.localAccountId === 'a' ? founderA
+      : account.localAccountId === 'b' ? founderB : emptyFounder }),
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     async revalidate() {}
   };
+  const researchJob: ResearchJob = { id: 'research-a', ideaId: a.id, question: 'Where do early interviews lose momentum?',
+    geography: null, createdAt: '2026-01-01', status: 'SUCCEEDED', failure: null };
+  const evidence: ResearchEvidence = { id: 'evidence-a', ideaId: a.id, researchJobId: researchJob.id,
+    finding: 'Synthetic interviews suggest that scheduling handoffs can delay the first session.', origin: 'SYNTHETIC',
+    trust: 'SYNTHETIC', sourceUrl: null, sourceTitle: null, sourcePublisher: null, sourceObservedAt: null,
+    retrievedAt: null, geography: null, periodStart: null, periodEnd: null, limitations: 'Fixture evidence for layout verification.' };
+  const assumption: Assumption = { id: 'assumption-a', ideaId: a.id, statement: 'A shorter scheduling flow improves response rates.',
+    status: 'ACTIVE', version: 1 };
+  const experiment: Experiment = { id: 'experiment-a', ideaId: a.id, assumptionId: assumption.id, title: 'Scheduling pilot',
+    hypothesis: 'Offering two times reduces the number of handoffs.', method: 'Compare two invitation templates.',
+    successCriteria: 'At least half of invited users select a time.', status: 'COMPLETED', version: 1 };
+  const learning: Learning = { id: 'learning-a', ideaId: a.id, experimentId: experiment.id, observation: 'Four users selected a time.',
+    interpretation: 'A shorter invitation may reduce back-and-forth.', evidenceLinkage: 'RECORDED', evidenceIds: [evidence.id] };
+  const ownedPage = <T,>(id: string, items: T[]) => account?.localAccountId === 'a' && id === a.id
+    ? { status: 200 as const, data: { items, page: { hasMore: false, nextCursor: null } } satisfies Page<T> }
+    : { status: 404 as const };
+  const unsupported = async () => ({ status: 404 as const });
   const api: WorkspaceApi = {
+    research: { jobs: async id => ownedPage(id, [researchJob]), evidence: async id => ownedPage(id, [evidence]), submit: unsupported },
+    validation: {
+      assumptions: async id => ownedPage(id, [assumption]), experiments: async id => ownedPage(id, [experiment]),
+      learnings: async id => ownedPage(id, [learning]), links: unsupported, attach: unsupported, detach: unsupported,
+      createAssumption: unsupported, patchAssumption: unsupported, createExperiment: unsupported,
+      patchExperiment: unsupported, createLearning: unsupported
+    },
     async ideas(cursor) {
       const owner = account?.localAccountId;
       if (blockedRead && owner === 'a') await blockedRead;
-      return { status: 200, data: { items: owner === 'a' ? (cursor ? ideas.slice(1) : ideas.slice(0, 1)) : [b],
+      return { status: 200, data: { items: owner === 'a' ? (cursor ? ideas.slice(3) : ideas.filter(item => item.status === 'ACTIVE'))
+        : owner === 'b' ? [b] : [],
         page: { nextCursor: owner === 'a' && !cursor ? 'second' : null, hasMore: owner === 'a' && !cursor } } };
     },
     async idea(id) {
       if (id === recoveryIdeaId && account?.localAccountId === 'a') return { status: 200, data: idea(id, 'Recovery idea') };
-      const found = (account?.localAccountId === 'a' ? ideas : [b]).find(value => value.id === id);
+      const owner = account?.localAccountId;
+      const found = (owner === 'a' ? ideas : owner === 'b' ? [b] : []).find(value => value.id === id);
       return found ? { status: 200, data: found } : { status: 404 };
     },
     async conversations(id) {
@@ -76,7 +104,7 @@ function fixture() {
     },
     async conversation(id) {
       if (id === recoveryChatId && account?.localAccountId === 'a') {
-        return { status: 200, data: { ...saved, id, ideaId: recoveryIdeaId, title: 'Recovery conversation' } };
+        return { status: 200, data: { ...saved, id, ideaId: recoveryIdeaId, title: 'Recovery conversation', canResearch: false, canValidate: false } };
       }
       const found = account?.localAccountId === 'a' && conversations.find(value => value.id === id);
       return found ? { status: 200, data: found } : { status: 404 };
@@ -151,6 +179,7 @@ export default function TestLayout({ children }: { children: ReactNode }) {
     <aside aria-label="Synthetic test controls">
       <button onClick={() => harness.change('a')}>Use founder A</button>
       <button onClick={() => harness.change('b')}>Use founder B</button>
+      <button onClick={() => harness.change('empty')}>Use empty founder</button>
       <button onClick={() => harness.change(null)}>Sign out fixture</button>
       <button onClick={harness.hold}>Hold founder A reads</button>
       <button onClick={harness.release}>Release held reads</button>
@@ -192,40 +221,7 @@ function contrast(first, second) {
   return (levels[0] + 0.05) / (levels[1] + 0.05);
 }
 
-async function connectDevTools(port) {
-  const endpoint = await waitFor(async () => {
-    const pages = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json();
-    return pages.find(page => page.type === 'page')?.webSocketDebuggerUrl;
-  }, 'Edge DevTools page');
-  const socket = new WebSocket(endpoint);
-  await new Promise((resolve, reject) => {
-    socket.addEventListener('open', resolve, { once: true });
-    socket.addEventListener('error', reject, { once: true });
-  });
-  let sequence = 0;
-  async function command(method, params = {}) {
-    const id = ++sequence;
-    const response = Promise.withResolvers();
-    const alarm = setTimeout(() => response.reject(Error('DevTools timeout: ' + method)), 5000);
-    function receive(event) {
-      const message = JSON.parse(event.data);
-      if (message.id !== id) return;
-      if (message.error) response.reject(Error(method + ': ' + message.error.message));
-      else response.resolve(message.result);
-    }
-    socket.addEventListener('message', receive);
-    try {
-      socket.send(JSON.stringify({ id, method, params }));
-      return await response.promise;
-    } finally {
-      clearTimeout(alarm);
-      socket.removeEventListener('message', receive);
-    }
-  }
-  return { command, close: () => socket.close() };
-}
-
-test('Edge synthetic navigation, history, accessibility and identity isolation', {
+test('Chromium synthetic navigation, history, accessibility and identity isolation', {
   skip: !process.argv.includes('--browser'), timeout: 240_000
 }, async t => {
   const isolated = await mkdtemp(path.join(tmpdir(), 'founders-lens-m03-browser-'));
@@ -244,7 +240,7 @@ test('Edge synthetic navigation, history, accessibility and identity isolation',
   await mkdir(path.join(web, 'app/idea-edit-fixture'));
   await writeFile(path.join(web, 'app/idea-edit-fixture/page.tsx'), `
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { IdeaEditForm } from '../../features/workspace/idea-edit-form';
 import type { Idea } from '../../features/workspace/contracts';
 export default function Page() {
@@ -252,7 +248,9 @@ export default function Page() {
     status: 'ACTIVE', version: 1, createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z' });
   const [version, setVersion] = useState(2);
   const [saved, setSaved] = useState(false);
-  return <main><h1>{idea.title}</h1>{saved ? <p role="status">Idea updated.</p> :
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
+  return <main data-hydrated={hydrated}><h1>{idea.title}</h1>{saved ? <p role="status">Idea updated.</p> :
     <IdeaEditForm key={idea.version} idea={idea}
       edit={async (id, expected, patch) => {
         if (id !== idea.id || expected !== version) return { status: 412 };
@@ -276,14 +274,11 @@ export default function Page() {
   t.after(() => { server.kill(); });
   const origin = 'http://127.0.0.1:' + port;
   await waitFor(async () => (await fetch(origin)).ok, 'isolated Next.js server');
-  const debugPort = await freePort();
-  const browser = spawn(edge, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
-    '--remote-debugging-port=' + debugPort, '--user-data-dir=' + path.join(isolated, 'edge-profile'), 'about:blank'],
-  { stdio: 'ignore', windowsHide: true });
-  browser.on('error', () => {});
-  t.after(() => { browser.kill(); });
-  const { command, close } = await connectDevTools(debugPort);
-  t.after(async () => { try { await command('Browser.close'); } catch { /* Child cleanup is registered above. */ } finally { close(); } });
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const devtools = await page.context().newCDPSession(page);
+  const command = (method, params) => devtools.send(method, params);
   const evaluate = async expression => {
     const output = await command('Runtime.evaluate', { expression, returnByValue: true });
     assert.ok(!output.exceptionDetails, expression);
@@ -297,7 +292,19 @@ export default function Page() {
       throw error;
     }
   }
-  const open = route => command('Page.navigate', { url: origin + route });
+  async function capture(name, width) {
+    const directory = process.env.FL_WORKSPACE_SCREENSHOTS;
+    if (!directory || (width !== 390 && width !== 1440)) return;
+    await mkdir(directory, { recursive: true });
+    await page.getByRole('complementary', { name: 'Synthetic test controls' }).evaluate(element => { element.hidden = true; });
+    try {
+      const { data } = await command('Page.captureScreenshot', { format: 'png' });
+      await writeFile(path.join(directory, name + (width === 390 ? '-mobile.png' : '-desktop.png')), Buffer.from(data, 'base64'));
+    } finally {
+      await page.locator('[aria-label="Synthetic test controls"]').evaluate(element => { element.hidden = false; });
+    }
+  }
+  const open = route => page.goto(origin + route, { waitUntil: 'domcontentloaded' });
   const locationIs = route => waitFor(() => evaluate('location.pathname === ' + JSON.stringify(route)), route);
   const traverse = async offset => {
     const { currentIndex, entries } = await command('Page.getNavigationHistory');
@@ -316,115 +323,57 @@ export default function Page() {
     await evaluate(field + '.dispatchEvent(new InputEvent("input", { bubbles: true }))');
     assert.equal(await evaluate(field + '.value'), value);
   }
-  const appearance = 'document.querySelector("header select")';
-  const storageKey = 'founders-lens.appearance';
-  const mode = () => evaluate(appearance + '.value');
-  const appearanceShell = 'document.querySelector("[data-workspace-shell]")';
-  const background = () => evaluate('getComputedStyle(' + appearanceShell + ').backgroundColor');
-  const osMode = value => command('Emulation.setEmulatedMedia', { features: [
-    { name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value }
-  ] });
-  const choose = async value => {
-    await evaluate(appearance + '.value = ' + JSON.stringify(value));
-    await evaluate(appearance + '.dispatchEvent(new Event("change",{bubbles:true}))');
-    await waitFor(() => evaluate('document.documentElement.dataset.workspaceAppearance === ' + JSON.stringify(value)), value);
-  };
   async function reload() {
     await evaluate('window.workspaceReloadMarker = true');
     await command('Page.reload');
     await waitFor(async () => !await evaluate('Boolean(window.workspaceReloadMarker)'), 'fresh document');
   }
-  async function appearanceChecks() {
-    const light = await background();
-    assert.equal(await mode(), 'system');
-    assert.equal(await background(), light);
-    await evaluate('document.querySelector("header details:last-child").open = true');
-    const { nodes } = await command('Accessibility.getFullAXTree');
-    assert.ok(nodes.some(node => node.role?.value === 'button' && node.name?.value === 'Account fixture'));
-    assert.ok(nodes.some(node => node.role?.value === 'combobox' && node.name?.value === 'Appearance'));
-    await command('Emulation.setFocusEmulationEnabled', { enabled: true });
-    assert.equal(await evaluate(appearance + '.tabIndex'), 0);
-    await evaluate(appearance + '.focus()');
-    assert.equal(await evaluate('document.activeElement === ' + appearance), true);
-    await command('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40, nativeVirtualKeyCode: 40 });
-    await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40, nativeVirtualKeyCode: 40 });
-    await waitFor(async () => await mode() === 'light', 'native keyboard appearance selection');
-    assert.equal(await evaluate('getComputedStyle(document.activeElement).outlineWidth'), '3px');
-    await choose('system');
-    const checkContrast = async () => {
-      const [textColor, surface, focus, header] = await evaluate('(() => { const s = getComputedStyle(' + appearance +
-        '); return [s.color,s.backgroundColor,s.outlineColor,getComputedStyle(document.querySelector("header")).backgroundColor]; })()');
-      assert.ok(contrast(textColor, surface) >= 4.5, 'Appearance text contrast');
-      assert.ok(contrast(focus, header) >= 3, 'Appearance focus contrast');
-    };
-    await checkContrast();
-    await osMode('dark');
-    const dark = await background();
-    assert.notEqual(dark, light);
-    await checkContrast();
-    await choose('light');
-    assert.equal(await background(), light);
-    await choose('dark');
-    await osMode('light');
-    assert.equal(await background(), dark);
-
-    // Blocking Next.js scripts leaves the parser-time initializer as the
-    // only code applying the stored theme on this hard reload.
-    await command('Network.enable');
-    await command('Network.setBlockedURLs', { urls: ['*/_next/static/*.js'] });
-    await reload();
-    await waitFor(async () => await background() === dark, 'saved dark paint before React hydration');
-    await command('Network.setBlockedURLs', { urls: [] });
-    await reload();
-    await text('Alpha idea');
-    assert.equal(await mode(), 'dark');
-
-    await evaluate('localStorage.setItem(' + JSON.stringify(storageKey) + ',"unsupported")');
-    await reload();
-    await text('Alpha idea');
-    assert.equal(await mode(), 'system');
-    assert.equal(await background(), light);
-
-    const { identifier } = await command('Page.addScriptToEvaluateOnNewDocument', {
-      source: 'Object.defineProperty(window,"localStorage",{get(){throw new DOMException("Denied","SecurityError")}})'
-    });
-    await reload();
-    await text('Alpha idea');
-    assert.equal(await mode(), 'system');
-    await choose('dark');
-    assert.equal(await background(), dark);
-    await command('Page.removeScriptToEvaluateOnNewDocument', { identifier });
-    await reload();
-    await text('Alpha idea');
-    await choose('dark');
-  }
-
   await command('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: false });
   await open('/app');
   await text('Alpha idea');
-  await osMode('light');
-  await appearanceChecks();
-  assert.equal(await evaluate('Boolean(' + appearanceShell + '.querySelector(":scope > script"))'), false);
-  const viewport = await evaluate('({ viewport: innerWidth, width: document.documentElement.clientWidth, content: document.documentElement.scrollWidth })');
-  assert.equal(viewport.viewport, 320);
-  assert.equal(await evaluate('Boolean(document.querySelector("header details summary")?.getClientRects().length)'), true);
-  await evaluate('document.querySelector("header details summary").click()');
-  assert.equal(await evaluate('Boolean(document.querySelector("header nav a")?.getClientRects().length)'), true);
-  await evaluate('document.querySelector("header details summary").click()');
-  assert.equal(viewport.content, viewport.width, JSON.stringify(viewport));
-  await command('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-  await waitFor(() => evaluate('[...document.querySelectorAll("nav a[aria-current=page]")].some(link => link.getClientRects().length)'), 'visible desktop workspace navigation');
+  await command('Emulation.setEmulatedMedia', { features: [
+    { name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: 'dark' }
+  ] });
+  const palette = await evaluate('(() => { const s = getComputedStyle(document.querySelector("[data-workspace-shell]")); return [s.color, s.backgroundColor, s.colorScheme]; })()');
+  assert.equal(palette[1], 'rgb(245, 246, 252)');
+  assert.equal(palette[2], 'light');
+  assert.ok(contrast(palette[0], palette[1]) >= 4.5);
+  const font = await command('Runtime.evaluate', {
+    expression: 'document.fonts.load("600 16px Manrope").then(fonts => fonts.length)',
+    awaitPromise: true,
+    returnByValue: true
+  });
+  assert.equal(font.result.value, 1);
+  for (const width of [360, 390, 768, 1024, 1440]) {
+    await command('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    assert.equal(await evaluate('document.documentElement.scrollWidth === document.documentElement.clientWidth'), true, 'Dashboard at ' + width);
+    await capture('ideas', width);
+  }
+  await click('Use empty founder');
+  await text('Your first idea starts with a conversation.');
+  for (const width of [390, 1440]) {
+    await command('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    assert.equal(await evaluate('document.documentElement.scrollWidth === document.documentElement.clientWidth'), true, 'Empty dashboard at ' + width);
+    await capture('ideas-empty', width);
+  }
+  await click('Use founder A');
+  await text('Alpha idea');
   await command('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: false });
-  assert.equal(await evaluate('Boolean(document.querySelector("nav[aria-label=Workspace]") && document.querySelector("label[for=idea-title]"))'), true);
+  await command('Emulation.setFocusEmulationEnabled', { enabled: true });
+  assert.equal(await evaluate('document.documentElement.scrollWidth === document.documentElement.clientWidth'), true);
+  assert.equal(await evaluate('Boolean(document.querySelector("#idea-title, #idea-navigation"))'), false);
+  await click('New idea');
+  await waitFor(() => evaluate('Boolean(document.querySelector("dialog[open] #idea-title"))'), 'create dialog');
+  await evaluate("document.querySelector('dialog[open] button').click()");
+  await waitFor(() => evaluate('!document.querySelector("dialog[open]")'), 'dismissed dialog');
   await command('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
   await command('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
   assert.equal(await evaluate('document.activeElement.matches(":focus-visible")'), true);
   await click('Next page');
   await text('Archived idea');
-  await click('Archived idea');
+  await click('Open workspace');
   await locationIs('/app/ideas/archived/think');
   await text('Archived (read only)');
-  assert.equal(await mode(), 'dark');
   assert.equal(await evaluate('Boolean(document.getElementById("conversation-title"))'), false);
   await traverse(-1);
   await locationIs('/app');
@@ -433,21 +382,47 @@ export default function Page() {
   await locationIs('/app/ideas/archived/think');
   await text('Archived (read only)');
   await open('/app/ideas/a/think');
+  await waitFor(() => evaluate("Boolean(document.querySelector('button[aria-label=\"Workspace menu\"]'))"), 'workspace menu');
+  await evaluate("document.querySelector('button[aria-label=\"Workspace menu\"]').click()");
   await text('Saved conversation');
   assert.equal(await evaluate('Boolean(document.getElementById("conversation-title"))'), false);
   await open('/app/ideas/a/conversations/saved');
   await text('Saved conversation');
-  assert.equal(await mode(), 'dark');
-  await text('Message history');
+  assert.equal(await evaluate("Boolean(document.querySelector('section[aria-label=\"Saved messages\"] h2'))"), true);
   await waitFor(() => evaluate('Boolean(document.querySelector("#save-message"))'), 'save-only composer');
+  for (const width of [360, 390, 768, 1024, 1440]) {
+    await command('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    await capture('think-empty', width);
+    for (const [destination, heading] of [['Research', 'Where do early interviews lose momentum?'],
+      ['Experiments', 'Scheduling pilot'], ['Learnings', 'Four users selected a time.']]) {
+      if (width <= 768) await page.getByRole('button', { name: 'Workspace menu' }).click();
+      await page.getByRole('button', { name: destination, exact: true }).click();
+      await text(heading);
+      if (destination === 'Research') {
+        const allResearch = page.getByRole('button', { name: 'All research' });
+        if (await allResearch.isVisible()) await allResearch.click();
+        await page.getByRole('button', { name: /Where do early interviews/ }).click();
+      }
+      assert.equal(await evaluate('document.documentElement.scrollWidth === document.documentElement.clientWidth'), true, destination);
+      await capture(destination.toLowerCase(), width);
+    }
+    if (width <= 768) await page.getByRole('button', { name: 'Workspace menu' }).click();
+    await page.getByRole('button', { name: 'Think', exact: true }).click();
+  }
   await fill('save-message', 'Durable synthetic note');
   await click('Save message');
-  await click('Retry original message');
+  await page.getByRole('button', { name: 'Retry original message' }).click();
   await text('Message saved.');
   await text('Durable synthetic note');
   await reload();
   await text('Saved conversation');
   await text('Durable synthetic note');
+  for (const width of [360, 390, 768, 1024, 1440]) {
+    await command('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    assert.equal(await evaluate('document.documentElement.scrollWidth === document.documentElement.clientWidth'), true, 'Think at ' + width);
+    await capture('think', width);
+  }
+  await command('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: false });
   assert.equal(await evaluate('document.querySelectorAll("[data-speaker=founder]").length'), 1);
   await evaluate('sessionStorage.removeItem("synthetic-saved-turn")');
   await open('/app/ideas/archived/conversations/saved');
@@ -455,6 +430,7 @@ export default function Page() {
   assert.equal(await evaluate('document.querySelector("main").innerText.includes("Saved conversation")'), false);
   await open('/app');
   await text('Alpha idea');
+  await click('New idea');
   await fill('idea-title', 'New synthetic idea');
   await click('Create idea');
   await locationIs('/app/ideas/new/think');
@@ -463,6 +439,8 @@ export default function Page() {
   await click('Create conversation');
   await text('Creation could not be confirmed');
   await click('Check conversations');
+  await waitFor(() => evaluate("Boolean(document.querySelector('button[aria-label=\"Workspace menu\"]'))"), 'workspace menu');
+  await evaluate("document.querySelector('button[aria-label=\"Workspace menu\"]').click()");
   await text('Recovered conversation');
   assert.equal(await evaluate('[...document.links].filter(link => link.pathname.endsWith("/new-chat")).length'), 1);
   assert.equal(await evaluate('Boolean(document.getElementById("conversation-title"))'), false);
@@ -479,11 +457,11 @@ export default function Page() {
   await click('Sign out fixture');
   await text('Workspace unavailable');
   assert.equal(await evaluate('document.querySelector("main").innerText.includes("Beta idea")'), false);
-  assert.equal(await mode(), 'dark');
-  assert.deepEqual(await evaluate('Object.entries(localStorage)'), [[storageKey, 'dark']]);
+  assert.deepEqual(await evaluate('Object.entries(localStorage)'), []);
   assert.deepEqual(await evaluate('Object.entries(sessionStorage)'), []);
 
   await click('Use founder A');
+  await text('Alpha idea');
   const recoveryRoute = '/app/ideas/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa/conversations/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
   await open(recoveryRoute);
   await text('No saved messages.');
@@ -556,9 +534,12 @@ export default function Page() {
   await click('Use founder B');
   await text('This workspace item is unavailable.');
   assert.equal(await evaluate('document.querySelector("main").innerText.includes("Synthetic message")'), false);
+  assert.equal(await evaluate('Boolean(document.querySelector("#workspace-think"))'), false);
+  assert.equal(await evaluate('document.querySelector("main").textContent.includes("Synthetic message")'), false);
   assert.equal(await evaluate('sessionStorage.getItem(' + JSON.stringify(key) + ')'), null);
   await open('/idea-edit-fixture');
   await text('Original idea');
+  await waitFor(() => evaluate('Boolean(document.querySelector("main[data-hydrated=true]"))'), 'idea editor hydration');
   const rename = value => evaluate(`(() => {
     const input = document.querySelector('#edit-idea-title');
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(value)});

@@ -123,13 +123,13 @@ export function MemoryWorkspace({ ideaId }: { ideaId: string }) {
     }
   }
 
-  return <>
+  return <div className={styles['memoryLayout']}>
     <MemoryReview ideaId={ideaId} onDecided={() => void load(null)} />
     <section aria-label="Approved memory" className={styles['messages']}>
       <h2>Approved memory</h2>
       <p role="status">{notice}</p>
       <button type="button" disabled={saving} onClick={() => void load(null)}>Refresh approved memory</button>
-      {page?.items.map(item => <article key={item.id}>
+      {page?.items.map(item => <article className={styles['record']} key={item.id}>
         <h3>{item.kind.toLowerCase()}</h3>
         <p>{item.text}</p>
         <Provenance value={item.provenance} ideaId={ideaId} />
@@ -173,5 +173,5 @@ export function MemoryWorkspace({ ideaId }: { ideaId: string }) {
           onClick={() => void loadHistory(history.id, history.page?.page.nextCursor ?? null)}>Next revisions</button>}
       </section>}
     </section>
-  </>;
+  </div>;
 }
