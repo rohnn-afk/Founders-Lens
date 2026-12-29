@@ -27,6 +27,7 @@ function fixture() {
   let account = { localAccountId: 'a' } as ReturnType<SessionSource['getSnapshot']>;
   const founderA = '11111111-1111-4111-8111-111111111111';
   const founderB = '22222222-2222-4222-8222-222222222222';
+  const emptyFounder = '33333333-3333-4333-8333-333333333333';
   const recoveryIdeaId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
   const recoveryChatId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
   const messageId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
@@ -54,7 +55,8 @@ function fixture() {
   let unlock: (() => void) | undefined;
   let blockedRead: Promise<void> | undefined;
   const session: SessionSource = {
-    getSnapshot: () => account && ({ localAccountId: account.localAccountId === 'a' ? founderA : founderB }),
+    getSnapshot: () => account && ({ localAccountId: account.localAccountId === 'a' ? founderA
+      : account.localAccountId === 'b' ? founderB : emptyFounder }),
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     async revalidate() {}
   };
@@ -86,12 +88,14 @@ function fixture() {
     async ideas(cursor) {
       const owner = account?.localAccountId;
       if (blockedRead && owner === 'a') await blockedRead;
-      return { status: 200, data: { items: owner === 'a' ? (cursor ? ideas.slice(3) : ideas.filter(item => item.status === 'ACTIVE')) : [b],
+      return { status: 200, data: { items: owner === 'a' ? (cursor ? ideas.slice(3) : ideas.filter(item => item.status === 'ACTIVE'))
+        : owner === 'b' ? [b] : [],
         page: { nextCursor: owner === 'a' && !cursor ? 'second' : null, hasMore: owner === 'a' && !cursor } } };
     },
     async idea(id) {
       if (id === recoveryIdeaId && account?.localAccountId === 'a') return { status: 200, data: idea(id, 'Recovery idea') };
-      const found = (account?.localAccountId === 'a' ? ideas : [b]).find(value => value.id === id);
+      const owner = account?.localAccountId;
+      const found = (owner === 'a' ? ideas : owner === 'b' ? [b] : []).find(value => value.id === id);
       return found ? { status: 200, data: found } : { status: 404 };
     },
     async conversations(id) {
@@ -175,6 +179,7 @@ export default function TestLayout({ children }: { children: ReactNode }) {
     <aside aria-label="Synthetic test controls">
       <button onClick={() => harness.change('a')}>Use founder A</button>
       <button onClick={() => harness.change('b')}>Use founder B</button>
+      <button onClick={() => harness.change('empty')}>Use empty founder</button>
       <button onClick={() => harness.change(null)}>Sign out fixture</button>
       <button onClick={harness.hold}>Hold founder A reads</button>
       <button onClick={harness.release}>Release held reads</button>
@@ -344,6 +349,15 @@ export default function Page() {
     assert.equal(await evaluate('document.documentElement.scrollWidth === document.documentElement.clientWidth'), true, 'Dashboard at ' + width);
     await capture('ideas', width);
   }
+  await click('Use empty founder');
+  await text('Your first idea starts with a conversation.');
+  for (const width of [390, 1440]) {
+    await command('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    assert.equal(await evaluate('document.documentElement.scrollWidth === document.documentElement.clientWidth'), true, 'Empty dashboard at ' + width);
+    await capture('ideas-empty', width);
+  }
+  await click('Use founder A');
+  await text('Alpha idea');
   await command('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: false });
   await command('Emulation.setFocusEmulationEnabled', { enabled: true });
   assert.equal(await evaluate('document.documentElement.scrollWidth === document.documentElement.clientWidth'), true);
@@ -376,19 +390,23 @@ export default function Page() {
   await text('Saved conversation');
   assert.equal(await evaluate("Boolean(document.querySelector('section[aria-label=\"Saved messages\"] h2'))"), true);
   await waitFor(() => evaluate('Boolean(document.querySelector("#save-message"))'), 'save-only composer');
-  for (const width of [390, 1440]) {
+  for (const width of [360, 390, 768, 1024, 1440]) {
     await command('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
     await capture('think-empty', width);
     for (const [destination, heading] of [['Research', 'Where do early interviews lose momentum?'],
       ['Experiments', 'Scheduling pilot'], ['Learnings', 'Four users selected a time.']]) {
-      if (width === 390) await page.getByRole('button', { name: 'Workspace menu' }).click();
+      if (width <= 768) await page.getByRole('button', { name: 'Workspace menu' }).click();
       await page.getByRole('button', { name: destination, exact: true }).click();
       await text(heading);
-      if (destination === 'Research') await page.getByRole('button', { name: /Where do early interviews/ }).click();
+      if (destination === 'Research') {
+        const allResearch = page.getByRole('button', { name: 'All research' });
+        if (await allResearch.isVisible()) await allResearch.click();
+        await page.getByRole('button', { name: /Where do early interviews/ }).click();
+      }
       assert.equal(await evaluate('document.documentElement.scrollWidth === document.documentElement.clientWidth'), true, destination);
       await capture(destination.toLowerCase(), width);
     }
-    if (width === 390) await page.getByRole('button', { name: 'Workspace menu' }).click();
+    if (width <= 768) await page.getByRole('button', { name: 'Workspace menu' }).click();
     await page.getByRole('button', { name: 'Think', exact: true }).click();
   }
   await fill('save-message', 'Durable synthetic note');
