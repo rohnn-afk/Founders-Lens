@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ResearchEvidence, ResearchJob, ResearchRequest } from './contracts';
 import { useWorkspace } from './workspace-provider';
-import { Icon } from './workspace-ui';
+import { Icon } from '../aurora/icon';
 import styles from './workspace.module.css';
 
 const statusText: Record<ResearchJob['status'], string> = {

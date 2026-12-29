@@ -10,7 +10,7 @@ import type { CreateResult } from './create-controller';
 import { readThink } from './read-controller';
 import { createNotice, readNotice, useWorkspace, useWorkspaceRead } from './workspace-provider';
 import { IdeaWorkspace } from './workspace-shell';
-import { Icon } from './workspace-ui';
+import { Icon } from '../aurora/icon';
 import styles from './workspace.module.css';
 
 export function ThinkView({ ideaId }: { ideaId: string }) {

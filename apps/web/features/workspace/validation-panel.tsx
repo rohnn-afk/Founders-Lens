@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Assumption, EvidenceLink, EvidenceRelationship, Experiment, ExperimentDraft, Learning, LearningDraft, Reply, ResearchEvidence } from './contracts';
 import { useWorkspace } from './workspace-provider';
-import { Icon } from './workspace-ui';
+import { Icon } from '../aurora/icon';
 import styles from './workspace.module.css';
 
 type Intent = { key: string; draft: ExperimentDraft };

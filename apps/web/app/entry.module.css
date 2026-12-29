@@ -1,0 +1,89 @@
+.shell { min-height: 100dvh; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.header, .landing, .auth, .statePage {
+  width: min(100%, 76rem);
+  margin-inline: auto;
+  padding-inline: clamp(1rem, 4vw, 3rem);
+}
+.header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 4.5rem; }
+.brand, .accountLink { display: inline-flex; align-items: center; gap: var(--space-1); min-height: var(--tap-target); text-decoration: none; font-weight: 800; }
+.brand { color: var(--workspace-text); }
+.accountLink { color: var(--workspace-link); padding-inline: var(--space-2); border-radius: var(--radius); }
+.accountLink:hover { background: var(--workspace-subtle); }
+.landing, .auth {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) minmax(0, .93fr);
+  gap: clamp(1.5rem, 5vw, 5rem);
+  padding-block: clamp(2.5rem, 10vw, 8rem);
+}
+.intro h1, .authIntro h1, .statePage h1 {
+  margin: 0;
+  font-size: clamp(2rem, 5.3vw, 4.55rem);
+  line-height: 1.08;
+  letter-spacing: -.055em;
+  text-wrap: balance;
+}
+.intro p, .authIntro p, .statePage p { color: var(--workspace-muted); max-width: 43ch; margin-block: var(--space-3) var(--space-4); }
+.intro p { font-size: clamp(1rem, 2vw, 1.2rem); }
+.workflow {
+  background: radial-gradient(ellipse at top right, var(--workspace-ice), transparent 72%),
+    linear-gradient(135deg, var(--workspace-lavender), var(--workspace-surface));
+  border: 1px solid var(--workspace-divider);
+  border-radius: calc(var(--radius) * 2);
+  padding: clamp(.75rem, 3vw, 2.25rem);
+}
+.workflow ol { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-2); }
+.workflow li {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  min-width: 0;
+  padding: clamp(.75rem, 2vw, 1.25rem);
+  border: 1px solid var(--workspace-divider);
+  border-radius: var(--radius);
+  background: var(--workspace-surface);
+  box-shadow: var(--workspace-shadow);
+}
+.workflow h2 { margin: 0; font-size: clamp(1rem, 2vw, 1.15rem); }
+.workflow p { margin: .25rem 0 0; color: var(--workspace-muted); font-size: .9rem; }
+.stepIcon {
+  display: grid;
+  place-items: center;
+  inline-size: var(--tap-target);
+  block-size: var(--tap-target);
+  flex: none;
+  border-radius: var(--radius);
+  color: var(--workspace-link);
+  background: var(--workspace-subtle);
+}
+.linkStatus { display: contents; }
+.linkStatus :global(.auroraSpinner) { margin: 0; border-color: currentColor; border-block-start-color: transparent; }
+.intro a:has([data-pending='true']) > svg { display: none; }
+.srOnly { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.auth {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 29rem);
+  max-width: 66rem;
+  padding-block: clamp(1.5rem, 6vw, 5rem);
+}
+.authIntro h1, .statePage h1 { font-size: clamp(1.9rem, 4.5vw, 3.35rem); }
+.authIntro p { margin-block-end: 0; }
+.authPanel { min-width: 0; min-block-size: 28rem; display: grid; align-content: center; }
+.authPanel :global(.cl-rootBox), .authPanel :global(.cl-cardBox) { width: 100%; max-width: 100%; }
+.authPanel :global(.cl-card) { max-width: 100%; }
+.authPanel :global(.cl-formFieldInput), .authPanel :global(.cl-formButtonPrimary),
+.authPanel :global(.cl-socialButtonsBlockButton) { min-height: var(--tap-target); }
+.statePage { padding-block: clamp(2rem, 12vw, 7rem); }
+.statePage > :global(.auroraFeedback) { max-width: 34rem; }
+.statePage > * + * { margin-block-start: var(--space-3); }
+@media (min-width: 46rem) and (prefers-reduced-motion: no-preference) {
+  .workflow { animation: revealWorkflow 220ms ease-out both; }
+  @keyframes revealWorkflow {
+    from { opacity: 0; clip-path: inset(0 0 7% 0 round 1.5rem); }
+    to { opacity: 1; clip-path: inset(0 0 0 0 round 1.5rem); }
+  }
+}
+@media (max-width: 46rem) {
+  .landing, .auth { grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+  .landing { padding-block: var(--space-4); }
+  .authPanel { width: min(100%, 29rem); min-block-size: 31rem; }
+}

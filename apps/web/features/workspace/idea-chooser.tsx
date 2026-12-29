@@ -7,7 +7,8 @@ import { useCallback, useState, type FormEvent } from 'react';
 import type { Idea } from './contracts';
 import type { CreateResult } from './create-controller';
 import { createNotice, readNotice, useWorkspace, useWorkspaceRead } from './workspace-provider';
-import { Icon, IdeaCard, WorkspaceDialog } from './workspace-ui';
+import { Icon } from '../aurora/icon';
+import { IdeaCard, WorkspaceDialog } from './workspace-ui';
 import styles from './workspace.module.css';
 
 export function IdeaChooser() {

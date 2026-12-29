@@ -1,12 +1,15 @@
 import Link from 'next/link';
-import styles from './public.module.css';
+import { EntryShell } from './entry-shell';
+import styles from './entry.module.css';
 
 export default function NotFound() {
   return (
-    <main className={styles.hero}>
-      <h1>Page not found</h1>
-      <p>This page may have moved or may be unavailable in this deployment.</p>
-      <Link className={styles.action} href="/">Return home</Link>
-    </main>
+    <EntryShell>
+      <main className={styles.statePage}>
+        <h1>Page not found</h1>
+        <p>This address may have changed or the page may be unavailable.</p>
+        <Link className="auroraAction" href="/">Return home</Link>
+      </main>
+    </EntryShell>
   );
 }

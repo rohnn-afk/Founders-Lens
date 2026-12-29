@@ -9,8 +9,10 @@ import { createIdeaCommandController } from './create-controller';
 import { IdeaEditForm } from './idea-edit-form';
 import { createLocalConversationApi } from './local-conversation-api';
 import { createRecoveryStorage } from './submission-recovery-storage';
+import { Feedback } from '../aurora/feedback';
 import styles from './workspace.module.css';
-import { Icon, IdeaCard, WorkspaceDialog } from './workspace-ui';
+import { Icon } from '../aurora/icon';
+import { IdeaCard, WorkspaceDialog } from './workspace-ui';
 import { WorkspaceShell } from './workspace-shell';
 import { WorkspaceProvider } from './workspace-provider';
 
@@ -216,13 +218,13 @@ function IdeasForSession({ account, getToken }: { account: string; getToken: Ret
     </header>
     {view.kind === 'ready' && origin.startsWith('https://') && <p className={styles['feedback']}>This workspace is read-only.</p>}
       <section aria-label="Owned ideas">
-        {savedEdit && <p role="status">Idea updated.</p>}
-        {view.kind === 'loading' && <p className={styles['feedback']} role="status">Loading ideas…</p>}
+        {savedEdit && <Feedback tone="success">Idea updated.</Feedback>}
+        {view.kind === 'loading' && <Feedback tone="loading">Loading ideas…</Feedback>}
         {view.kind === 'authentication-rejected' && <>
-          <p className={styles['feedback']} role="alert">The workspace could not verify your session.</p>
+          <Feedback tone="error">The workspace could not verify your session.</Feedback>
           <button type="button" onClick={() => load(null)}>Retry</button>
         </>}
-        {view.kind === 'denied' && <p className={styles['feedback']} role="alert">This account cannot access the workspace.</p>}
+        {view.kind === 'denied' && <Feedback tone="error">This account cannot access the workspace.</Feedback>}
         {(view.kind === 'unavailable' || view.kind === 'error') && <><p className={styles['feedback']} role="alert">
           {view.kind === 'unavailable'
             ? origin.startsWith('http://') ? 'The local workspace API is unavailable. Check the runtime and its signed window.' : 'Workspace data is unavailable.'
@@ -253,7 +255,7 @@ function IdeasForSession({ account, getToken }: { account: string; getToken: Ret
           <textarea id="idea-summary" value={summary} onChange={event => setSummary(event.target.value)} />
           <button className={styles['primary']} type="submit">Save idea</button>
         </fieldset>
-        {creation === 'pending' && <p role="status">Saving idea…</p>}
+        {creation === 'pending' && <Feedback tone="loading">Saving idea…</Feedback>}
         {retryPending && <><p role="status">The save could not be confirmed.</p>
           <button type="button" onClick={() => void create(true)}>Retry original idea</button></>}
         {creation === 'rejected' && <p role="alert">Enter a nonblank title up to 200 characters and a summary up to 5,000 characters.</p>}

@@ -15,7 +15,8 @@ import { ResearchPanel } from './research-panel';
 import { ValidationPanel } from './validation-panel';
 import { Transcript } from './transcript';
 import { IdeaWorkspace } from './workspace-shell';
-import { Icon } from './workspace-ui';
+import { Icon } from '../aurora/icon';
+import { Feedback } from '../aurora/feedback';
 import styles from './workspace.module.css';
 
 type WorkspaceArea = 'think' | 'idea' | 'learning';
@@ -205,7 +206,7 @@ function SavedTranscript({ api, conversationId, archived, visible }: { api: Save
   const [draft, setDraft] = useState(() => api.pending(conversationId) ?? '');
   const [saving, setSaving] = useState(false);
   const inFlight = useRef(false);
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState<{ tone: 'success' | 'error'; message: string }>();
   const [revision, refresh] = useState(0);
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
   const writerLifetime = useRef<AbortController | null>(null);
@@ -231,12 +232,12 @@ function SavedTranscript({ api, conversationId, archived, visible }: { api: Save
     const lifetime = writerLifetime.current;
     if (!lifetime || lifetime.signal.aborted || inFlight.current || archived || history.kind !== 'ready') return;
     if (!retry && (!draft.trim() || Array.from(draft).length > 10_000)) {
-      setNotice('Enter a message up to 10,000 characters.');
+      setNotice({ tone: 'error', message: 'Enter a message up to 10,000 characters.' });
       return;
     }
     inFlight.current = true;
     setSaving(true);
-    setNotice('');
+    setNotice(undefined);
     const signal = AbortSignal.any([scope.signal, lifetime.signal]);
     const reply = await api.save(conversationId, retry ? undefined : draft, signal).finally(() => { inFlight.current = false; });
     if (signal.aborted || !reads.isCurrent(scope)) return;
@@ -247,10 +248,13 @@ function SavedTranscript({ api, conversationId, archived, visible }: { api: Save
     }
     if (reply.status === 201) {
       setDraft('');
-      setNotice('Message saved.');
+      setNotice({ tone: 'success', message: 'Message saved.' });
       refresh(value => value + 1);
-    } else if (reply.status === 409) setNotice('This save conflicts with an earlier request. Refresh the transcript before sending again.');
-    else if (!api.pending(conversationId)) setNotice('The message could not be saved. Check the message and try again.');
+    } else if (reply.status === 409) {
+      setNotice({ tone: 'error', message: 'This save conflicts with an earlier request. Refresh the transcript before sending again.' });
+    } else if (!api.pending(conversationId)) {
+      setNotice({ tone: 'error', message: 'The message could not be saved. Check the message and try again.' });
+    }
   }
 
   return <section aria-label="Saved messages" className={styles['messages']}>
@@ -268,8 +272,9 @@ function SavedTranscript({ api, conversationId, archived, visible }: { api: Save
         {pending ? <button type="button" disabled={saving || history.kind !== 'ready'} onClick={() => void save(true)}>Retry original message</button>
           : <button className={styles['primary']} type="submit" disabled={saving || history.kind !== 'ready' || !draft.trim()}>{saving ? 'Saving...' : 'Save message'}</button>}
     </form>}
-    {saving ? <p role="status">Saving message…</p> : pending && history.kind === 'ready' && <p role="status">Save could not be confirmed.</p>}
-    {notice && <p role="status">{notice}</p>}
+    {saving ? <Feedback tone="loading">Saving message…</Feedback>
+      : pending && history.kind === 'ready' && <Feedback>Save could not be confirmed.</Feedback>}
+    {notice && <Feedback tone={notice.tone}>{notice.message}</Feedback>}
   </section>;
 }
 

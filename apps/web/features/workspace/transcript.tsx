@@ -1,9 +1,9 @@
-﻿'use client';
+'use client';
 
 import { useLayoutEffect, useRef, useState } from 'react';
 import { AssistantText } from './assistant-text';
 import type { Message, Page } from './contracts';
-import { Icon } from './workspace-ui';
+import { Icon } from '../aurora/icon';
 import styles from './workspace.module.css';
 
 const nearEnd = (element: HTMLElement) => element.scrollHeight - element.clientHeight - element.scrollTop <= 48;
@@ -61,7 +61,7 @@ export function Transcript({ conversationId, page, pageIndex, archived, visible 
       {page && (page.items.length ? <ol className={styles['transcript']}>
         {page.items.map(item => <li key={item.id} className={styles['turn']} data-speaker={item.role === 'USER' ? 'founder' : 'assistant'}>
           <div className={styles['speaker']}><span className={styles['speakerIcon']}>{item.role === 'USER' ? <Icon name="user" /> :
-            <span className={styles['brandMark']} aria-hidden="true" />}</span>{item.role === 'USER' ? 'You' : "Founder's Lens"}</div>
+            <span className="auroraMark" aria-hidden="true" />}</span>{item.role === 'USER' ? 'You' : "Founder's Lens"}</div>
           {item.role === 'USER' ? <p className={styles['founderText']}>{item.content}</p> :
             <div className={styles['assistantText']}>
               <AssistantText content={item.content} />

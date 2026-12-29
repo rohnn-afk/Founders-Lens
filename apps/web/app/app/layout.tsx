@@ -4,6 +4,7 @@ import { notFound, redirect } from 'next/navigation';
 import { connection } from 'next/server';
 import { Suspense, type ReactNode } from 'react';
 import { publicDemo } from '../../app-mode';
+import { EntryState } from '../entry-state';
 import { LocalWorkspace } from '../../features/workspace/workspace-session';
 
 async function SignedInShell({ children }: { children: ReactNode }) {
@@ -12,7 +13,7 @@ async function SignedInShell({ children }: { children: ReactNode }) {
     const { userId, sessionId } = await auth({ treatPendingAsSignedOut: true });
     signedIn = Boolean(userId && sessionId);
   } catch {
-    return <p role="alert">Unable to verify your session. Reload to try again.</p>;
+    return <EntryState title="Workspace unavailable" tone="error" detail="Unable to verify your session. Reload to try again." />;
   }
   if (!signedIn) redirect('/sign-in');
 
@@ -27,13 +28,10 @@ export default async function WorkspaceLayout({ children }: { children: ReactNod
   // Never prerender a workspace response using the build environment.
   await connection();
   if (!process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY || !process.env.CLERK_SECRET_KEY) {
-    return <main>
-      <h1>Workspace unavailable</h1>
-      <p role="alert">Workspace sign-in is unavailable. Reload to try again.</p>
-    </main>;
+    return <EntryState title="Workspace unavailable" tone="error" detail="Workspace sign-in is unavailable. Reload to try again." />;
   }
   return (
-    <Suspense fallback={<p role="status">Checking your session…</p>}>
+    <Suspense fallback={<EntryState title="Opening your workspace" tone="loading" detail="Checking your session…" />}>
       <SignedInShell>{children}</SignedInShell>
     </Suspense>
   );

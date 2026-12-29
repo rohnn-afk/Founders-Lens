@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
-import { Icon } from './workspace-ui';
+import { Icon } from '../aurora/icon';
 import styles from './workspace.module.css';
 
 /** Shared landmarks and navigation for workspace routes. */
@@ -17,7 +17,7 @@ export function WorkspaceShell({ children, accountAction }: { children: ReactNod
     <a className={styles['skip']} href="#workspace-main">Skip to content</a>
     <header className={styles['header']}>
       <Link className={styles['brand']} href="/app" prefetch={false}>
-        <span className={styles['brandMark']} aria-hidden="true" />
+        <span className="auroraMark" aria-hidden="true" />
         Founder&apos;s Lens
       </Link>
       {accountAction && <details className={styles['account']} onKeyDown={event => {
@@ -42,7 +42,11 @@ export function IdeaWorkspace({ title, summary, navigation, children }: {
       <div className={styles['railHeader']}>
         <Link href="/app" prefetch={false}><Icon name="back" /> All ideas</Link>
         <button type="button" className={styles['railToggle']} aria-controls="idea-navigation" aria-expanded={open}
-          aria-label="Workspace menu" onClick={() => setOpen(value => !value)}><Icon name={open ? 'close' : 'menu'} /></button>
+          aria-label="Workspace menu" onClick={() => setOpen(value => !value)}>
+          <span className={styles.toggleIcons} aria-hidden="true">
+            <Icon name="menu" /><Icon name="close" />
+          </span>
+        </button>
       </div>
       <div className={styles['identityCard']}><Icon name="box" /><div><strong>{title}</strong>
         {summary && <p>{summary}</p>}</div></div>
