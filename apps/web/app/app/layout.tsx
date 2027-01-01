@@ -13,7 +13,10 @@ async function SignedInShell({ children }: { children: ReactNode }) {
     const { userId, sessionId } = await auth({ treatPendingAsSignedOut: true });
     signedIn = Boolean(userId && sessionId);
   } catch {
-    return <EntryState title="Workspace unavailable" tone="error" detail="Unable to verify your session. Reload to try again." />;
+    const reference = crypto.randomUUID();
+    console.error(JSON.stringify({ event: 'workspace_session_check_failed', reference }));
+    return <EntryState title="Unable to verify your session" tone="error"
+      detail={<>Try opening the workspace again. Support reference <code>{reference}</code></>} />;
   }
   if (!signedIn) redirect('/sign-in');
 
