@@ -1,6 +1,7 @@
 import type { Pool } from 'pg';
+import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
-import { verifyRuntimeTarget } from '../privacy/runtime-target-verification.js';
+import { RuntimeTargetError, verifyRuntimeTarget } from '../privacy/runtime-target-verification.js';
 import { SecurityError } from '../security/errors.js';
 import type { createSuppressionLedger } from '../security/suppression-ledger.js';
 
@@ -21,6 +22,12 @@ export function standingStagingAdmission(env: NodeJS.ProcessEnv, origin: string)
   const accounts = z.array(z.uuid()).min(1).max(16).parse(JSON.parse(env['FL_STAGING_ALLOWED_ACCOUNTS'] ?? 'null'));
   if (new Set(accounts).size !== accounts.length) throw new Error('Duplicate staging account');
 
+  const observe = (primary: Pool, conversations: Pool,
+    authority: Pick<ReturnType<typeof createSuppressionLedger>, 'runtimeSnapshot'>) =>
+    verifyRuntimeTarget([primary, conversations], authority, {
+      primaryTarget: primaryIdentity, authorityIdentity, epoch, namespace, subjectVersions: [1]
+    });
+
   return {
     assertAccount(id: string) {
       if (!accounts.includes(id)) throw new SecurityError('ACCOUNT_UNAVAILABLE');
@@ -28,11 +35,25 @@ export function standingStagingAdmission(env: NodeJS.ProcessEnv, origin: string)
     async verify(primary: Pool, conversations: Pool,
       authority: Pick<ReturnType<typeof createSuppressionLedger>, 'runtimeSnapshot'>) {
       try {
-        await verifyRuntimeTarget([primary, conversations], authority, {
-          primaryTarget: primaryIdentity, authorityIdentity, epoch, namespace, subjectVersions: [1]
-        });
+        await observe(primary, conversations, authority);
       } catch {
         throw new SecurityError('DEPENDENCY_UNAVAILABLE');
+      }
+    },
+    async verifyStartup(...connections: Parameters<typeof observe>) {
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        try {
+          await observe(...connections);
+          return;
+        } catch (error) {
+          if (!(error instanceof RuntimeTargetError)) throw error;
+          const retry = attempt === 1 && error.outcome === 'transient_connection';
+          console.error(JSON.stringify({
+            event: 'staging_workspace_startup_check_failed', check: error.check, outcome: error.outcome, attempt, retry
+          }));
+          if (!retry) throw error;
+          await delay(1000);
+        }
       }
     }
   };
