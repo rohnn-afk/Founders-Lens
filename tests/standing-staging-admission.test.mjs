@@ -14,6 +14,23 @@ const pool = (identity = '7711730470614474440:24576') => ({ query: async () => (
 const snapshot = { authorityIdentity: '7711490023970028889:16397', epoch: env.FL_AUTHORITY_EPOCH,
   namespace: env.FL_AUTHORITY_NAMESPACE, subjectVersions: [1] };
 
+test('startup retries a transient connection failure once without bypassing authority checks', async t => {
+  const admission = standingStagingAdmission(env, origin);
+  const log = t.mock.method(console, 'error', () => {});
+  const transient = Object.assign(new Error('private database detail'), { code: 'ECONNRESET' });
+  const read = t.mock.fn(async () => snapshot);
+  read.mock.mockImplementationOnce(async () => { throw transient; });
+  await admission.verifyStartup(pool(), pool(), { runtimeSnapshot: read });
+  assert.equal(read.mock.callCount(), 2);
+  assert.deepEqual(JSON.parse(log.mock.calls[0].arguments[0]), {
+    event: 'staging_workspace_startup_check_failed', check: 'authority_snapshot',
+    outcome: 'transient_connection', attempt: 1, retry: true
+  });
+  await assert.rejects(admission.verifyStartup(pool('1:2'), pool(), { runtimeSnapshot: read }),
+    { check: 'primary_identity', outcome: 'identity_mismatch' });
+  assert.equal(read.mock.callCount(), 2);
+});
+
 test('standing admission requires explicit hosted staging settings and an allowlisted account', () => {
   for (const override of [{ FL_DEPLOYMENT: 'production' }, { NODE_ENV: 'development' },
     { FL_DEV_LOCAL_POLICY: '1' }, { FL_STAGING_DECISION_SOURCE: 'authority' }, { FL_STAGING_ALLOWED_ACCOUNTS: '[]' }]) {

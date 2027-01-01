@@ -82,7 +82,7 @@ export async function stagingWorkspace(env: NodeJS.ProcessEnv, settings: ReturnT
       if (closing) throw new Error('Staging workspace is closing');
       await admission.verify(primary, conversations, authority);
     }
-    await ready();
+    await admission.verifyStartup(primary, conversations, authority);
 
     const clerk = createClerkBoundary(config);
     const accounts = new PrismaIdentityRepository(workspaceDb);
