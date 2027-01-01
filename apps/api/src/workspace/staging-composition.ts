@@ -35,7 +35,7 @@ export function stagingReadRoutes(origin: string, authenticate: (request: Reques
   return router;
 }
 
-/** Compose the hosted read surface with standing restricted admission. */
+/** Compose the admitted hosted workspace operations. */
 export async function stagingWorkspace(env: NodeJS.ProcessEnv, settings: ReturnType<typeof stagingConfig>) {
   const { required, origin } = settings;
   const admission = standingStagingAdmission(env, origin);
@@ -65,34 +65,38 @@ export async function stagingWorkspace(env: NodeJS.ProcessEnv, settings: ReturnT
   const primary = pool(settings.workspace);
   const conversations = pool(settings.conversations);
   const authorityPool = pool(settings.authority);
-  const client = (connection: pg.Pool) => new PrismaClient({ adapter: new PrismaPg(connection), log: [], errorFormat: 'minimal' });
-  const workspaceDb = client(primary);
-  const conversationDb = client(conversations);
+  const clients: PrismaClient[] = [];
+  function client(connection: pg.Pool) {
+    const database = new PrismaClient({ adapter: new PrismaPg(connection), log: [], errorFormat: 'minimal' });
+    clients.push(database);
+    return database;
+  }
   const writePools = settings.writes && {
     create: pool(settings.writes.ideaCreate), edit: pool(settings.writes.ideaEdit),
     conversation: pool(settings.writes.conversation)
   };
   const writeConnections = writePools ? Object.values(writePools) : [];
-  const writeClients = writePools && {
-    create: client(writePools.create), edit: client(writePools.edit), conversation: client(writePools.conversation)
-  };
   let closing: Promise<void> | undefined;
   function close() {
     closing ??= (async () => {
-      const clients = await Promise.allSettled([workspaceDb, conversationDb, ...Object.values(writeClients ?? {})]
-        .map(database => database.$disconnect()));
+      const disconnected = await Promise.allSettled(clients.map(database => database.$disconnect()));
       const pools = await Promise.allSettled([primary, conversations, authorityPool, ...writeConnections].map(connection => connection.end()));
-      if ([...clients, ...pools].some(result => result.status === 'rejected')) throw new Error('Staging shutdown incomplete');
+      if ([...disconnected, ...pools].some(result => result.status === 'rejected')) throw new Error('Staging shutdown incomplete');
     })();
     return closing;
   }
 
   try {
+    const workspaceDb = client(primary);
+    const conversationDb = client(conversations);
+    const writeClients = writePools && {
+      create: client(writePools.create), edit: client(writePools.edit), conversation: client(writePools.conversation)
+    };
     const authority = createSuppressionLedger(authorityPool, { epoch: required('FL_AUTHORITY_EPOCH'),
       challengeNamespace: required('FL_AUTHORITY_NAMESPACE'), subjectVersions: [1], integrityKey: key('FL_AUTHORITY_INTEGRITY_KEY') });
     async function ready() {
       if (closing) throw new Error('Staging workspace is closing');
-      await admission.verify(primary, conversations, authority, writeConnections);
+      await admission.verify(primary, conversations, authority);
     }
     await admission.verifyStartup(primary, conversations, authority, writeConnections);
 
@@ -109,24 +113,29 @@ export async function stagingWorkspace(env: NodeJS.ProcessEnv, settings: ReturnT
       return principal;
     }
     // Bound each command to a fresh observation with the same authority and targets as reads.
-    async function writeWindow() {
-      const deadline = Date.now() + 10_000;
-      await ready();
-      return deadline;
+    function writeWindow(connection: pg.Pool) {
+      return async () => {
+        const deadline = Date.now() + 10_000;
+        if (closing) throw new Error('Staging workspace is closing');
+        await admission.verify(primary, conversations, authority, [connection]);
+        return deadline;
+      };
     }
     const writer = (db: PrismaClient) => new WorkspaceService(new WorkspaceRepository(db), new WorkspaceCursor(cursorKey), authority.authority);
     const create = writeClients && writer(writeClients.create);
     const edit = writeClients && writer(writeClients.edit);
-    const conversationWrites = writeClients && localConversationOperations(writeClients.conversation, authority.authority, cursorKey,
-      { read: ready, create: writeWindow, save: writeWindow });
+    const conversationWindow = writePools && writeWindow(writePools.conversation);
+    const conversationWrites = writeClients && conversationWindow && localConversationOperations(writeClients.conversation,
+      authority.authority, cursorKey, { read: ready, create: conversationWindow, save: conversationWindow });
+    const writes: Parameters<typeof stagingReadRoutes>[4] = writePools && create && edit && conversationWrites?.create && conversationWrites.save ? {
+      createIdea: (principal, key, body) => create.createIdea(principal, key, body, writeWindow(writePools.create)),
+      patchIdea: (principal, id, match, body) =>
+        edit.patchIdea(principal, id, match, body, writeWindow(writePools.edit)),
+      create: conversationWrites.create, save: conversationWrites.save
+    } : undefined;
     const router = stagingReadRoutes(origin, authenticate, {
       ideas: (principal, query) => workspace.ideas(principal, query, ready)
-    }, localConversationOperations(conversationDb, authority.authority, cursorKey, { read: ready }),
-    create && edit && conversationWrites?.create && conversationWrites.save ? {
-      createIdea: (principal, key, body) => create.createIdea(principal, key, body, writeWindow),
-      patchIdea: (principal, id, match, body) => edit.patchIdea(principal, id, match, body, writeWindow),
-      create: conversationWrites.create, save: conversationWrites.save
-    } : undefined);
+    }, localConversationOperations(conversationDb, authority.authority, cursorKey, { read: ready }), writes);
     return { router, ready, close };
   } catch (error) {
     await close().catch(() => console.error('Staging shutdown incomplete.'));

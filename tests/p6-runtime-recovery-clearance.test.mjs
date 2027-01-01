@@ -4,13 +4,14 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHmac, generateKeyPairSync, randomBytes, randomUUID, sign } from 'node:crypto';
 import { once } from 'node:events';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import test from 'node:test';
 import { Pool } from 'pg';
 import { createApp } from '../apps/api/dist/app.js';
 import { createRuntimeRecoveryClearance } from '../apps/api/dist/privacy/runtime-recovery-clearance.js';
+import { verifyRuntimeTarget } from '../apps/api/dist/privacy/runtime-target-verification.js';
 import { createSuppressionLedger } from '../apps/api/dist/security/suppression-ledger.js';
 import { SubjectKeys, subjectLock } from '../apps/api/dist/security/subject-key.js';
 import { PrismaIdentityRepository } from '../apps/api/dist/security/identity-repository.js';
@@ -591,10 +592,13 @@ test('runtime decision is invalidated by live PostgreSQL target and authority ch
     } finally { await prisma.$disconnect(); }
   });
 
-  await t.test('staging grants permit transcript locks but reject content writes', async () => {
+  await t.test('staging grants preserve separate reader and writer permissions', async stagingTest => {
     await primary.query('CREATE DATABASE founders_lens_staging');
     const staging = pool(primaryPort, 'founders_lens_staging', 'postgres', primaryPassword);
-    await staging.query(await readFile('apps/api/prisma/migrations/0001_approved_baseline/migration.sql', 'utf8'));
+    const migrations = 'apps/api/prisma/migrations';
+    for (const entry of (await readdir(migrations, { withFileTypes: true })).filter(item => item.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
+      await staging.query(await readFile(`${migrations}/${entry.name}/migration.sql`, 'utf8'));
+    }
     await staging.query(await readFile('scripts/database/staging-read-grants.sql', 'utf8'));
     const session = await staging.connect();
     try {
@@ -609,6 +613,88 @@ test('runtime decision is invalidated by live PostgreSQL target and authority ch
     } finally {
       try { await session.query('RESET ROLE'); } finally { session.release(); }
     }
+
+    await stagingTest.test('exact hosted writer grants permit only the founder-write tranche', async () => {
+      const roles = ['fl_p7_idea_create', 'fl_idea_edit', 'fl_staging_conversation_write'];
+      const connections = [];
+      for (const role of roles) {
+        const password = randomBytes(32).toString('hex');
+        const command = role === 'fl_staging_conversation_write' ? 'CREATE' : 'ALTER';
+        await staging.query(`${command} ROLE ${role} LOGIN NOINHERIT PASSWORD '${password}'`);
+        connections.push(pool(primaryPort, 'founders_lens_staging', role, password));
+      }
+      await staging.query(await readFile('scripts/database/staging-founder-write-grants.sql', 'utf8'));
+      const { rows: [{ identity: target }] } = await staging.query(`SELECT system_identifier::text || ':' || d.oid::text AS identity
+        FROM pg_catalog.pg_control_system(), pg_catalog.pg_database d WHERE d.datname=current_database()`);
+      const expected = { ...snapshot, primaryTarget: target };
+      await verifyRuntimeTarget(connections, authority, expected);
+      await assert.rejects(verifyRuntimeTarget(connections, authority, { ...expected, primaryTarget }), { outcome: 'identity_mismatch' });
+      for (const connection of connections) {
+        for (const sql of ['DELETE FROM "Idea" WHERE false', 'CREATE TABLE public.denied_writer_test (id int)',
+          'INSERT INTO "GenerationAttempt" DEFAULT VALUES', 'INSERT INTO "OutboxEvent" DEFAULT VALUES',
+          'SELECT "contextEpoch" FROM "Idea" LIMIT 0', 'SELECT * FROM "UsageLedger" LIMIT 0']) {
+          await assert.rejects(connection.query(sql), { code: '42501' }, `${connection.options.user}: ${sql}`);
+        }
+      }
+      await assert.rejects(connections[2].query('UPDATE "Conversation" SET "proactiveResearch"=true WHERE false'), { code: '42501' });
+      const makePrincipal = async suffix => {
+        const localUserId = randomUUID(), clerkInstanceId = 'ins_fixture', clerkSubject = `user_staging_${suffix}`;
+        const keys = subjectKeys.derive(clerkInstanceId, clerkSubject);
+        await staging.query(`INSERT INTO "UserAccount" (id,"clerkSubject","clerkInstanceId","subjectKey","subjectKeyVersion","updatedAt")
+          VALUES ($1,$2,$3,$4,$5,clock_timestamp())`, [localUserId, clerkSubject, clerkInstanceId, keys[0].digest, keys[0].version]);
+        return { localUserId, clerkInstanceId, clerkSubject, subjectKeys: keys, accountStatus: 'ACTIVE' };
+      };
+      const [owner, foreign] = await Promise.all(['owner', 'foreign'].map(makePrincipal));
+      const clients = connections.map(connection => new PrismaClient({ adapter: new PrismaPg(connection), errorFormat: 'minimal' }));
+      const [create, edit] = clients.slice(0, 2).map(client =>
+        new WorkspaceService(new WorkspaceRepository(client), new WorkspaceCursor(randomBytes(32)), authority.authority));
+      const check = connection => async () => {
+        await verifyRuntimeTarget([connection], authority, expected);
+        return Date.now() + 10_000;
+      };
+      const [verifyCreate, verifyEdit, verifyConversation] = connections.map(check);
+      const key = randomBytes(32);
+      const permissions = { read: verifyConversation, create: verifyConversation, save: verifyConversation };
+      const operations = localConversationOperations(clients[2], authority.authority, key, permissions);
+      const missing = { code: 'RESOURCE_NOT_FOUND' };
+      try {
+        const ideaBody = { title: 'Hosted grant proof' };
+        let checks = 0;
+        const loseAcknowledgement = verify => async () => {
+          if (++checks === 2) throw new Error('Lost acknowledgement after commit');
+          return verify();
+        };
+        await assert.rejects(create.createIdea(owner, 'hosted-idea', ideaBody, loseAcknowledgement(verifyCreate)), /Lost acknowledgement/);
+        const idea = await create.createIdea(owner, 'hosted-idea', ideaBody, verifyCreate);
+        assert.deepEqual(await create.createIdea(owner, 'hosted-idea', ideaBody, verifyCreate), idea);
+        const version = `"v${idea.version}"`;
+        const edited = await edit.patchIdea(owner, idea.id, version, { title: 'Edited hosted idea' }, verifyEdit);
+        assert.equal(edited.version, idea.version + 1);
+        await assert.rejects(edit.patchIdea(owner, idea.id, version, { title: 'Stale' }, verifyEdit), { status: 412 });
+        await assert.rejects(edit.patchIdea(foreign, idea.id, version, { title: 'Foreign' }, verifyEdit), missing);
+        await assert.rejects(operations.create(foreign, idea.id, {}), missing);
+        checks = 0;
+        const interruptedCreate = localConversationOperations(clients[2], authority.authority, key,
+          { ...permissions, create: loseAcknowledgement(verifyConversation) });
+        await assert.rejects(interruptedCreate.create(owner, idea.id, { title: 'Saved conversation' }), /Lost acknowledgement/);
+        const { items: [conversation] } = await operations.conversations(owner, idea.id, {});
+        assert.equal(conversation.title, 'Saved conversation');
+        assert.equal((await operations.conversation(owner, conversation.id)).ideaId, idea.id);
+        const body = { content: 'Saved user message', clientSubmissionId: randomUUID() };
+        const interrupted = clients[2].$extends({ query: { idempotencyRecord: { create() { throw new Error('Receipt fault'); } } } });
+        await assert.rejects(localConversationOperations(interrupted, authority.authority, key, permissions)
+          .save(owner, conversation.id, 'hosted-message', body), /Receipt fault/);
+        assert.deepEqual((await operations.history(owner, conversation.id, {})).items, []);
+        checks = 0;
+        await assert.rejects(localConversationOperations(clients[2], authority.authority, key,
+          { ...permissions, save: loseAcknowledgement(verifyConversation) })
+          .save(owner, conversation.id, 'hosted-message', body), /Lost acknowledgement/);
+        const message = await operations.save(owner, conversation.id, 'hosted-message', body);
+        assert.equal(message.sequence, 1);
+        assert.deepEqual((await operations.history(owner, conversation.id, {})).items, [message]);
+        await assert.rejects(operations.save(foreign, conversation.id, 'hosted-message', body), missing);
+      } finally { await Promise.all(clients.map(client => client.$disconnect())); }
+    });
   });
 
   await primary.query('CREATE DATABASE fresh_restore_target');

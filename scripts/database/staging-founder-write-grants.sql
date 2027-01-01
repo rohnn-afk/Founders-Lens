@@ -1,5 +1,7 @@
-﻿-- Operator-only additive grants for three fresh, restricted LOGIN roles.
+-- Operator-only additive grants for three fresh, restricted LOGIN roles.
 -- Verify the pinned primary identity and recorded migration checksums before running.
+-- pg_control_system() is used solely for the physical target identity check.
+-- Narrow UPDATE grants on lock-only rows allow PostgreSQL row locks.
 BEGIN;
 DO $guard$
 BEGIN

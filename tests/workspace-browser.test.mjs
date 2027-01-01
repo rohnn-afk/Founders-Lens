@@ -54,6 +54,7 @@ function fixture() {
   const conversations = [saved];
   let unlock: (() => void) | undefined;
   let blockedRead: Promise<void> | undefined;
+  let ideasOffline = false;
   const session: SessionSource = {
     getSnapshot: () => account && ({ localAccountId: account.localAccountId === 'a' ? founderA
       : account.localAccountId === 'b' ? founderB : emptyFounder }),
@@ -88,6 +89,7 @@ function fixture() {
     async ideas(cursor) {
       const owner = account?.localAccountId;
       if (blockedRead && owner === 'a') await blockedRead;
+      if (ideasOffline) return { status: 503 };
       return { status: 200, data: { items: owner === 'a' ? (cursor ? ideas.slice(3) : ideas.filter(item => item.status === 'ACTIVE'))
         : owner === 'b' ? [b] : [],
         page: { nextCursor: owner === 'a' && !cursor ? 'second' : null, hasMore: owner === 'a' && !cursor } } };
@@ -170,7 +172,7 @@ function fixture() {
     }
   };
   return { session, api, messageApi, savedMessages, change, hold() { blockedRead = new Promise(resolve => { unlock = resolve; }); },
-    release() { unlock?.(); blockedRead = undefined; } };
+    release() { unlock?.(); blockedRead = undefined; }, setIdeasOffline(value: boolean) { ideasOffline = value; } };
 }
 export default function TestLayout({ children }: { children: ReactNode }) {
   const harness = useMemo(fixture, []);
@@ -183,6 +185,8 @@ export default function TestLayout({ children }: { children: ReactNode }) {
       <button onClick={() => harness.change(null)}>Sign out fixture</button>
       <button onClick={harness.hold}>Hold founder A reads</button>
       <button onClick={harness.release}>Release held reads</button>
+      <button onClick={() => harness.setIdeasOffline(true)}>Disable ideas API</button>
+      <button onClick={() => harness.setIdeasOffline(false)}>Restore ideas API</button>
     </aside>
     <WorkspaceProvider api={harness.api} session={harness.session}
       {...(saving ? { savedMessages: harness.savedMessages, canSaveMessages: true } : { messageApi: harness.messageApi })}
@@ -446,9 +450,23 @@ export default function Page() {
   assert.equal(await evaluate('Boolean(document.getElementById("conversation-title"))'), false);
   await open('/app');
   await text('Alpha idea');
+  await click('Disable ideas API');
+  await evaluate('window.dispatchEvent(new Event("focus"))');
+  await text('The workspace could not be loaded.');
+  for (const width of [390, 1440]) {
+    await command('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    await capture('ideas-unavailable', width);
+  }
+  await click('Restore ideas API');
+  await click('Retry read');
+  await text('Alpha idea');
   await click('Hold founder A reads');
   await evaluate('window.dispatchEvent(new Event("focus"))');
   await text('Loading workspace');
+  for (const width of [390, 1440]) {
+    await command('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    await capture('ideas-loading', width);
+  }
   await click('Use founder B');
   await text('Beta idea');
   assert.equal(await evaluate('document.documentElement.scrollWidth === document.documentElement.clientWidth'), true);
@@ -456,6 +474,10 @@ export default function Page() {
   assert.equal(await evaluate('document.querySelector("main").innerText.includes("Alpha idea")'), false);
   await click('Sign out fixture');
   await text('Workspace unavailable');
+  for (const width of [390, 1440]) {
+    await command('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    await capture('workspace-signed-out', width);
+  }
   assert.equal(await evaluate('document.querySelector("main").innerText.includes("Beta idea")'), false);
   assert.deepEqual(await evaluate('Object.entries(localStorage)'), []);
   assert.deepEqual(await evaluate('Object.entries(sessionStorage)'), []);
