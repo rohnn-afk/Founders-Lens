@@ -103,7 +103,7 @@ export function createLocalConversationApi(getToken: (options?: { skipCache?: bo
       return fetch(endpoint + path, { ...init, headers, signal, credentials: 'omit', redirect: 'error', cache: 'no-store' });
     };
     const response = await send(false);
-    if (retryRead && !origin.startsWith('https://') && response?.status === 401) {
+    if (retryRead && response?.status === 401) {
       await response.body?.cancel().catch(() => {});
       try {
         return await send(true) ?? response;
@@ -200,7 +200,7 @@ export function createLocalConversationApi(getToken: (options?: { skipCache?: bo
       let canCreate = false;
       const reply = await request<Page<Conversation>>(withCursor(ideaPath(id) + '/conversations', cursor), signal,
         v => page(v, item => conversation(item, id)), undefined,
-        headers => { canCreate = !origin.startsWith('https://') && headers.get('X-Workspace-Conversation-Creation') === 'enabled'; });
+        headers => { canCreate = headers.get('X-Workspace-Conversation-Creation') === 'enabled'; });
       return 'data' in reply ? { ...reply, data: { ...reply.data, canCreate } } : reply;
     },
     async conversation(id, signal) {
@@ -240,7 +240,7 @@ export function createLocalConversationApi(getToken: (options?: { skipCache?: bo
         body: decision.action === 'accept' ? { approvedText: decision.approvedText } : undefined }),
     createConversation: (id, body, signal) => request<Conversation>(ideaPath(id) + '/conversations', signal,
       verify(v => conversation(v, id)), { body }),
-    createIdea: (body, key, signal) => origin.startsWith('https://') ? Promise.resolve({ status: 403 }) :
+    createIdea: (body, key, signal) =>
       request<Idea>('/ideas', signal, verify<Idea>(projectedIdea), { body, key })
   };
   const intents = new Map<string, { body: MessageBody; key: string; sending: boolean }>();
@@ -287,7 +287,7 @@ export function createLocalConversationApi(getToken: (options?: { skipCache?: bo
         encodeURIComponent(submissionId), signal, verify(value => validAcceptance(value) && value.clientSubmissionId === submissionId)),
     generation: {
       async watchTerminal(id, signal) {
-        if (origin.startsWith('https://') || window.location.origin !== origin) return false;
+        if (window.location.origin !== origin) return false;
         const observation = AbortSignal.any([signal, AbortSignal.timeout(65_000)]);
         const response = await authenticatedFetch('/generations/' + encodeURIComponent(id) + '/events', {
           headers: { Accept: 'text/event-stream' }
@@ -312,7 +312,6 @@ export function createLocalConversationApi(getToken: (options?: { skipCache?: bo
   };
   return { api, savedMessages, messageApi,
     async editIdea(id: string, version: number, body: IdeaEdit, signal: AbortSignal): Promise<Reply<Idea>> {
-      if (origin.startsWith('https://')) return { status: 403 };
       return request<Idea>(ideaPath(id), signal, verify(v => projectedIdea(v) && v.id === id && v.version === version + 1),
         { body, version });
     },
@@ -321,8 +320,8 @@ export function createLocalConversationApi(getToken: (options?: { skipCache?: bo
     let canEdit = false;
     let conversations = false;
     const reply = await request<Page<Idea>>(withCursor('/ideas', cursor), signal, value => page(value, projectedIdea), undefined, headers => {
-      canCreate = !origin.startsWith('https://') && headers.get('X-Workspace-Idea-Creation') === 'enabled';
-      canEdit = !origin.startsWith('https://') && headers.get('X-Workspace-Idea-Editing') === 'enabled';
+      canCreate = headers.get('X-Workspace-Idea-Creation') === 'enabled';
+      canEdit = headers.get('X-Workspace-Idea-Editing') === 'enabled';
       conversations = headers.get('X-Workspace-Conversations') === 'enabled';
     });
     return { reply, canCreate, canEdit, conversations };

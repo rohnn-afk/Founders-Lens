@@ -245,6 +245,8 @@
   margin-block-end: var(--space-4);
 }
 .dashboardHeader h1 { margin: 0; }
+.dashboardIntro { margin: .35rem 0 0; color: var(--workspace-muted); }
+.empty > .coverIcon { margin-block-end: var(--space-2); }
 .ideaGrid {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-3);

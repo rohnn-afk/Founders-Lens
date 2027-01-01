@@ -8,6 +8,8 @@ import { localConversationRoutes, workspaceIdeaListRoutes } from '../apps/api/di
 import { WorkspaceError } from '../apps/api/dist/workspace/contracts.js';
 import { SecurityError } from '../apps/api/dist/security/errors.js';
 import { Router } from 'express';
+import { stagingReadRoutes } from '../apps/api/dist/workspace/staging-composition.js';
+import { standingStagingAdmission } from '../apps/api/dist/workspace/standing-staging-admission.js';
 
 const settings = {
   NODE_ENV: 'production', FL_DEPLOYMENT: 'staging', PORT: '8080',
@@ -16,6 +18,67 @@ const settings = {
   FL_CONVERSATIONS_DATABASE_URL: 'postgresql://fl_p8_conversations:fixture@primary-postgres.railway.internal/founders_lens_staging',
   FL_AUTHORITY_DATABASE_URL: 'postgresql://ledger_reader:fixture@privacy-postgres.railway.internal/ledger'
 };
+
+test('standing read verification remains available during writer loss while writes stay fenced', async () => {
+  const origin = 'https://founders-lens-workspace-staging.onrender.com';
+  const epoch = 'a115d5fa-0d57-465f-819d-d7515d798100';
+  const namespace = 'hmac-sha256-v1:1afb0b62b94a4c8783cf887df4d444f5fde9640f5b886459232080c990c19fa5';
+  const admission = standingStagingAdmission({ NODE_ENV: 'production', FL_DEPLOYMENT: 'staging', RENDER: 'true',
+    FL_STAGING_PRIMARY_PROVIDER: 'neon', FL_STAGING_ADMISSION: 'standing-founder-write',
+    FL_AUTHORITY_EPOCH: epoch, FL_AUTHORITY_NAMESPACE: namespace,
+    FL_STAGING_ALLOWED_ACCOUNTS: '["11111111-1111-4111-8111-111111111111"]' }, origin);
+  const primary = { query: async () => ({ rows: [{ identity: '7711730470614474440:24576' }] }) };
+  const writer = { query: async () => { throw new Error('Writer offline'); } };
+  let authorityOnline = true;
+  const authority = { async runtimeSnapshot() {
+    if (!authorityOnline) throw new Error('Authority offline');
+    return { authorityIdentity: '7711490023970028889:16397', epoch, namespace, subjectVersions: [1] };
+  } };
+  const denied = { code: 'DEPENDENCY_UNAVAILABLE' };
+  await assert.rejects(admission.verifyStartup(primary, primary, authority, [writer]), { check: 'primary_identity' });
+  await admission.verify(primary, primary, authority);
+  await assert.rejects(admission.verify(primary, primary, authority, [writer]), denied);
+  await assert.rejects(admission.verify(primary, primary, authority, [{ query: async () => ({ rows: [{ identity: '1:2' }] }) }]), denied);
+  authorityOnline = false;
+  await assert.rejects(admission.verify(primary, primary, authority), denied);
+  await assert.rejects(admission.verify(primary, primary, authority, [primary]), denied);
+});
+
+test('founder writes require all three dedicated credentials on the staging primary', () => {
+  const database = 'primary-postgres.railway.internal/founders_lens_staging';
+  const writes = {
+    FL_STAGING_IDEA_CREATE_DATABASE_URL: 'postgresql://fl_p7_idea_create:fixture@' + database,
+    FL_STAGING_IDEA_EDIT_DATABASE_URL: 'postgresql://fl_idea_edit:fixture@' + database,
+    FL_STAGING_CONVERSATION_WRITE_DATABASE_URL: 'postgresql://fl_staging_conversation_write:fixture@' + database
+  };
+  const enabled = { ...settings, ...writes, FL_STAGING_ADMISSION: 'standing-founder-write' };
+  assert.equal(stagingConfig(settings).writes, undefined);
+  assert.equal(stagingConfig(enabled).writes.conversation.username, 'fl_staging_conversation_write');
+  assert.throws(() => stagingConfig({ ...settings, ...writes }));
+  assert.throws(() => stagingConfig({ ...enabled, FL_STAGING_IDEA_EDIT_DATABASE_URL: undefined }));
+  assert.throws(() => stagingConfig({ ...enabled, FL_STAGING_IDEA_EDIT_DATABASE_URL:
+    writes.FL_STAGING_IDEA_EDIT_DATABASE_URL.replace('primary-postgres', 'other-postgres') }));
+});
+
+test('hosted edit preflight and advertised permission follow the mounted profile', async t => {
+  const origin = 'https://web.example.test';
+  const unavailable = async () => { throw new Error('Unexpected command'); };
+  for (const enabled of [false, true]) {
+    const router = stagingReadRoutes(origin, unavailable, { ideas: unavailable },
+      { idea: unavailable, conversations: unavailable, conversation: unavailable, history: unavailable },
+      enabled ? { createIdea: unavailable, patchIdea: unavailable, create: unavailable, save: unavailable } : undefined);
+    const app = createApp(router);
+    const server = app.listen(0, '127.0.0.1');
+    t.after(() => server.close());
+    await once(server, 'listening');
+    const endpoint = 'http://127.0.0.1:' + server.address().port + '/api/v1';
+    const headers = { Origin: origin, 'Access-Control-Request-Method': 'PATCH',
+      'Access-Control-Request-Headers': 'authorization,content-type,if-match' };
+    assert.equal((await fetch(endpoint + '/ideas/example', { method: 'OPTIONS', headers })).status, enabled ? 204 : 404);
+    assert.equal((await fetch(endpoint + '/ideas/example', { method: 'OPTIONS',
+      headers: { ...headers, Origin: 'https://other.example.test' } })).status, 403);
+  }
+});
 
 test('staging bounds database connection acquisition', () => {
   assert.equal(stagingConfig(settings).connectionTimeoutMillis, 4000);

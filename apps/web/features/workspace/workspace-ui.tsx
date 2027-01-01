@@ -7,6 +7,22 @@ import styles from './workspace.module.css';
 
 import { Icon } from '../aurora/icon';
 
+export function IdeasHeading({ create }: { create?: (() => void) | undefined }) {
+  return <header className={styles.dashboardHeader}>
+    <div><h1>Your ideas</h1><p className={styles.dashboardIntro}>Develop ideas and keep track of what you learn.</p></div>
+    {create && <button type="button" className={styles.primary} onClick={create}><Icon name="plus" /> New idea</button>}
+  </header>;
+}
+
+export function IdeaGrid({ ideas, open, edit }: {
+  ideas: readonly Idea[]; open: boolean; edit?: ((id: string) => void) | undefined;
+}) {
+  return <ul className={styles.list + ' ' + styles.ideaGrid}>
+    {ideas.map(idea => <IdeaCard key={idea.id} idea={idea} open={open}
+      edit={edit && idea.status === 'ACTIVE' ? () => edit(idea.id) : undefined} />)}
+  </ul>;
+}
+
 export function WorkspaceDialog({ title, close, busy, children }: {
   title: string; close(): void; busy?: boolean; children: ReactNode;
 }) {
@@ -27,7 +43,7 @@ export function WorkspaceDialog({ title, close, busy, children }: {
   </dialog>;
 }
 
-export function IdeaCard({ idea, open, edit }: { idea: Idea; open: boolean; edit?: (() => void) | undefined }) {
+function IdeaCard({ idea, open, edit }: { idea: Idea; open: boolean; edit?: (() => void) | undefined }) {
   const available = idea.status === 'ACTIVE' || idea.status === 'ARCHIVED';
   const accent = idea.id.split('').reduce((sum, letter) => sum + letter.charCodeAt(0), 0) % 3;
   return <li data-accent={accent}>

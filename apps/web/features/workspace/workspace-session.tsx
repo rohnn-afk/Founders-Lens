@@ -2,7 +2,7 @@
 
 import { SignOutButton, useAuth } from '@clerk/nextjs';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Idea, SessionSource } from './contracts';
 import { createIdeaCommandController } from './create-controller';
@@ -12,7 +12,7 @@ import { createRecoveryStorage } from './submission-recovery-storage';
 import { Feedback } from '../aurora/feedback';
 import styles from './workspace.module.css';
 import { Icon } from '../aurora/icon';
-import { IdeaCard, WorkspaceDialog } from './workspace-ui';
+import { IdeaGrid, IdeasHeading, WorkspaceDialog } from './workspace-ui';
 import { WorkspaceShell } from './workspace-shell';
 import { WorkspaceProvider } from './workspace-provider';
 
@@ -36,9 +36,9 @@ function SessionExpired() {
 }
 
 /** Remount per verified browser session so a previous session's list cannot reappear. */
-function ReadOnlyIdeas() {
+function OwnedIdeas() {
   const { isLoaded, userId, sessionId, getToken } = useAuth();
-  if (!isLoaded) return <p role="status">Checking your session…</p>;
+  if (!isLoaded) return <Feedback tone="loading">Checking your session…</Feedback>;
   if (!userId || !sessionId) {
     return <SessionExpired />;
   }
@@ -50,11 +50,11 @@ export function LocalWorkspace({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { isLoaded, userId, sessionId, getToken } = useAuth();
   if (pathname === '/app') return <WorkspaceShell accountAction={isLoaded && sessionId ? <WorkspaceSignOut /> : undefined}>
-    <ReadOnlyIdeas />
+    <OwnedIdeas />
   </WorkspaceShell>;
   if (!isLoaded || !userId || !sessionId) return <WorkspaceShell>
     <h1>Workspace</h1>
-    {isLoaded ? <SessionExpired /> : <p role="status">Checking your session...</p>}
+    {isLoaded ? <SessionExpired /> : <Feedback tone="loading">Checking your session…</Feedback>}
   </WorkspaceShell>;
   return <LocalConversationSession key={JSON.stringify([userId, sessionId])} account={userId} sessionId={sessionId} getToken={getToken}>
     {children}
@@ -67,9 +67,8 @@ function LocalConversationSession({ account, sessionId, getToken, children }: {
   const tokenSource = useRef(getToken);
   useEffect(() => { tokenSource.current = getToken; }, [getToken]);
   const adapters = useMemo(() => createLocalConversationApi(options => tokenSource.current(options)), []);
-  const readOnly = origin.startsWith('https://');
   const pathname = usePathname();
-  const conversationId = readOnly ? undefined : /\/conversations\/([a-f0-9-]+)$/.exec(pathname)?.[1];
+  const conversationId = /\/conversations\/([a-f0-9-]+)$/.exec(pathname)?.[1];
   const [capability, setCapability] = useState<{ id: string; permissions: { generation: boolean; save: boolean } | null }>();
   const [revision, retryCapability] = useState(0);
   useEffect(() => {
@@ -93,13 +92,14 @@ function LocalConversationSession({ account, sessionId, getToken, children }: {
       </> : <p className={styles['feedback']} role="status">Opening conversation...</p>}
     </WorkspaceShell>;
   }
-  return <WorkspaceProvider readOnly={readOnly} canSaveMessages={!readOnly && resolved?.save === true}
+  return <WorkspaceProvider canSaveMessages={resolved?.save === true}
     accountAction={<WorkspaceSignOut />} session={session} api={adapters.api} savedMessages={adapters.savedMessages} recoverySessionId={sessionId}
     {...(conversationId && resolved?.generation &&
       { messageApi: adapters.messageApi, recoveryTtl: 300_000 })}>{children}</WorkspaceProvider>;
 }
 
 function IdeasForSession({ account, getToken }: { account: string; getToken: ReturnType<typeof useAuth>['getToken'] }) {
+  const router = useRouter();
   const [view, setView] = useState<View>({ kind: 'loading' });
   const [request, setRequest] = useState<{ cursor: string | null }>({ cursor: null });
   const previousPage = useRef<Idea[]>([]);
@@ -186,7 +186,7 @@ function IdeasForSession({ account, getToken }: { account: string; getToken: Ret
   }
   async function create(retry = false) {
     const signal = writeLifetime.current?.signal;
-    if (!signal || signal.aborted || creation === 'pending') return;
+    if (!signal || signal.aborted || !canCreate || creation === 'pending') return;
     if (!retry && (!title.trim() || Array.from(title).length > 200 || Array.from(summary).length > 5000)) {
       setCreation('rejected');
       return;
@@ -199,7 +199,12 @@ function IdeasForSession({ account, getToken }: { account: string; getToken: Ret
       setTitle('');
       setSummary('');
       setCreation('idle');
-      load(null);
+      if (view.kind === 'ready' && view.conversations) {
+        router.push('/app/ideas/' + encodeURIComponent(result.data.id) + '/think');
+      } else {
+        setCreating(false);
+        load(null);
+      }
     } else if (result.kind === 'signed-out' || result.kind === 'blocked') {
       activeRead.current?.abort();
       setCanCreate(false);
@@ -211,18 +216,13 @@ function IdeasForSession({ account, getToken }: { account: string; getToken: Ret
   }
   const retryPending = commands.ideaUncertain();
   return <>
-    <header className={styles['dashboardHeader']}>
-      <h1>Your ideas</h1>
-      {view.kind === 'ready' && canCreate && <button type="button" className={styles['primary']}
-        onClick={() => setCreating(true)}><Icon name="plus" /> New idea</button>}
-    </header>
-    {view.kind === 'ready' && origin.startsWith('https://') && <p className={styles['feedback']}>This workspace is read-only.</p>}
+    <IdeasHeading create={view.kind === 'ready' && canCreate ? () => setCreating(true) : undefined} />
       <section aria-label="Owned ideas">
         {savedEdit && <Feedback tone="success">Idea updated.</Feedback>}
         {view.kind === 'loading' && <Feedback tone="loading">Loading ideas…</Feedback>}
         {view.kind === 'authentication-rejected' && <>
           <Feedback tone="error">The workspace could not verify your session.</Feedback>
-          <button type="button" onClick={() => load(null)}>Retry</button>
+          <Link href="/sign-in" prefetch={false}>Sign in again</Link>
         </>}
         {view.kind === 'denied' && <Feedback tone="error">This account cannot access the workspace.</Feedback>}
         {(view.kind === 'unavailable' || view.kind === 'error') && <><p className={styles['feedback']} role="alert">
@@ -232,11 +232,13 @@ function IdeasForSession({ account, getToken }: { account: string; getToken: Ret
         </p>
           <button type="button" onClick={() => load(null)}>Retry</button></>}
         {creation === 'blocked' && <p role="alert">You do not currently have access to save ideas.</p>}
-        {view.kind === 'ready' && (view.ideas.length === 0 ? <p className={styles['feedback']} role="status">You don’t have any ideas yet.{canCreate && ' Save an idea to start a conversation.'}</p> :
-          <ul className={styles['list'] + ' ' + styles['ideaGrid']}>{view.ideas.map(idea =>
-            <IdeaCard key={idea.id} idea={idea} open={view.conversations}
-              edit={canEdit && idea.status === 'ACTIVE' ? () => { setSavedEdit(false); setEditingId(idea.id); } : undefined} />
-          )}</ul>)}
+        {view.kind === 'ready' && (view.ideas.length === 0 ? <section className={styles.empty} aria-labelledby="first-idea">
+          <span className={styles.coverIcon}><Icon name="box" /></span>
+          <h2 id="first-idea">{canCreate ? 'Start with a question or opportunity' : 'No saved ideas yet'}</h2>
+          <p>{canCreate ? 'Give it a name and explore it in Think.' : 'Idea creation is unavailable for this workspace.'}</p>
+        </section> :
+          <IdeaGrid ideas={view.ideas} open={view.conversations}
+            edit={canEdit ? id => { setSavedEdit(false); setEditingId(id); } : undefined} />)}
         {view.kind === 'ready' && canEdit && view.ideas.filter(idea => idea.id === editingId).map(idea =>
           <WorkspaceDialog key={idea.id} title="Edit idea details" close={() => setEditingId(null)}>
             <IdeaEditForm idea={idea} edit={transport.editIdea} denied={editDenied} reload={() => load(null)}
