@@ -8,7 +8,7 @@ export const localWorkspaceOrigin = 'http://127.0.0.1:3000';
 export function workspaceCors(allowCreate: boolean, conversations?: { create: boolean; save: boolean; consent?: boolean },
   generationConversation?: string | true, origin = localWorkspaceOrigin, allowEdit = false, allowMemoryReview = false,
   allowResearch = false, allowValidation = false): RequestHandler {
-  const editEnabled = allowEdit && origin === localWorkspaceOrigin;
+  const editEnabled = allowEdit;
   return (request, response, next) => {
     const path = request.path;
     const allowSubmission = Boolean(generationConversation);

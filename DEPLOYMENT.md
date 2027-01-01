@@ -37,7 +37,13 @@ Synthetic staging reports HIGH findings and blocks applicable CRITICAL findings,
 
 ## Hosted idea write readiness
 
-The accepted staging release is read-only. Local idea creation and editing are available for development. Hosted writes require separate owner approval and an account-scoped implementation and acceptance review. The release switches authorize image promotion and deployment. Workspace capabilities are governed by the [runtime and admission contract](Docs/lld/09-implementation-strategy/runtime-alignment.md).
+The accepted staging release uses `standing-read-only`. The hosted product-readiness candidate adds `standing-founder-write` for the approved synthetic account cohort. This profile admits idea creation, versioned detail edits, conversation creation and save-only messages. It uses the existing standing verifier on every request and the existing operation services. The candidate requires separate owner approval and hosted acceptance before the writable profile is used.
+
+1. Record the live API and web image references and a compatible confidential configuration backup. Verify the pinned primary and independent authority identities, migration records and checksums, TLS, ledger coverage, and the exact Clerk issuer, audience and approved account list.
+2. Provision three fresh restricted runtime logins with no role memberships or inherited application grants. Apply [the candidate writer grants](scripts/database/staging-founder-write-grants.sql) as an operator. Verify allowed column operations and denial of DDL, deletion, generation, and access to authority internals from the primary writer roles.
+3. Publish the reviewed staging tip with the deployment gate closed. Set the protected environment's `FL_STAGING_EXPECTED_ADMISSION` to `standing-founder-write` and prepare matching Render API configuration using `FL_STAGING_ADMISSION` and the three runtime-only URLs `FL_STAGING_IDEA_CREATE_DATABASE_URL`, `FL_STAGING_IDEA_EDIT_DATABASE_URL`, and `FL_STAGING_CONVERSATION_WRITE_DATABASE_URL`. Use the same pinned direct Neon primary and `sslmode=verify-full` for all writer URLs. Coordinate staged configuration and image activation through the operator so the current live pair remains available until the candidate is ready.
+4. Run protected preflight and deploy the exact published pair after approval. Verify anonymous and foreign-account denial, capability headers, stale edit rejection, idempotent replay, conversation creation, save-only message persistence and readback after reload. Close the deployment gate after acceptance.
+5. If the cutover fails, withdraw write admission, restore the compatible read-only configuration without writer URLs, restore the previous accepted image pair using the recovery procedure below, and recheck readiness and denied write routes. Preserve committed data and receipts for reconciliation. Return `FL_STAGING_EXPECTED_ADMISSION` to `standing-read-only`.
 
 ## Database changes
 

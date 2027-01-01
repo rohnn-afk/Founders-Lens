@@ -66,10 +66,21 @@ export function stagingConfig(env: NodeJS.ProcessEnv) {
     // Treat both Oregon Neon DNS forms as the same endpoint for separation checks.
     return neon ? host.replace(/^(ep-[a-z0-9-]+)\.c-[0-9]+(?=\.us-west-2\.aws\.neon\.tech$)/, '$1') : host;
   };
+  const writeSettings = ['FL_STAGING_IDEA_CREATE_DATABASE_URL', 'FL_STAGING_IDEA_EDIT_DATABASE_URL',
+    'FL_STAGING_CONVERSATION_WRITE_DATABASE_URL'] as const;
+  const writes = env['FL_STAGING_ADMISSION'] === 'standing-founder-write'
+    ? {
+      ideaCreate: database(writeSettings[0], 'fl_p7_idea_create'),
+      ideaEdit: database(writeSettings[1], 'fl_idea_edit'),
+      conversation: database(writeSettings[2], 'fl_staging_conversation_write')
+    }
+    : undefined;
+  if (writes ? Object.values(writes).some(url => address(url) !== address(workspace))
+    : writeSettings.some(name => name in env)) throw new Error('Invalid staging write profile configuration');
   if (workspace.pathname !== '/founders_lens_staging' || address(workspace) !== address(conversations) ||
     directHost(workspace) === directHost(authority)) {
     throw new Error('Staging databases must use separate primary and authority services');
   }
-  return { port, origin, workspace, conversations, authority, required,
+  return { port, origin, workspace, conversations, authority, writes, required,
     connectionTimeoutMillis: stagingConnectionTimeout(env), bindHost: render ? '0.0.0.0' : '::' };
 }

@@ -45,6 +45,7 @@ jobs:
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
           RENDER_STAGING_API_SERVICE_ID: ${{ vars.RENDER_STAGING_API_SERVICE_ID }}
           RENDER_STAGING_WEB_SERVICE_ID: ${{ vars.RENDER_STAGING_WEB_SERVICE_ID }}
+          FL_STAGING_EXPECTED_ADMISSION: ${{ vars.FL_STAGING_EXPECTED_ADMISSION }}
         run: node scripts/deployment/render-deploy-staging.mjs --preflight-only
 
   validate:
@@ -280,6 +281,7 @@ jobs:
           RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
           RENDER_STAGING_API_SERVICE_ID: ${{ vars.RENDER_STAGING_API_SERVICE_ID }}
           RENDER_STAGING_WEB_SERVICE_ID: ${{ vars.RENDER_STAGING_WEB_SERVICE_ID }}
+          FL_STAGING_EXPECTED_ADMISSION: ${{ vars.FL_STAGING_EXPECTED_ADMISSION }}
         run: |
           node scripts/deployment/verify-staging-publication.mjs check-tip
           node scripts/deployment/render-deploy-staging.mjs release/manifest.json

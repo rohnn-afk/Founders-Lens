@@ -11,6 +11,10 @@ import { readFile } from 'node:fs/promises';
   class DeploymentError extends Error {}
 
   export async function deployStaging(env, release, request = fetch, pause = delay, report = console.log, preflightOnly = false) {
+    const admission = env.FL_STAGING_EXPECTED_ADMISSION || 'standing-read-only';
+    if (!['standing-read-only', 'standing-founder-write'].includes(admission)) {
+      throw new DeploymentError('Unknown approved staging admission profile');
+    }
     const targets = [
     { kind: 'api', id: env.RENDER_STAGING_API_SERVICE_ID, origin: api },
     { kind: 'web', id: env.RENDER_STAGING_WEB_SERVICE_ID, origin: 'https://founders-lens-workspace-staging.onrender.com' }
@@ -96,7 +100,7 @@ import { readFile } from 'node:fs/promises';
     };
     if (kind === 'api') {
       const mode = await call('/env-vars/FL_STAGING_ADMISSION');
-      fields.standingAdmission = mode.value === 'standing-read-only';
+      fields.standingAdmission = mode.value === admission;
     }
     report(JSON.stringify({ event: 'staging_service_preflight', service: kind, fields, live: recovery ?? null,
       metadata: {
@@ -107,7 +111,7 @@ import { readFile } from 'node:fs/promises';
     }));
     const mismatches = Object.keys(fields).filter(field => !fields[field]);
     if (mismatches.length) throw new DeploymentError('Render ' + kind + ' staging policy mismatch: ' + mismatches.join(', ') +
-      (mismatches.includes('standingAdmission') ? ' (standing admission must be standing-read-only)' : ''));
+      (mismatches.includes('standingAdmission') ? ' (standing admission must be ' + admission + ')' : ''));
     return { kind, origin, call, artifact, image, latest, previous: latest?.status === 'live' ? latest.image?.ref : undefined };
   }
 

@@ -8,6 +8,7 @@ import { localConversationRoutes, workspaceIdeaListRoutes } from '../apps/api/di
 import { WorkspaceError } from '../apps/api/dist/workspace/contracts.js';
 import { SecurityError } from '../apps/api/dist/security/errors.js';
 import { Router } from 'express';
+import { stagingReadRoutes } from '../apps/api/dist/workspace/staging-composition.js';
 
 const settings = {
   NODE_ENV: 'production', FL_DEPLOYMENT: 'staging', PORT: '8080',
@@ -16,6 +17,42 @@ const settings = {
   FL_CONVERSATIONS_DATABASE_URL: 'postgresql://fl_p8_conversations:fixture@primary-postgres.railway.internal/founders_lens_staging',
   FL_AUTHORITY_DATABASE_URL: 'postgresql://ledger_reader:fixture@privacy-postgres.railway.internal/ledger'
 };
+
+test('founder writes require all three dedicated credentials on the staging primary', () => {
+  const database = 'primary-postgres.railway.internal/founders_lens_staging';
+  const writes = {
+    FL_STAGING_IDEA_CREATE_DATABASE_URL: 'postgresql://fl_p7_idea_create:fixture@' + database,
+    FL_STAGING_IDEA_EDIT_DATABASE_URL: 'postgresql://fl_idea_edit:fixture@' + database,
+    FL_STAGING_CONVERSATION_WRITE_DATABASE_URL: 'postgresql://fl_staging_conversation_write:fixture@' + database
+  };
+  const enabled = { ...settings, ...writes, FL_STAGING_ADMISSION: 'standing-founder-write' };
+  assert.equal(stagingConfig(settings).writes, undefined);
+  assert.equal(stagingConfig(enabled).writes.conversation.username, 'fl_staging_conversation_write');
+  assert.throws(() => stagingConfig({ ...settings, ...writes }));
+  assert.throws(() => stagingConfig({ ...enabled, FL_STAGING_IDEA_EDIT_DATABASE_URL: undefined }));
+  assert.throws(() => stagingConfig({ ...enabled, FL_STAGING_IDEA_EDIT_DATABASE_URL:
+    writes.FL_STAGING_IDEA_EDIT_DATABASE_URL.replace('primary-postgres', 'other-postgres') }));
+});
+
+test('hosted edit preflight and advertised permission follow the mounted profile', async t => {
+  const origin = 'https://web.example.test';
+  const unavailable = async () => { throw new Error('Unexpected command'); };
+  for (const enabled of [false, true]) {
+    const router = stagingReadRoutes(origin, unavailable, { ideas: unavailable },
+      { idea: unavailable, conversations: unavailable, conversation: unavailable, history: unavailable },
+      enabled ? { createIdea: unavailable, patchIdea: unavailable, create: unavailable, save: unavailable } : undefined);
+    const app = createApp(router);
+    const server = app.listen(0, '127.0.0.1');
+    t.after(() => server.close());
+    await once(server, 'listening');
+    const endpoint = 'http://127.0.0.1:' + server.address().port + '/api/v1';
+    const headers = { Origin: origin, 'Access-Control-Request-Method': 'PATCH',
+      'Access-Control-Request-Headers': 'authorization,content-type,if-match' };
+    assert.equal((await fetch(endpoint + '/ideas/example', { method: 'OPTIONS', headers })).status, enabled ? 204 : 404);
+    assert.equal((await fetch(endpoint + '/ideas/example', { method: 'OPTIONS',
+      headers: { ...headers, Origin: 'https://other.example.test' } })).status, 403);
+  }
+});
 
 test('staging bounds database connection acquisition', () => {
   assert.equal(stagingConfig(settings).connectionTimeoutMillis, 4000);

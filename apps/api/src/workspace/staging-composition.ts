@@ -23,12 +23,15 @@ import { stagingConfig } from './staging-config.js';
 import { standingStagingAdmission } from './standing-staging-admission.js';
 
 export function stagingReadRoutes(origin: string, authenticate: (request: Request) => Promise<Principal>,
-  ideas: Pick<WorkspaceService, 'ideas'>, reads: Pick<LocalConversationOperations, 'idea' | 'conversations' | 'conversation' | 'history'>) {
+  ideas: Pick<WorkspaceService, 'ideas'>, reads: Pick<LocalConversationOperations, 'idea' | 'conversations' | 'conversation' | 'history'>,
+  writes?: Pick<WorkspaceService, 'createIdea' | 'patchIdea'> & Required<Pick<LocalConversationOperations, 'create' | 'save'>>) {
   const router = Router();
-  router.use(workspaceCors(false, { create: false, save: false }, undefined, origin));
-  mountDocumentedRouter(router, workspaceIdeaListRoutes(ideas, authenticate));
+  router.use(workspaceCors(Boolean(writes), { create: Boolean(writes), save: Boolean(writes) }, undefined, origin, Boolean(writes)));
+  mountDocumentedRouter(router, workspaceIdeaListRoutes(ideas, authenticate, writes, writes));
   const { idea, conversations, conversation, history } = reads;
-  mountDocumentedRouter(router, localConversationRoutes({ idea, conversations, conversation, history }, authenticate));
+  mountDocumentedRouter(router, localConversationRoutes({
+    idea, conversations, conversation, history, ...(writes && { create: writes.create, save: writes.save })
+  }, authenticate));
   return router;
 }
 
@@ -65,11 +68,20 @@ export async function stagingWorkspace(env: NodeJS.ProcessEnv, settings: ReturnT
   const client = (connection: pg.Pool) => new PrismaClient({ adapter: new PrismaPg(connection), log: [], errorFormat: 'minimal' });
   const workspaceDb = client(primary);
   const conversationDb = client(conversations);
+  const writePools = settings.writes && {
+    create: pool(settings.writes.ideaCreate), edit: pool(settings.writes.ideaEdit),
+    conversation: pool(settings.writes.conversation)
+  };
+  const writeConnections = writePools ? Object.values(writePools) : [];
+  const writeClients = writePools && {
+    create: client(writePools.create), edit: client(writePools.edit), conversation: client(writePools.conversation)
+  };
   let closing: Promise<void> | undefined;
   function close() {
     closing ??= (async () => {
-      const clients = await Promise.allSettled([workspaceDb.$disconnect(), conversationDb.$disconnect()]);
-      const pools = await Promise.allSettled([primary.end(), conversations.end(), authorityPool.end()]);
+      const clients = await Promise.allSettled([workspaceDb, conversationDb, ...Object.values(writeClients ?? {})]
+        .map(database => database.$disconnect()));
+      const pools = await Promise.allSettled([primary, conversations, authorityPool, ...writeConnections].map(connection => connection.end()));
       if ([...clients, ...pools].some(result => result.status === 'rejected')) throw new Error('Staging shutdown incomplete');
     })();
     return closing;
@@ -80,9 +92,9 @@ export async function stagingWorkspace(env: NodeJS.ProcessEnv, settings: ReturnT
       challengeNamespace: required('FL_AUTHORITY_NAMESPACE'), subjectVersions: [1], integrityKey: key('FL_AUTHORITY_INTEGRITY_KEY') });
     async function ready() {
       if (closing) throw new Error('Staging workspace is closing');
-      await admission.verify(primary, conversations, authority);
+      await admission.verify(primary, conversations, authority, writeConnections);
     }
-    await admission.verifyStartup(primary, conversations, authority);
+    await admission.verifyStartup(primary, conversations, authority, writeConnections);
 
     const clerk = createClerkBoundary(config);
     const accounts = new PrismaIdentityRepository(workspaceDb);
@@ -96,9 +108,25 @@ export async function stagingWorkspace(env: NodeJS.ProcessEnv, settings: ReturnT
       admission.assertAccount(principal.localUserId);
       return principal;
     }
+    // Bound each command to a fresh observation with the same authority and targets as reads.
+    async function writeWindow() {
+      const deadline = Date.now() + 10_000;
+      await ready();
+      return deadline;
+    }
+    const writer = (db: PrismaClient) => new WorkspaceService(new WorkspaceRepository(db), new WorkspaceCursor(cursorKey), authority.authority);
+    const create = writeClients && writer(writeClients.create);
+    const edit = writeClients && writer(writeClients.edit);
+    const conversationWrites = writeClients && localConversationOperations(writeClients.conversation, authority.authority, cursorKey,
+      { read: ready, create: writeWindow, save: writeWindow });
     const router = stagingReadRoutes(origin, authenticate, {
       ideas: (principal, query) => workspace.ideas(principal, query, ready)
-    }, localConversationOperations(conversationDb, authority.authority, cursorKey, { read: ready }));
+    }, localConversationOperations(conversationDb, authority.authority, cursorKey, { read: ready }),
+    create && edit && conversationWrites?.create && conversationWrites.save ? {
+      createIdea: (principal, key, body) => create.createIdea(principal, key, body, writeWindow),
+      patchIdea: (principal, id, match, body) => edit.patchIdea(principal, id, match, body, writeWindow),
+      create: conversationWrites.create, save: conversationWrites.save
+    } : undefined);
     return { router, ready, close };
   } catch (error) {
     await close().catch(() => console.error('Staging shutdown incomplete.'));

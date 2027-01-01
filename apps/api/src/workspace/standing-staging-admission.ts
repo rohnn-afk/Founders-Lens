@@ -14,7 +14,7 @@ const namespace = 'hmac-sha256-v1:1afb0b62b94a4c8783cf887df4d444f5fde9640f5b8864
 export function standingStagingAdmission(env: NodeJS.ProcessEnv, origin: string) {
   if (env['FL_DEPLOYMENT'] !== 'staging' || env['NODE_ENV'] !== 'production' ||
     env['RENDER'] !== 'true' || env['FL_STAGING_PRIMARY_PROVIDER'] !== 'neon' ||
-    env['FL_STAGING_ADMISSION'] !== 'standing-read-only' ||
+    !['standing-read-only', 'standing-founder-write'].includes(env['FL_STAGING_ADMISSION'] ?? '') ||
     origin !== 'https://founders-lens-workspace-staging.onrender.com' ||
     env['FL_AUTHORITY_EPOCH'] !== epoch || env['FL_AUTHORITY_NAMESPACE'] !== namespace ||
     ['FL_STAGING_DECISION_SOURCE', 'FL_STAGING_IDEAS_DECISION', 'FL_STAGING_TRANSCRIPT_DECISION',
@@ -23,8 +23,8 @@ export function standingStagingAdmission(env: NodeJS.ProcessEnv, origin: string)
   if (new Set(accounts).size !== accounts.length) throw new Error('Duplicate staging account');
 
   const observe = (primary: Pool, conversations: Pool,
-    authority: Pick<ReturnType<typeof createSuppressionLedger>, 'runtimeSnapshot'>) =>
-    verifyRuntimeTarget([primary, conversations], authority, {
+    authority: Pick<ReturnType<typeof createSuppressionLedger>, 'runtimeSnapshot'>, writes: readonly Pool[] = []) =>
+    verifyRuntimeTarget([primary, conversations, ...writes], authority, {
       primaryTarget: primaryIdentity, authorityIdentity, epoch, namespace, subjectVersions: [1]
     });
 
@@ -32,10 +32,9 @@ export function standingStagingAdmission(env: NodeJS.ProcessEnv, origin: string)
     assertAccount(id: string) {
       if (!accounts.includes(id)) throw new SecurityError('ACCOUNT_UNAVAILABLE');
     },
-    async verify(primary: Pool, conversations: Pool,
-      authority: Pick<ReturnType<typeof createSuppressionLedger>, 'runtimeSnapshot'>) {
+    async verify(...connections: Parameters<typeof observe>) {
       try {
-        await observe(primary, conversations, authority);
+        await observe(...connections);
       } catch {
         throw new SecurityError('DEPENDENCY_UNAVAILABLE');
       }
