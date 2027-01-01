@@ -207,9 +207,8 @@ test('P7 ideas composition restricts POST and preflights to the enabled local sl
   }
 });
 
-test('shared CORS keeps editing local-only and requires the exact If-Match preflight', async t => {
+test('shared CORS requires admitted editing and the exact If-Match preflight on both transports', async t => {
   for (const origin of ['http://127.0.0.1:3000', 'https://founders-lens-workspace-staging.onrender.com']) {
-    const local = origin === 'http://127.0.0.1:3000';
     const app = express();
     app.use('/api/v1', workspaceCors(false, undefined, undefined, origin, true));
     app.patch('/api/v1/ideas/:ideaId', (_request, response) => response.status(204).end());
@@ -220,16 +219,14 @@ test('shared CORS keeps editing local-only and requires the exact If-Match prefl
     const preflight = headers => fetch(url, { method: 'OPTIONS', headers: { Origin: origin,
       'Access-Control-Request-Method': 'PATCH', 'Access-Control-Request-Headers': headers } });
     const response = await preflight('if-match,authorization,content-type');
-    assert.equal(response.status, local ? 204 : 404);
-    if (local) {
-      assert.equal(response.headers.get('access-control-allow-origin'), origin);
-      assert.match(response.headers.get('access-control-expose-headers'), /ETag/);
-    }
+    assert.equal(response.status, 204);
+    assert.equal(response.headers.get('access-control-allow-origin'), origin);
+    assert.match(response.headers.get('access-control-expose-headers'), /ETag/);
     assert.equal((await preflight('authorization,content-type')).status, 404);
     assert.equal((await preflight('authorization,content-type,if-match,x-extra')).status, 404);
     const request = await fetch(url, { method: 'PATCH', headers: { Origin: origin } });
-    assert.equal(request.status, local ? 204 : 404);
-    assert.equal((await fetch(url, { method: 'PATCH', headers: { Origin: 'http://localhost:3000' } })).status, local ? 403 : 404);
+    assert.equal(request.status, 204);
+    assert.equal((await fetch(url, { method: 'PATCH', headers: { Origin: 'http://localhost:3000' } })).status, 403);
   }
 });
 
