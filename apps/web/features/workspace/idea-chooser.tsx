@@ -7,8 +7,7 @@ import { useCallback, useState, type FormEvent } from 'react';
 import type { Idea } from './contracts';
 import type { CreateResult } from './create-controller';
 import { createNotice, readNotice, useWorkspace, useWorkspaceRead } from './workspace-provider';
-import { Icon } from '../aurora/icon';
-import { IdeaCard, WorkspaceDialog } from './workspace-ui';
+import { IdeaGrid, IdeasHeading, WorkspaceDialog } from './workspace-ui';
 import styles from './workspace.module.css';
 
 export function IdeaChooser() {
@@ -42,10 +41,7 @@ export function IdeaChooser() {
   }
 
   return <>
-    <header className={styles['dashboardHeader']}>
-      <h1>Your ideas</h1>
-      <button className={styles['primary']} onClick={() => setCreating(true)}><Icon name="plus" /> New idea</button>
-    </header>
+    <IdeasHeading create={() => setCreating(true)} />
     {creating && <WorkspaceDialog title="Create an idea" busy={creation === 'pending'} close={() => setCreating(false)}>
       {createNotice(creation)}
       {creation === 'uncertain' || workspace.commands.ideaUncertain()
@@ -59,9 +55,7 @@ export function IdeaChooser() {
     </WorkspaceDialog>}
     {result.kind !== 'ready' ? readNotice(result.kind, retry) : <>
       {result.data.items.length === 0 && <p role="status">{cursor ? 'No ideas on this page.' : 'Your first idea starts with a conversation.'}</p>}
-      {result.data.items.length > 0 && <ul className={styles['list'] + ' ' + styles['ideaGrid']}>
-        {result.data.items.map(idea => <IdeaCard key={idea.id} idea={idea} open />)}
-      </ul>}
+      {result.data.items.length > 0 && <IdeaGrid ideas={result.data.items} open />}
       <nav aria-label="Idea pages" className={styles['actions']}>
         {cursors.length > 1 && <button onClick={() => setCursors(cursors.slice(0, -1))}>Previous page</button>}
         {result.data.page.hasMore && result.data.page.nextCursor && <button onClick={() => setCursors([...cursors, result.data.page.nextCursor])}>Next page</button>}
