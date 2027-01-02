@@ -21,6 +21,9 @@ import { WorkspaceCursor } from '../apps/api/dist/workspace/contracts.js';
 import { WorkspaceRepository } from '../apps/api/dist/workspace/repository.js';
 import { WorkspaceService } from '../apps/api/dist/workspace/service.js';
 import { localConversationOperations } from '../apps/api/dist/workspace/local-conversations.js';
+import { observe } from '../apps/api/scripts/staging-database.mjs';
+import { reviewedMigration } from '../apps/api/scripts/database.mjs';
+import { primaryIdentity } from '../apps/api/src/workspace/staging-targets.ts';
 
 const { PrismaPg } = createRequire(new URL('../apps/api/package.json', import.meta.url))('@prisma/adapter-pg');
 
@@ -601,8 +604,26 @@ test('runtime decision is invalidated by live PostgreSQL target and authority ch
       await staging.query(await readFile(`${migrations}/${entry.name}/migration.sql`, 'utf8'));
     }
     // Raw fixture migrations omit Prisma's administrative tracking table.
-    await staging.query('CREATE TABLE public._prisma_migrations (migration_name text, checksum text)');
+    await staging.query(`CREATE TABLE public._prisma_migrations (migration_name text, checksum text,
+      started_at timestamptz, finished_at timestamptz, rolled_back_at timestamptz)`);
     await staging.query(await readFile('scripts/database/staging-read-grants.sql', 'utf8'));
+    const { steps } = await reviewedMigration();
+    for (const step of steps) await staging.query(`INSERT INTO public._prisma_migrations
+      VALUES ($1,$2,clock_timestamp(),clock_timestamp(),NULL)`, [step.name, step.checksum]);
+    // Only the transport/identity observation is substituted. The ledger,
+    // catalog and privilege queries run against the disposable database.
+    const fixtureObserver = {
+      connection: { stream: { authorized: true } },
+      query: sql => sql.includes('pg_control_system()')
+        ? { rows: [{ database: 'founders_lens_staging', identity: primaryIdentity, role: 'neondb_owner', owner: true }] }
+        : staging.query(sql)
+    };
+    const observed = await observe(fixtureObserver, steps);
+    assert.equal(observed.applied, steps.length);
+    assert.deepEqual(observed.pending, []);
+    await staging.query('ALTER TABLE public."Conversation" ALTER COLUMN "proactiveResearch" SET DEFAULT true');
+    try { await assert.rejects(observe(fixtureObserver, steps), /catalog does not match/); }
+    finally { await staging.query('ALTER TABLE public."Conversation" ALTER COLUMN "proactiveResearch" SET DEFAULT false'); }
     const session = await staging.connect();
     try {
       await session.query('SET ROLE fl_p8_conversations');

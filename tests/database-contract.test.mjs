@@ -2,10 +2,15 @@
 // approved schema and runtime restrictions with opt-in PostgreSQL fixtures.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
-import { connection, databases, localMigrationChecksumMatches, main, migrationPath, reviewedMigration, root, settings, sha256 } from '../apps/api/scripts/database.mjs';
+import { connection, databases, localMigrationChecksumMatches, main, migrationPath, migrationPrefix, prismaDeploy, reviewedMigration, root, settings, sha256 } from '../apps/api/scripts/database.mjs';
+import { assertQuiescent, assertStablePlan, assertStagingTarget, consumeStagingUrl, executionApproval,
+  executeStagingMigration, stagingPrismaUrl, stagingUrl } from '../apps/api/scripts/staging-database.mjs';
+import { primaryIdentity, authorityIdentity } from '../apps/api/src/workspace/staging-targets.ts';
 import { databaseConfig } from '../apps/api/dist/persistence/config.js';
 import { createDatabaseClient } from '../apps/api/dist/persistence/client.js';
 
@@ -83,6 +88,110 @@ test('canonical migration bytes and historical local checksums have separate con
     assert.ok(localMigrationChecksumMatches(step, checksum));
     assert.equal(localMigrationChecksumMatches(steps[0], checksum), false);
   }
+});
+
+test('staging gates reject unverified connections, targets, operators and unsafe plans', () => {
+  const url = 'postgresql://neondb_owner:fixture@ep-fixture.us-west-2.aws.neon.tech/founders_lens_staging?sslmode=verify-full';
+  assert.equal(stagingUrl(url).username, 'neondb_owner');
+  for (const candidate of [undefined, url.replace('verify-full', 'require'), url.replace('ep-fixture', 'ep-fixture-pooler'),
+    url.replace('neondb_owner', 'ledger_reader'), url.replace('founders_lens_staging', 'suppression_proof'), url + '&host=localhost']) {
+    assert.throws(() => stagingUrl(candidate));
+  }
+  const target = { database: 'founders_lens_staging', identity: primaryIdentity, role: 'neondb_owner',
+    owner: true, recovery: false, authority: false };
+  assert.doesNotThrow(() => assertStagingTarget(target, true));
+  for (const changes of [{ identity: authorityIdentity }, { identity: '1:2' }, { authority: true },
+    { role: 'fl_p6_workspace' }, { owner: false }, { recovery: true }]) assert.throws(() => assertStagingTarget({ ...target, ...changes }, true));
+  assert.throws(() => assertStagingTarget(target, false));
+  const recovery = '2027-01-02T12:00:00Z';
+  const now = Date.parse(recovery) + 1000;
+  const values = { approve: 'reviewed', branch: 'staging', 'recovery-point': recovery,
+    confirm: 'operator-approved-staffed-pitr-and-quiescence' };
+  const plan = { approval: 'reviewed', pending: ['pending'], checks: { active_writers: 0, running_or_leased: 0, overflow_rows: 0 } };
+  assert.doesNotThrow(() => executionApproval(values, plan, now));
+  for (const changed of [{ approve: 'different' }, { confirm: undefined }, { branch: undefined },
+    { 'recovery-point': '2027-01-02T10:00:00Z' }]) assert.throws(() => executionApproval({ ...values, ...changed }, plan, now));
+  assert.throws(() => executionApproval(values, { ...plan, checks: { ...plan.checks, active_writers: 1 } }, now));
+});
+
+test('staging plan comparison tolerates observed clients but preserves approval-bound state and writer denial', () => {
+  const state = { identity: primaryIdentity, applied: 5, pending: [{ name: '0006', checksum: hash }],
+    schema: { tables: ['Conversation', 'Idea'] },
+    checks: { consent_rows: 0, active_writers: 0, observed_clients: 0, running_or_leased: 0, overflow_rows: 0 } };
+  assert.doesNotThrow(() => assertStablePlan(state, { ...state,
+    checks: { ...state.checks, observed_clients: 4 } }));
+  for (const changes of [{ identity: authorityIdentity }, { applied: 6 },
+    { pending: [{ name: '0006', checksum: 'changed' }] }, { schema: { tables: ['Conversation', 'Idea', 'Unexpected'] } },
+    { checks: { ...state.checks, consent_rows: 1 } }]) {
+    assert.throws(() => assertStablePlan(state, { ...state, ...changes }));
+  }
+  assert.doesNotThrow(() => assertQuiescent(state));
+  assert.throws(() => assertQuiescent({ ...state, checks: { ...state.checks, active_writers: 1 } }));
+});
+
+test('staging credentials are cleared from the environment before validation', () => {
+  const environment = { FL_STAGING_OPERATOR_DATABASE_URL:
+    'postgresql://neondb_owner:synthetic-secret@ep-fixture.us-west-2.aws.neon.tech/founders_lens_staging?sslmode=verify-full' };
+  const url = consumeStagingUrl(environment);
+  assert.equal(url.username, 'neondb_owner');
+  assert.equal(Object.hasOwn(environment, 'FL_STAGING_OPERATOR_DATABASE_URL'), false);
+  const invalid = { FL_STAGING_OPERATOR_DATABASE_URL: 'synthetic-secret' };
+  assert.throws(() => consumeStagingUrl(invalid), error => !error.message.includes('synthetic-secret'));
+  assert.equal(Object.hasOwn(invalid, 'FL_STAGING_OPERATOR_DATABASE_URL'), false);
+});
+
+test('migration history rejects unexpected, changed, failed and rolled-back records', async () => {
+  const { steps } = await reviewedMigration();
+  const rows = steps.slice(0, 5).map(({ name, checksum }) => ({ migration_name: name, checksum,
+    finished_at: new Date(), rolled_back_at: null }));
+  assert.equal(migrationPrefix(steps, rows), 5);
+  for (const changed of [{ migration_name: 'unexpected' }, { checksum: 'changed' }, { finished_at: null },
+    { rolled_back_at: new Date() }]) assert.throws(() => migrationPrefix(steps, [...rows.slice(0, -1), { ...rows.at(-1), ...changed }]));
+  assert.throws(() => migrationPrefix(steps, [rows[0], ...rows]));
+});
+
+test('locked Prisma execution discards credential output and stops on failure or uncertainty', async () => {
+  const url = 'postgresql://fixture:synthetic-secret@127.0.0.1:55432/fixture';
+  for (const outcome of [0, 1, null, 'spawn-error']) {
+    let starts = 0;
+    const work = prismaDeploy(url, { start: (_binary, args, options) => {
+      starts++;
+      assert.deepEqual(args.slice(1), ['migrate', 'deploy', '--config', 'prisma.config.mjs']);
+      assert.equal(options.env.MIGRATION_DATABASE_URL, url);
+      assert.equal(options.stdio, 'ignore');
+      const child = new EventEmitter();
+      queueMicrotask(() => outcome === 'spawn-error' ? child.emit('error', new Error(url)) : child.emit('close', outcome));
+      return child;
+    } });
+    if (outcome === 0) await work;
+    else await assert.rejects(work, error => /did not confirm success/.test(error.message) && !error.message.includes('synthetic-secret'));
+    assert.equal(starts, 1);
+  }
+});
+
+test('local Prisma deadline terminates the direct child while hosted Prisma uses server-side bounds', async () => {
+  const localUrl = 'postgresql://fixture:synthetic-secret@127.0.0.1:55432/fixture';
+  await assert.rejects(prismaDeploy(localUrl, { start: (_binary, _args, options) => {
+    assert.equal(options.timeout, 120_000);
+    assert.equal(options.killSignal, 'SIGKILL');
+    // Exercise Node's actual timeout/signal behavior without waiting two minutes.
+    return spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { ...options, timeout: 250 });
+  } }), /did not confirm success \(terminated\)/);
+
+  const input = stagingUrl('postgresql://neondb_owner:fixture@ep-fixture.us-west-2.aws.neon.tech/founders_lens_staging?sslmode=verify-full');
+  await prismaDeploy(stagingPrismaUrl(input), { hosted: true, start: (_binary, _args, options) => {
+    assert.equal(options.timeout, undefined);
+    assert.equal(options.killSignal, undefined);
+    const url = new URL(options.env.MIGRATION_DATABASE_URL);
+    assert.equal(url.hostname, input.hostname);
+    assert.equal(url.searchParams.get('sslmode'), 'verify-full');
+    assert.equal(url.searchParams.get('sslaccept'), 'strict');
+    assert.equal(url.searchParams.get('connect_timeout'), '8');
+    assert.equal(url.searchParams.get('options'), '-c lock_timeout=5000 -c statement_timeout=120000');
+    const child = new EventEmitter();
+    queueMicrotask(() => child.emit('close', 0, null));
+    return child;
+  } });
 });
 
 test('runtime configuration rejects missing, owner, remote and malformed connection settings', () => {
@@ -182,7 +291,106 @@ test('database CLI reports only confirmed setup progress and never retries', asy
 
 test('real PostgreSQL database foundation', { skip: !live, timeout: 90_000 }, async t => {
   const values = await settings();
-  const { sql, checksum } = await reviewedMigration();
+  const { sql, checksum, steps } = await reviewedMigration();
+
+  await t.test('staging orchestration rechecks stable state, quiescence, locks and terminal outcomes', async st => {
+    const url = stagingUrl('postgresql://neondb_owner:synthetic-secret@ep-fixture.us-west-2.aws.neon.tech/founders_lens_staging?sslmode=verify-full');
+    const base = { identity: primaryIdentity, applied: 5, pending: steps.slice(5),
+      schema: { tables: ['Conversation', 'Idea'] },
+      checks: { consent_rows: 0, overflow_rows: 0, running_or_leased: 0, observed_clients: 0, active_writers: 0 } };
+    const recoveryPoint = new Date(Date.now() - 1_000).toISOString();
+    const approval = { approve: 'reviewed-plan', branch: 'staging', 'recovery-point': recoveryPoint,
+      confirm: 'operator-approved-staffed-pitr-and-quiescence' };
+    const plan = { approval: approval.approve, pending: base.pending, checks: base.checks };
+    const fixtureClient = async () => {
+      const client = connection(values.TEST_MIGRATION_DATABASE_URL);
+      await client.connect();
+      return client;
+    };
+    const run = (options = {}) => executeStagingMigration({
+      client: options.client, url, revision: 'a'.repeat(40), steps, state: base, plan, values: approval,
+      verifySource: async () => { options.sourceCalls?.push('verified'); },
+      observeState: async () => options.observations.shift() ?? base,
+      deploy: options.deploy ?? (async () => { options.deployCalls.count++; if (options.deployFailure) throw options.deployFailure; }),
+      onStarting: () => { options.started.count++; }, isConnected: () => options.connected !== false
+    });
+
+    await st.test('valid execution tolerates transient read observers and verifies the completed prefix', async () => {
+      const client = await fixtureClient(), deployCalls = { count: 0 }, started = { count: 0 }, sourceCalls = [];
+      const completed = { ...base, applied: steps.length, pending: [] };
+      try {
+        const final = await run({ client, observations: [{ ...base,
+          checks: { ...base.checks, observed_clients: 3 } }, completed], deployCalls, started, sourceCalls });
+        assert.equal(final.applied, steps.length);
+        assert.equal(final.pending.length, 0);
+        assert.equal(deployCalls.count, 1);
+        assert.equal(started.count, 1);
+        assert.deepEqual(sourceCalls, ['verified']);
+      } finally { await client.end(); }
+    });
+
+    await st.test('changed migration history stops before Prisma', async () => {
+      const client = await fixtureClient(), deployCalls = { count: 0 }, started = { count: 0 };
+      try {
+        await assert.rejects(run({ client, observations: [{ ...base, applied: 6, pending: steps.slice(6) }], deployCalls, started }),
+          /history, target or approval-bound data changed/);
+        assert.equal(deployCalls.count, 0);
+        assert.equal(started.count, 0);
+      } finally { await client.end(); }
+    });
+
+    await st.test('a concurrent operator keeps the existing advisory lock authoritative', async () => {
+      const holder = await fixtureClient(), contender = await fixtureClient(), deployCalls = { count: 0 }, started = { count: 0 };
+      try {
+        assert.equal((await holder.query('SELECT pg_try_advisory_lock(73619420, 1) AS acquired')).rows[0].acquired, true);
+        await assert.rejects(run({ client: contender, observations: [base], deployCalls, started }), /already holds the lock/);
+        assert.equal(deployCalls.count, 0);
+        assert.equal(started.count, 0);
+      } finally { await Promise.all([holder.end(), contender.end()]); }
+    });
+
+    await st.test('unexpected writer activity stops before Prisma', async () => {
+      const client = await fixtureClient(), deployCalls = { count: 0 }, started = { count: 0 };
+      try {
+        await assert.rejects(run({ client, observations: [{ ...base,
+          checks: { ...base.checks, active_writers: 1, observed_clients: 1 } }], deployCalls, started }), /active writers/);
+        assert.equal(deployCalls.count, 0);
+        assert.equal(started.count, 0);
+      } finally { await client.end(); }
+    });
+
+    await st.test('Prisma failure and lost acknowledgement never trigger an automatic retry', async () => {
+      let prismaStarts = 0;
+      const failedPrisma = value => prismaDeploy(value, { hosted: true, start: () => {
+        prismaStarts++;
+        const child = new EventEmitter();
+        queueMicrotask(() => child.emit('error', new Error(value)));
+        return child;
+      } });
+      const cases = [
+        { deploy: failedPrisma, verifyError: error => /did not confirm success/.test(error.message) && !error.message.includes('synthetic-secret') },
+        { connected: false }
+      ];
+      for (const options of cases) {
+        const client = await fixtureClient(), deployCalls = { count: 0 }, started = { count: 0 };
+        try {
+          await assert.rejects(run({ client, observations: [base], deployCalls, started, ...options }), options.verifyError);
+          assert.equal(deployCalls.count, options.deploy ? 0 : 1);
+          assert.equal(started.count, 1);
+        } finally { await client.end(); }
+      }
+      assert.equal(prismaStarts, 1);
+    });
+
+    await st.test('post-migration verification failure is reported after one deployment', async () => {
+      const client = await fixtureClient(), deployCalls = { count: 0 }, started = { count: 0 };
+      try {
+        await assert.rejects(run({ client, observations: [base, base], deployCalls, started }), /[Pp]ost-migration checks/);
+        assert.equal(deployCalls.count, 1);
+        assert.equal(started.count, 1);
+      } finally { await client.end(); }
+    });
+  });
 
   await t.test('both databases have the reviewed migrations, constraints, indexes, enums and triggers', async () => {
     const expectedMigrations = [

@@ -34,8 +34,12 @@
     "db:validate": "node node_modules/prisma/build/index.js validate --config prisma.config.mjs",
     "db:generate": "node node_modules/prisma/build/index.js generate --config prisma.config.mjs",
     "db:plan": "node apps/api/scripts/database.mjs plan",
+    "db:status": "node apps/api/scripts/database.mjs status",
     "db:provision": "node apps/api/scripts/database.mjs provision",
     "db:migrate": "node apps/api/scripts/database.mjs migrate",
+    "db:staging:plan": "node apps/api/scripts/database.mjs staging-plan",
+    "db:staging:migrate": "node apps/api/scripts/database.mjs staging-migrate",
+    "db:staging:verify": "node apps/api/scripts/database.mjs staging-verify",
     "test:database": "npm run db:generate && npm run build --workspace=@founders-lens/api && node tests/database-contract.test.mjs --live"
   },
   "overrides": {

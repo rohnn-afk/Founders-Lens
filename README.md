@@ -80,6 +80,8 @@ The P6 and P9 acceptance environments remain separate. Use `scripts/acceptance/l
 
 ## Validation
 
+For standalone local dev/test databases, use `npm run db:plan` to inspect setup, `npm run db:provision` once for a fresh instance, `npm run db:status` to inspect migration history, and `npm run db:migrate` to apply pending migrations and reconcile local runtime grants. Daily `npm run dev` applies migrations to its separate guarded database. To propose a migration, use the locked Prisma CLI with `migrate dev --create-only` against the standalone local development database and its configured local shadow. Review the generated SQL, commit it as a new numbered directory, and preserve applied migration bytes. See the [hosted migration procedure](DEPLOYMENT.md#migration-only-operation) for staging.
+
 Run `npm run lint`, `npm run typecheck` and `npm test` from the repository root with the pinned toolchain. `npm test` builds all workspaces first. See [tests](tests/README.md) for focused checks and opt-in integration tests.
 
 ### Docker lifecycle and safe cleanup

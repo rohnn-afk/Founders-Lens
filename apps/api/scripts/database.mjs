@@ -97,12 +97,15 @@ export async function reviewedMigration() {
   const directory = path.join(root, 'apps/api/prisma/migrations');
   const names = (await readdir(directory, { withFileTypes: true })).filter(entry => entry.isDirectory())
     .map(entry => entry.name).sort();
-  if (names.length !== approvedMigrations.length || names.some((name, index) => name !== approvedMigrations[index][0])) {
+  if (names.length < approvedMigrations.length || names.some((name, index) =>
+    !new RegExp(`^${String(index + 1).padStart(4, '0')}_[a-z0-9_]+$`).test(name) ||
+    (approvedMigrations[index] && name !== approvedMigrations[index][0]))) {
     throw new Error('Unexpected local migration inventory');
   }
-  const steps = await Promise.all(approvedMigrations.map(async ([name, checksum]) => {
+  const steps = await Promise.all(names.map(async (name, index) => {
     const bytes = await readFile(path.join(directory, name, 'migration.sql'));
-    if (sha256(bytes) !== checksum) throw new Error('Unreviewed local migration');
+    const checksum = sha256(bytes);
+    if (approvedMigrations[index] && checksum !== approvedMigrations[index][1]) throw new Error('Unreviewed local migration');
     return { name, checksum, publicTables: [...bytes.toString().matchAll(/^CREATE TABLE (?:public\.)?"([^"]+)"/gm)]
       .map(match => match[1]) };
   }));
@@ -125,28 +128,34 @@ async function inventory(client) {
   return { roles: roleRows, databases: dbRows };
 }
 
-async function prismaDeploy(url) {
+export async function prismaDeploy(url, { hosted = false, start = spawn } = {}) {
   const base = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA']
     .filter(name => process.env[name]).map(name => [name, process.env[name]]));
   const env = { ...base, MIGRATION_DATABASE_URL: url, CHECKPOINT_DISABLE: '1' };
-  const result = await new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy', '--config', 'prisma.config.mjs'],
-      { cwd: root, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
-    let output = '';
-    child.stdout.on('data', chunk => { output += chunk; });
-    child.stderr.on('data', chunk => { output += chunk; });
-    child.on('error', reject);
-    child.on('close', code => resolve({ code, output }));
-  });
-  let safe = result.output.replace(/postgres(?:ql)?:\/\/[^\s"']+/g, '[redacted database URL]');
-  for (const value of Object.values(values)) safe = safe.replaceAll(new URL(value).password, '[redacted]');
-  process.stdout.write(safe);
-  if (result.code !== 0) throw new DatabaseCliError(`Prisma migration failed (exit ${result.code}).`);
+  // The engine can print connection details and SQL. Do not relay its streams.
+  const result = await new Promise(resolve => {
+    const child = start(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy', '--config', 'prisma.config.mjs'],
+      { cwd: root, env, windowsHide: true, stdio: 'ignore', ...(!hosted && { timeout: 120_000, killSignal: 'SIGKILL' }) });
+    child.once('error', () => resolve({}));
+    child.once('close', (code, signal) => resolve({ code, signal }));
+  }).catch(() => ({}));
+  if (result.code !== 0 || result.signal) {
+    const outcome = result.signal ? 'terminated' : `exit ${result.code ?? 'unknown'}`;
+    throw new DatabaseCliError(`Prisma migration did not confirm success (${outcome}). Inspect database state before retrying.`);
+  }
 }
 
 // Only this class carries messages safe to print. Driver errors can contain
 // SQL, credentials, or details from the server and stay out of diagnostics.
-class DatabaseCliError extends Error {}
+export class DatabaseCliError extends Error {}
+
+export function migrationPrefix(steps, rows, matches = (step, checksum) => step.checksum === checksum) {
+  if (rows.length > steps.length || rows.some((row, index) => {
+    const step = steps[index];
+    return row.migration_name !== step.name || !matches(step, row.checksum) || !row.finished_at || row.rolled_back_at;
+  })) throw new DatabaseCliError('Unrecognized or failed migration history');
+  return rows.length;
+}
 
 async function createRoles(admin, values) {
   await admin.query('BEGIN');
@@ -198,37 +207,43 @@ async function provision(admin, current, values) {
   }
 }
 
-async function migrate(current, values, migration) {
-  if (current.roles.length !== 2 || current.databases.length !== 3 ||
-      current.roles.some(role => role.rolsuper || role.rolcreatedb || role.rolcreaterole || role.rolreplication || role.rolbypassrls || role.rolinherit) ||
-      current.databases.some(db => db.owner !== roles[0])) throw new DatabaseCliError('Unexpected role/database ownership');
+const localMigrationUrls = ['MIGRATION_DATABASE_URL', 'TEST_MIGRATION_DATABASE_URL'];
+
+async function localHistory(values, migration) {
+  const status = [];
   // Inspect both targets before the first deploy. A migration is a recorded
   // schema change, so existing history must match the reviewed checksum.
-  for (const key of ['MIGRATION_DATABASE_URL', 'TEST_MIGRATION_DATABASE_URL']) {
+  for (const key of localMigrationUrls) {
     const client = connection(values[key]);
     await client.connect();
     try {
       const tables = (await client.query("SELECT tablename FROM pg_tables WHERE schemaname='public'")).rows.map(row => row.tablename);
+      let applied = 0;
       if (tables.length) {
         if (!tables.includes('_prisma_migrations')) {
           throw new DatabaseCliError('Unrecognized existing database contents');
         }
         const rows = (await client.query('SELECT migration_name, checksum, finished_at, rolled_back_at FROM "_prisma_migrations" ORDER BY started_at')).rows;
-        if (!rows.length || rows.length > migration.steps.length || rows.some((row, index) => {
-          const step = migration.steps[index];
-          return row.migration_name !== step.name || !localMigrationChecksumMatches(step, row.checksum) ||
-            !row.finished_at || row.rolled_back_at;
-        })) {
-          throw new DatabaseCliError('Unrecognized or failed migration history');
-        }
+        if (!rows.length) throw new DatabaseCliError('Unrecognized or failed migration history');
+        applied = migrationPrefix(migration.steps, rows, localMigrationChecksumMatches);
         const expected = new Set(['_prisma_migrations', ...migration.steps.slice(0, rows.length).flatMap(step => step.publicTables)]);
         if (tables.length !== expected.size || tables.some(table => !expected.has(table))) {
           throw new DatabaseCliError('Unrecognized existing database contents');
         }
       }
+      status.push({ database: new URL(values[key]).pathname.slice(1), applied,
+        pending: migration.steps.slice(applied).map(step => step.name) });
     } finally { await client.end(); }
   }
-  for (const key of ['MIGRATION_DATABASE_URL', 'TEST_MIGRATION_DATABASE_URL']) {
+  return status;
+}
+
+async function migrate(current, values, migration) {
+  if (current.roles.length !== 2 || current.databases.length !== 3 ||
+      current.roles.some(role => role.rolsuper || role.rolcreatedb || role.rolcreaterole || role.rolreplication || role.rolbypassrls || role.rolinherit) ||
+      current.databases.some(db => db.owner !== roles[0])) throw new DatabaseCliError('Unexpected role/database ownership');
+  await localHistory(values, migration);
+  for (const key of localMigrationUrls) {
     await prismaDeploy(values[key]);
     const client = connection(values[key]);
     await client.connect();
@@ -238,7 +253,7 @@ async function migrate(current, values, migration) {
 }
 
 export async function main(command, { readSettingsFile = readFile, openAdmin = adminConnection, report = console.log } = {}) {
-  if (!['plan', 'provision', 'migrate'].includes(command)) throw new DatabaseCliError('Expected plan, provision or migrate');
+  if (!['plan', 'status', 'provision', 'migrate'].includes(command)) throw new DatabaseCliError('Expected plan, status, provision or migrate');
   let phase = 'local database target validation';
   let admin;
   try {
@@ -252,7 +267,10 @@ export async function main(command, { readSettingsFile = readFile, openAdmin = a
     const current = await inventory(admin);
     report(JSON.stringify({ command, migrationSHA256: migration.checksum, plannedDatabases: databases,
       plannedRoles: roles, current, runtime: 'CONNECT dev/test; USAGE public; SELECT/INSERT/UPDATE application tables; no DELETE/DDL/purge/migration-table access' }));
-    if (command === 'provision') {
+    if (command === 'status' && databases.slice(0, 2).every(name => current.databases.some(db => db.datname === name))) {
+      phase = 'read-only migration history';
+      report(JSON.stringify({ command, targets: await localHistory(values, migration) }));
+    } else if (command === 'provision') {
       phase = 'provisioning';
       await provision(admin, current, values);
       report('Created only the two named roles and three isolated databases; bootstrap database unchanged.');
@@ -271,7 +289,13 @@ export async function main(command, { readSettingsFile = readFile, openAdmin = a
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try { await main(process.argv[2]); }
+  try {
+    const command = process.argv[2];
+    if (command?.startsWith('staging-')) {
+      const { stagingCommand } = await import('./staging-database.mjs');
+      await stagingCommand(command, process.argv.slice(3));
+    } else await main(command);
+  }
   catch (error) {
     // Driver errors may contain connection details; never dump raw errors or SQL.
     console.error('Database operation stopped:', error instanceof DatabaseCliError ? error.message : 'verification or local operation failed');
