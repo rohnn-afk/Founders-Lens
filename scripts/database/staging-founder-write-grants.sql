@@ -1,16 +1,17 @@
 -- Operator-only additive grants for three fresh, restricted LOGIN roles.
--- Verify the pinned primary identity and recorded migration checksums before running.
+-- Run with psql over sslmode=verify-full after comparing migration checksums.
+-- Supply expected_identity and authority_identity from the reviewed runtime pins.
 -- pg_control_system() is used solely for the physical target identity check.
 -- Narrow UPDATE grants on lock-only rows allow PostgreSQL row locks.
+\set ON_ERROR_STOP on
 BEGIN;
+SET LOCAL search_path = pg_catalog, public, pg_temp;
+\ir ../../apps/api/scripts/verify-staging-target.sql
 DO $guard$
 BEGIN
-  IF current_database() <> 'founders_lens_staging' THEN
-    RAISE EXCEPTION 'Unexpected staging grant target';
-  END IF;
   IF (SELECT count(*) FROM pg_roles WHERE rolname IN
       ('fl_p7_idea_create', 'fl_idea_edit', 'fl_staging_conversation_write')
-      AND rolcanlogin AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls)) <> 3
+      AND rolcanlogin AND NOT (rolinherit OR rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls)) <> 3
      OR EXISTS (SELECT 1 FROM pg_auth_members WHERE member IN
       (SELECT oid FROM pg_roles WHERE rolname IN ('fl_p7_idea_create', 'fl_idea_edit', 'fl_staging_conversation_write'))) THEN
     RAISE EXCEPTION 'Unexpected staging writer role privileges';
