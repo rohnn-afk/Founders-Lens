@@ -3,11 +3,12 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import { spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { connection, databases, localMigrationChecksumMatches, main, migrationPath, migrationPrefix, prismaDeploy, reviewedMigration, root, settings, sha256 } from '../apps/api/scripts/database.mjs';
-import { assertStagingTarget, executionApproval, stagingUrl } from '../apps/api/scripts/staging-database.mjs';
+import { assertStagingTarget, executionApproval, stagingPrismaUrl, stagingUrl } from '../apps/api/scripts/staging-database.mjs';
 import { primaryIdentity, authorityIdentity } from '../apps/api/src/workspace/staging-targets.ts';
 import { databaseConfig } from '../apps/api/dist/persistence/config.js';
 import { createDatabaseClient } from '../apps/api/dist/persistence/client.js';
@@ -126,7 +127,7 @@ test('locked Prisma execution discards credential output and stops on failure or
   const url = 'postgresql://fixture:synthetic-secret@127.0.0.1:55432/fixture';
   for (const outcome of [0, 1, null, 'spawn-error']) {
     let starts = 0;
-    const work = prismaDeploy(url, (_binary, args, options) => {
+    const work = prismaDeploy(url, { start: (_binary, args, options) => {
       starts++;
       assert.deepEqual(args.slice(1), ['migrate', 'deploy', '--config', 'prisma.config.mjs']);
       assert.equal(options.env.MIGRATION_DATABASE_URL, url);
@@ -134,11 +135,36 @@ test('locked Prisma execution discards credential output and stops on failure or
       const child = new EventEmitter();
       queueMicrotask(() => outcome === 'spawn-error' ? child.emit('error', new Error(url)) : child.emit('close', outcome));
       return child;
-    });
+    } });
     if (outcome === 0) await work;
     else await assert.rejects(work, error => /did not confirm success/.test(error.message) && !error.message.includes('synthetic-secret'));
     assert.equal(starts, 1);
   }
+});
+
+test('local Prisma deadline terminates the direct child while hosted Prisma uses server-side bounds', async () => {
+  const localUrl = 'postgresql://fixture:synthetic-secret@127.0.0.1:55432/fixture';
+  await assert.rejects(prismaDeploy(localUrl, { start: (_binary, _args, options) => {
+    assert.equal(options.timeout, 120_000);
+    assert.equal(options.killSignal, 'SIGKILL');
+    // Exercise Node's actual timeout/signal behavior without waiting two minutes.
+    return spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { ...options, timeout: 250 });
+  } }), /did not confirm success \(terminated\)/);
+
+  const input = stagingUrl('postgresql://neondb_owner:fixture@ep-fixture.us-west-2.aws.neon.tech/founders_lens_staging?sslmode=verify-full');
+  await prismaDeploy(stagingPrismaUrl(input), { hosted: true, start: (_binary, _args, options) => {
+    assert.equal(options.timeout, undefined);
+    assert.equal(options.killSignal, undefined);
+    const url = new URL(options.env.MIGRATION_DATABASE_URL);
+    assert.equal(url.hostname, input.hostname);
+    assert.equal(url.searchParams.get('sslmode'), 'verify-full');
+    assert.equal(url.searchParams.get('sslaccept'), 'strict');
+    assert.equal(url.searchParams.get('connect_timeout'), '8');
+    assert.equal(url.searchParams.get('options'), '-c lock_timeout=5000 -c statement_timeout=120000');
+    const child = new EventEmitter();
+    queueMicrotask(() => child.emit('close', 0, null));
+    return child;
+  } });
 });
 
 test('runtime configuration rejects missing, owner, remote and malformed connection settings', () => {

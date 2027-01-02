@@ -128,18 +128,21 @@ async function inventory(client) {
   return { roles: roleRows, databases: dbRows };
 }
 
-export async function prismaDeploy(url, start = spawn) {
+export async function prismaDeploy(url, { hosted = false, start = spawn } = {}) {
   const base = Object.fromEntries(['PATH', 'SystemRoot', 'TEMP', 'TMP', 'USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA']
     .filter(name => process.env[name]).map(name => [name, process.env[name]]));
   const env = { ...base, MIGRATION_DATABASE_URL: url, CHECKPOINT_DISABLE: '1' };
   // The engine can print connection details and SQL. Do not relay its streams.
-  const code = await new Promise(resolve => {
+  const result = await new Promise(resolve => {
     const child = start(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy', '--config', 'prisma.config.mjs'],
-      { cwd: root, env, windowsHide: true, stdio: 'ignore', timeout: 120_000 });
-    child.once('error', () => resolve(null));
-    child.once('close', resolve);
-  }).catch(() => null);
-  if (code !== 0) throw new DatabaseCliError(`Prisma migration did not confirm success (exit ${code ?? 'unknown'}). Inspect database state before retrying.`);
+      { cwd: root, env, windowsHide: true, stdio: 'ignore', ...(!hosted && { timeout: 120_000, killSignal: 'SIGKILL' }) });
+    child.once('error', () => resolve({}));
+    child.once('close', (code, signal) => resolve({ code, signal }));
+  }).catch(() => ({}));
+  if (result.code !== 0 || result.signal) {
+    const outcome = result.signal ? 'terminated' : `exit ${result.code ?? 'unknown'}`;
+    throw new DatabaseCliError(`Prisma migration did not confirm success (${outcome}). Inspect database state before retrying.`);
+  }
 }
 
 // Only this class carries messages safe to print. Driver errors can contain

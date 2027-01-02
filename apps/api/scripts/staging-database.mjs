@@ -45,6 +45,15 @@ export function stagingUrl(value) {
   return url;
 }
 
+export function stagingPrismaUrl(url) {
+  const engine = new URL(url.href);
+  engine.searchParams.set('sslaccept', 'strict');
+  engine.searchParams.set('connect_timeout', '8');
+  // Server-side bounds leave PostgreSQL responsible for canceling its own work.
+  engine.searchParams.set('options', '-c lock_timeout=5000 -c statement_timeout=120000');
+  return engine.href;
+}
+
 function connect(url) {
   return new pg.Client({ host: url.hostname, port: Number(url.port || 5432), database, user: operator,
     password: decodeURIComponent(url.password), ssl: { servername: url.hostname, rejectUnauthorized: true },
@@ -157,12 +166,11 @@ export async function stagingCommand(command, args) {
     if (JSON.stringify(latest) !== JSON.stringify(state)) reject('Staging changed after planning. Run a new plan.');
     executionApproval(values, plan);
     phase = 'deploy';
-    report({ outcome: 'starting', ...plan, operatorConfirmed: { branch: values.branch, recoveryPoint: values['recovery-point'],
-      staffedWindow: true, recoverablePoint: true, externalQuiescence: true } });
+    report({ outcome: 'starting', ...plan, operatorAttestations: { branchSelection: values.branch,
+      recoveryPoint: values['recovery-point'], recoveryAvailability: 'attested',
+      staffedWindow: 'attested', externalQuiescence: 'attested' } });
     started = true;
-    // Prisma's engine separately requires strict trust and hostname validation.
-    url.searchParams.set('sslaccept', 'strict');
-    await prismaDeploy(url.href);
+    await prismaDeploy(stagingPrismaUrl(url), { hosted: true });
     phase = 'post-migration verification';
     if (disconnected) reject('The preflight connection was lost during deployment. Inspect the target without retrying.');
     const final = await observe(client, steps);

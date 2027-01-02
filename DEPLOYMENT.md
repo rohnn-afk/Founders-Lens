@@ -80,7 +80,7 @@ After separate owner approval, confirm the staffed window, pinned branch, select
 npm.cmd run db:staging:migrate -- --revision <reviewed-sha> --approve <plan-approval> --branch <neon-branch> --recovery-point <utc-timestamp> --confirm operator-approved-staffed-pitr-and-quiescence
 ```
 
-The command rechecks source, target and plan, runs Prisma deploy once, and verifies the resulting ledger and catalog. Use `npm.cmd run db:staging:verify -- --revision <reviewed-sha>` with the same credential cleanup for an independent read-only check. Verify API readiness and access using the existing smoke procedure.
+The command rechecks source, target and plan, runs Prisma deploy once, and verifies the resulting ledger and catalog. It labels branch selection, recovery, staffing and external quiescence as operator attestations. Hosted Prisma uses an 8-second connection timeout and PostgreSQL enforces a 5-second lock timeout and 120-second statement timeout. These are per-operation bounds. Keep the operator session open through verification so its advisory lock stays held. Use `npm.cmd run db:staging:verify -- --revision <reviewed-sha>` with the same credential cleanup for an independent read-only check. Verify API readiness and access using the existing smoke procedure.
 
 An `uncertain` outcome requires read-only inspection of the ledger and catalog before any further action. Keep the report and phase. Engine output is suppressed because it can contain connection or SQL details. Retry, SQL repair, history resolution and restore require a separate recovery decision. Reverify the physical target after any restore.
 
