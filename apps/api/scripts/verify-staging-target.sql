@@ -1,8 +1,9 @@
 \set ON_ERROR_STOP on
--- Run over verify-full with independently reviewed system identifier and OID pairs.
+-- The operator must connect with sslmode=verify-full and verify TLS in psql.
+-- Neon terminates TLS at its proxy, so pg_stat_ssl cannot attest client TLS.
+-- Both identities must come from reviewed pins, never the connection under test.
 SELECT current_database() = 'founders_lens_staging'
   AND NOT pg_catalog.pg_is_in_recovery()
-  AND EXISTS (SELECT FROM pg_catalog.pg_stat_ssl WHERE pid = pg_backend_pid() AND ssl)
   AND system_identifier::text || ':' || d.oid::text = :'expected_identity'
   AND system_identifier::text <> split_part(:'authority_identity', ':', 1)
   AND :'authority_identity' ~ '^[1-9][0-9]{0,19}:[1-9][0-9]{0,9}$'

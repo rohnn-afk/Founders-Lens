@@ -172,10 +172,11 @@ test('runtime decision is invalidated by live PostgreSQL target and authority ch
     FL_SUPPRESSION_PRIMARY_PORT: String(primaryPort), FL_SUPPRESSION_ADMIN_PASSWORD: adminPassword,
     FL_SUPPRESSION_READER_PASSWORD: readerPassword, FL_SUPPRESSION_WRITER_PASSWORD: writerPassword,
     FL_SUPPRESSION_PRIMARY_PASSWORD: primaryPassword };
-  const compose = (...args) => {
-    const result = spawnSync('docker', ['compose', '-p', project, '-f',
+  const composeResult = (...args) => spawnSync('docker', ['compose', '-p', project, '-f',
       'tests/fixtures/suppression-ledger.compose.yaml', '--profile', 'rollback', ...args],
     { env, encoding: 'utf8', timeout: 70_000, windowsHide: true });
+  const compose = (...args) => {
+    const result = composeResult(...args);
     assert.equal(result.status, 0, 'Owned Compose command failed: ' + args[0]);
     return result.stdout.trim();
   };
@@ -599,22 +600,26 @@ test('runtime decision is invalidated by live PostgreSQL target and authority ch
     for (const entry of (await readdir(migrations, { withFileTypes: true })).filter(item => item.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
       await staging.query(await readFile(`${migrations}/${entry.name}/migration.sql`, 'utf8'));
     }
+    // Raw fixture migrations omit Prisma's administrative tracking table.
+    await staging.query('CREATE TABLE public._prisma_migrations (migration_name text, checksum text)');
     await staging.query(await readFile('scripts/database/staging-read-grants.sql', 'utf8'));
     const session = await staging.connect();
     try {
       await session.query('SET ROLE fl_p8_conversations');
+      await assert.rejects(session.query('SELECT checksum FROM public._prisma_migrations'), { code: '42501' });
       await session.query('SELECT id FROM public."Conversation" LIMIT 0 FOR SHARE');
       await session.query('SELECT content FROM public."Message" LIMIT 0');
       await assert.rejects(session.query('INSERT INTO public."Message" DEFAULT VALUES'), { code: '42501' });
       await assert.rejects(session.query('UPDATE public."Conversation" SET "nextSequence" = 1 WHERE false'), { code: '42501' });
       await session.query('SET ROLE fl_p6_workspace');
+      await assert.rejects(session.query('SELECT checksum FROM public._prisma_migrations'), { code: '42501' });
       await session.query('SELECT id FROM public."Idea" LIMIT 0 FOR UPDATE');
       await assert.rejects(session.query('SELECT content FROM public."Message" LIMIT 0'), { code: '42501' });
     } finally {
       try { await session.query('RESET ROLE'); } finally { session.release(); }
     }
 
-    await stagingTest.test('exact hosted writer grants permit only the founder-write tranche', async () => {
+    await stagingTest.test('exact hosted writer grants permit only the founder-write tranche', async writerTest => {
       const roles = ['fl_p7_idea_create', 'fl_idea_edit', 'fl_staging_conversation_write'];
       const connections = [];
       for (const role of roles) {
@@ -623,16 +628,51 @@ test('runtime decision is invalidated by live PostgreSQL target and authority ch
         await staging.query(`${command} ROLE ${role} LOGIN NOINHERIT PASSWORD '${password}'`);
         connections.push(pool(primaryPort, 'founders_lens_staging', role, password));
       }
-      await staging.query(await readFile('scripts/database/staging-founder-write-grants.sql', 'utf8'));
       const { rows: [{ identity: target }] } = await staging.query(`SELECT system_identifier::text || ':' || d.oid::text AS identity
         FROM pg_catalog.pg_control_system(), pg_catalog.pg_database d WHERE d.datname=current_database()`);
+      const root = '/tmp/staging-grant-proof';
+      const grantScript = 'scripts/database/staging-founder-write-grants.sql';
+      const targetScript = 'apps/api/scripts/verify-staging-target.sql';
+      function prepareGrantFiles(service) {
+        compose('exec', '-T', service, 'mkdir', '-p', `${root}/scripts/database`, `${root}/apps/api/scripts`);
+        for (const file of [grantScript, targetScript]) compose('cp', file, `${service}:${root}/${file}`);
+      }
+      function applyGrants(service, expectedIdentity) {
+        return composeResult('exec', '-T', service, 'psql', '-X', '-U', 'postgres', '-d', 'founders_lens_staging',
+          '-v', `expected_identity=${expectedIdentity}`, '-v', `authority_identity=${snapshot.authorityIdentity}`,
+          '-f', `${root}/${grantScript}`);
+      }
+
+      await writerTest.test('same database name on a different cluster is rejected before GRANT', async () => {
+        await admin.query('CREATE DATABASE founders_lens_staging');
+        const wrong = pool(authorityPort, 'founders_lens_staging', 'postgres', adminPassword);
+        for (const role of roles) await wrong.query(`CREATE ROLE ${role} LOGIN NOINHERIT`);
+        await wrong.query('REVOKE CONNECT ON DATABASE founders_lens_staging FROM PUBLIC');
+        const connectGrants = async () => (await wrong.query(`SELECT rolname,
+          has_database_privilege(oid, current_database(), 'CONNECT') AS allowed
+          FROM pg_roles WHERE rolname=ANY($1) ORDER BY rolname`, [roles])).rows;
+        const before = await connectGrants();
+        assert.equal(before.length, roles.length);
+        assert.ok(before.every(row => !row.allowed));
+        prepareGrantFiles('authority');
+        const rejected = applyGrants('authority', target);
+        assert.equal(rejected.status, 3);
+        assert.match(rejected.stdout, /STAGING_PRIMARY_TARGET_DENIED/);
+        assert.doesNotMatch(rejected.stdout, /^GRANT$/m);
+        assert.deepEqual(await connectGrants(), before);
+      });
+      prepareGrantFiles('primary-proof');
+      const applied = applyGrants('primary-proof', target);
+      assert.equal(applied.status, 0, applied.stderr);
+      assert.match(applied.stdout, /^COMMIT$/m);
       const expected = { ...snapshot, primaryTarget: target };
       await verifyRuntimeTarget(connections, authority, expected);
       await assert.rejects(verifyRuntimeTarget(connections, authority, { ...expected, primaryTarget }), { outcome: 'identity_mismatch' });
       for (const connection of connections) {
         for (const sql of ['DELETE FROM "Idea" WHERE false', 'CREATE TABLE public.denied_writer_test (id int)',
           'INSERT INTO "GenerationAttempt" DEFAULT VALUES', 'INSERT INTO "OutboxEvent" DEFAULT VALUES',
-          'SELECT "contextEpoch" FROM "Idea" LIMIT 0', 'SELECT * FROM "UsageLedger" LIMIT 0']) {
+          'SELECT "contextEpoch" FROM "Idea" LIMIT 0', 'SELECT * FROM "UsageLedger" LIMIT 0',
+          'SELECT checksum FROM public._prisma_migrations', 'CREATE TEMP TABLE denied_writer_test (id int)']) {
           await assert.rejects(connection.query(sql), { code: '42501' }, `${connection.options.user}: ${sql}`);
         }
       }
