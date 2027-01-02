@@ -2,10 +2,13 @@
 // approved schema and runtime restrictions with opt-in PostgreSQL fixtures.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
-import { connection, databases, localMigrationChecksumMatches, main, migrationPath, reviewedMigration, root, settings, sha256 } from '../apps/api/scripts/database.mjs';
+import { connection, databases, localMigrationChecksumMatches, main, migrationPath, migrationPrefix, prismaDeploy, reviewedMigration, root, settings, sha256 } from '../apps/api/scripts/database.mjs';
+import { assertStagingTarget, executionApproval, stagingUrl } from '../apps/api/scripts/staging-database.mjs';
+import { primaryIdentity, authorityIdentity } from '../apps/api/src/workspace/staging-targets.ts';
 import { databaseConfig } from '../apps/api/dist/persistence/config.js';
 import { createDatabaseClient } from '../apps/api/dist/persistence/client.js';
 
@@ -82,6 +85,59 @@ test('canonical migration bytes and historical local checksums have separate con
     assert.notEqual(step.checksum, checksum);
     assert.ok(localMigrationChecksumMatches(step, checksum));
     assert.equal(localMigrationChecksumMatches(steps[0], checksum), false);
+  }
+});
+
+test('staging gates reject unverified connections, targets, operators and unsafe plans', () => {
+  const url = 'postgresql://neondb_owner:fixture@ep-fixture.us-west-2.aws.neon.tech/founders_lens_staging?sslmode=verify-full';
+  assert.equal(stagingUrl(url).username, 'neondb_owner');
+  for (const candidate of [undefined, url.replace('verify-full', 'require'), url.replace('ep-fixture', 'ep-fixture-pooler'),
+    url.replace('neondb_owner', 'ledger_reader'), url.replace('founders_lens_staging', 'suppression_proof'), url + '&host=localhost']) {
+    assert.throws(() => stagingUrl(candidate));
+  }
+  const target = { database: 'founders_lens_staging', identity: primaryIdentity, role: 'neondb_owner',
+    owner: true, recovery: false, authority: false };
+  assert.doesNotThrow(() => assertStagingTarget(target, true));
+  for (const changes of [{ identity: authorityIdentity }, { identity: '1:2' }, { authority: true },
+    { role: 'fl_p6_workspace' }, { owner: false }, { recovery: true }]) assert.throws(() => assertStagingTarget({ ...target, ...changes }, true));
+  assert.throws(() => assertStagingTarget(target, false));
+  const recovery = '2027-01-02T12:00:00Z';
+  const now = Date.parse(recovery) + 1000;
+  const values = { approve: 'reviewed', branch: 'staging', 'recovery-point': recovery,
+    confirm: 'operator-approved-staffed-pitr-and-quiescence' };
+  const plan = { approval: 'reviewed', pending: ['pending'], checks: { other_clients: 0, running_or_leased: 0, overflow_rows: 0 } };
+  assert.doesNotThrow(() => executionApproval(values, plan, now));
+  for (const changed of [{ approve: 'different' }, { confirm: undefined }, { branch: undefined },
+    { 'recovery-point': '2027-01-02T10:00:00Z' }]) assert.throws(() => executionApproval({ ...values, ...changed }, plan, now));
+  assert.throws(() => executionApproval(values, { ...plan, checks: { ...plan.checks, other_clients: 1 } }, now));
+});
+
+test('migration history rejects unexpected, changed, failed and rolled-back records', async () => {
+  const { steps } = await reviewedMigration();
+  const rows = steps.slice(0, 5).map(({ name, checksum }) => ({ migration_name: name, checksum,
+    finished_at: new Date(), rolled_back_at: null }));
+  assert.equal(migrationPrefix(steps, rows), 5);
+  for (const changed of [{ migration_name: 'unexpected' }, { checksum: 'changed' }, { finished_at: null },
+    { rolled_back_at: new Date() }]) assert.throws(() => migrationPrefix(steps, [...rows.slice(0, -1), { ...rows.at(-1), ...changed }]));
+  assert.throws(() => migrationPrefix(steps, [rows[0], ...rows]));
+});
+
+test('locked Prisma execution discards credential output and stops on failure or uncertainty', async () => {
+  const url = 'postgresql://fixture:synthetic-secret@127.0.0.1:55432/fixture';
+  for (const outcome of [0, 1, null, 'spawn-error']) {
+    let starts = 0;
+    const work = prismaDeploy(url, (_binary, args, options) => {
+      starts++;
+      assert.deepEqual(args.slice(1), ['migrate', 'deploy', '--config', 'prisma.config.mjs']);
+      assert.equal(options.env.MIGRATION_DATABASE_URL, url);
+      assert.equal(options.stdio, 'ignore');
+      const child = new EventEmitter();
+      queueMicrotask(() => outcome === 'spawn-error' ? child.emit('error', new Error(url)) : child.emit('close', outcome));
+      return child;
+    });
+    if (outcome === 0) await work;
+    else await assert.rejects(work, error => /did not confirm success/.test(error.message) && !error.message.includes('synthetic-secret'));
+    assert.equal(starts, 1);
   }
 });
 

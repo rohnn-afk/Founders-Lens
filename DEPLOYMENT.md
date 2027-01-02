@@ -51,7 +51,7 @@ Each API instance can hold up to 20 direct primary connections across five pools
 
 ## Database changes
 
-Connect to the direct Neon primary by hostname using `psql -X` with `sslmode=verify-full` and a trusted CA store. Supply `expected_identity` and `authority_identity` via `-v` using the independently reviewed [runtime pins](apps/api/src/workspace/standing-staging-admission.ts). For example, use this connection form from the repository root and replace the placeholders with approved values. Supply the password through the operator's approved credential mechanism.
+Connect to the direct Neon primary by hostname using `psql -X` with `sslmode=verify-full` and a trusted CA store. Supply `expected_identity` and `authority_identity` via `-v` using the independently reviewed [runtime pins](apps/api/src/workspace/staging-targets.ts). For example, use this connection form from the repository root and replace the placeholders with approved values. Supply the password through the operator's approved credential mechanism.
 
 ```powershell
 psql -X "host=<direct-neon-host> port=5432 dbname=founders_lens_staging user=<login> sslmode=verify-full sslrootcert=system" -v "expected_identity=<reviewed-primary-system:oid>" -v "authority_identity=<reviewed-authority-system:oid>"
@@ -59,13 +59,30 @@ psql -X "host=<direct-neon-host> port=5432 dbname=founders_lens_staging user=<lo
 
 Run `\conninfo` in that session and confirm the expected direct hostname and an SSL connection before running any script. A successful `verify-full` connection verifies both the hostname and certificate. Neon terminates TLS at its proxy, so server-side `pg_stat_ssl` does not verify client TLS. Run `\i apps/api/scripts/verify-staging-primary.sql` as each restricted reader. Compare recorded migration checksums as the operator. Application readers must be denied access to `_prisma_migrations`. Keep the existing [reader grant contract](scripts/database/staging-read-grants.sql).
 
-Apply approved migrations separately from application startup using the locked Prisma CLI and the direct administrative connection with verified TLS. Compare recorded checksums and inspect drift before deploying. Verify migration status again afterward and clear the administrative URL from the operator shell.
+### Migration-only operation
+
+Check out the exact reviewed remote `staging` SHA and install the locked dependencies. The CLI checks migration bytes, history and relevant schema markers, the physical primary, the owner login, and hostname-verified TLS. Review the reported pending checksums and consent impact before requesting approval.
+
+Supply the existing direct `neondb_owner` URL with only `?sslmode=verify-full` in a temporary operator shell. Use a secure prompt or the approved operator secret store. This avoids adding a persistent administrative credential or another approval workflow to GitHub Actions. The Prisma engine separately requires strict TLS verification.
 
 ```powershell
-node node_modules/prisma/build/index.js migrate status --config prisma.config.mjs
-node node_modules/prisma/build/index.js migrate deploy --config prisma.config.mjs
-node node_modules/prisma/build/index.js migrate status --config prisma.config.mjs
+$env:FL_STAGING_OPERATOR_DATABASE_URL = [Net.NetworkCredential]::new('', (Read-Host 'Direct staging operator URL' -AsSecureString)).Password
+try {
+  npm.cmd run db:staging:plan -- --revision <reviewed-sha>
+} finally {
+  Remove-Item Env:FL_STAGING_OPERATOR_DATABASE_URL
+}
 ```
+
+After separate owner approval, confirm the staffed window, pinned branch, selectable UTC PITR point, and absence of external writers. Close other operator sessions. Reinject the URL using the same cleanup pattern and run the command below. The recovery point must be within 30 minutes of execution. The confirmation records operator evidence that the CLI cannot independently obtain.
+
+```powershell
+npm.cmd run db:staging:migrate -- --revision <reviewed-sha> --approve <plan-approval> --branch <neon-branch> --recovery-point <utc-timestamp> --confirm operator-approved-staffed-pitr-and-quiescence
+```
+
+The command rechecks source, target and plan, runs Prisma deploy once, and verifies the resulting ledger and catalog. Use `npm.cmd run db:staging:verify -- --revision <reviewed-sha>` with the same credential cleanup for an independent read-only check. Verify API readiness and access using the existing smoke procedure.
+
+An `uncertain` outcome requires read-only inspection of the ledger and catalog before any further action. Keep the report and phase. Engine output is suppressed because it can contain connection or SQL details. Retry, SQL repair, history resolution and restore require a separate recovery decision. Reverify the physical target after any restore.
 
 ## Diagnosis and recovery
 

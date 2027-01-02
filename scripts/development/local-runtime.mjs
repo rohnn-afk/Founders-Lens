@@ -9,6 +9,7 @@ import { DOCKER_PROJECTS, projectStatus, startDaily, stopDaily } from './docker-
 import { DEV_TARGET, devConfigFiles, loadDevelopmentClerk, loadDevConfig, verifyDevInfrastructure } from './local-config.mjs';
 import pg from 'pg';
 import { watchBackend } from './backend-watch.mjs';
+import { prismaDeploy } from '../../apps/api/scripts/database.mjs';
 
 const stateDir = '.dev-local';
 const stateFile = `${stateDir}/state.json`;
@@ -223,9 +224,7 @@ async function start() {
   }
   const migrationUrl = new URL(`postgresql://postgres@127.0.0.1:${DEV_TARGET.primaryPort}/${DEV_TARGET.primaryDatabase}`);
   migrationUrl.password = config.operator.FL_P6_PRIMARY_ADMIN_PASSWORD;
-  await run(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy', '--config', 'prisma.config.mjs'], {
-    ...env, MIGRATION_DATABASE_URL: migrationUrl.href, SHADOW_DATABASE_URL: ''
-  });
+  await prismaDeploy(migrationUrl.href);
   const accountId = await accountBinding(config, identities);
   const cursor = await persistentValue(`${stateDir}/cursor-key`, value => /^[a-f0-9]{64}$/.test(value),
     () => randomBytes(32).toString('hex'));

@@ -11,6 +11,7 @@ import pg from 'pg';
 import { Redis } from 'ioredis';
 import { p9AcceptanceTarget, p9RecheckTarget, p9OfflineTarget, devLocalTarget } from '../../tests/fixtures/p9-targets.mjs';
 import { createSuppressionLedger } from '../../apps/api/dist/security/suppression-ledger.js';
+import { prismaDeploy } from '../../apps/api/scripts/database.mjs';
 import { DOCKER_PROJECTS } from '../development/docker-projects.mjs';
 
 import { devConfigFiles } from '../development/local-config.mjs';
@@ -159,10 +160,7 @@ try {
   }
   step('non-destructive migration');
   const pgUrl = (port, database, user, password) => `postgresql://${user}:${password}@127.0.0.1:${port}/${database}`;
-  const migration = spawnSync(process.execPath, ['node_modules/prisma/build/index.js', 'migrate', 'deploy', '--config', 'prisma.config.mjs'],
-    { env: { ...process.env, SHADOW_DATABASE_URL: '', MIGRATION_DATABASE_URL: pgUrl(target.primaryPort, target.database, 'postgres',
-      env.FL_P6_PRIMARY_ADMIN_PASSWORD) }, stdio: 'ignore', timeout: 60_000 });
-  assert.ok(migration.status === 0, 'Fixture migrations did not apply');
+  await prismaDeploy(pgUrl(target.primaryPort, target.database, 'postgres', env.FL_P6_PRIMARY_ADMIN_PASSWORD));
   step('restricted role and grant setup');
   for (const [role, name] of Object.entries(roles)) {
     if (resume && (await primary.query('SELECT 1 FROM pg_roles WHERE rolname=$1', [role])).rowCount) continue;

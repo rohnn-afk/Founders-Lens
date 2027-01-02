@@ -4,10 +4,9 @@ import { z } from 'zod';
 import { RuntimeTargetError, verifyRuntimeTarget } from '../privacy/runtime-target-verification.js';
 import { SecurityError } from '../security/errors.js';
 import type { createSuppressionLedger } from '../security/suppression-ledger.js';
+import { primaryIdentity, authorityIdentity } from './staging-targets.js';
 
 // Changing the approved primary requires reviewed recovery evidence and a release.
-const primaryIdentity = '7711730470614474440:24576';
-const authorityIdentity = '7711490023970028889:16397';
 const epoch = 'a115d5fa-0d57-465f-819d-d7515d798100';
 const namespace = 'hmac-sha256-v1:1afb0b62b94a4c8783cf887df4d444f5fde9640f5b886459232080c990c19fa5';
 
