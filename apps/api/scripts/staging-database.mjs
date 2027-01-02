@@ -110,8 +110,12 @@ export async function observe(client, steps) {
     (SELECT count(*)::int FROM public."Conversation" WHERE "proactiveResearch" AND "metadataVersion"=2147483647) AS overflow_rows,
     (SELECT count(*)::int FROM public."ResearchJob" WHERE status='RUNNING' OR "leaseUntil">clock_timestamp()) AS running_or_leased,
     (SELECT count(*)::int FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()
-      AND backend_type='client backend' AND usename NOT IN ('fl_p6_workspace','fl_p8_conversations')) AS other_clients`);
-  return { identity: target.identity, applied, pending: steps.slice(applied), checks: counts };
+      AND backend_type='client backend') AS observed_clients,
+    (SELECT count(*)::int FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()
+      AND backend_type='client backend' AND (backend_xid IS NOT NULL OR
+        (state='active' AND query ~* '^[[:space:]]*(INSERT|UPDATE|DELETE|MERGE|COPY|CREATE|ALTER|DROP|TRUNCATE|GRANT|REVOKE)([[:space:]]|$)'))) AS active_writers`);
+  return { identity: target.identity, applied, pending: steps.slice(applied),
+    schema: { ...schema, tables: [...actualTables].sort() }, checks: counts };
 }
 
 export function executionApproval(values, plan, now = Date.now()) {
@@ -121,9 +125,52 @@ export function executionApproval(values, plan, now = Date.now()) {
       !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(values['recovery-point'] ?? '') ||
       !Number.isFinite(point) || point > now || now - point > 30 * 60_000 ||
       values.confirm !== 'operator-approved-staffed-pitr-and-quiescence' ||
-      plan.checks.overflow_rows || plan.checks.running_or_leased || plan.checks.other_clients) {
+      plan.checks.overflow_rows || plan.checks.running_or_leased || plan.checks.active_writers) {
     reject('Execution requires the current plan approval, a fresh UTC recovery point, operator confirmation and database quiescence.');
   }
+}
+
+export function consumeStagingUrl(environment = process.env) {
+  const value = environment.FL_STAGING_OPERATOR_DATABASE_URL;
+  delete environment.FL_STAGING_OPERATOR_DATABASE_URL;
+  return stagingUrl(value);
+}
+
+export function assertStablePlan(state, latest) {
+  const pending = value => value.pending.map(step => [step.name, step.checksum]);
+  if (state.identity !== latest.identity || state.applied !== latest.applied ||
+      JSON.stringify(pending(state)) !== JSON.stringify(pending(latest)) ||
+      JSON.stringify(state.schema) !== JSON.stringify(latest.schema) ||
+      state.checks.consent_rows !== latest.checks.consent_rows) {
+    reject('Staging migration history, target or approval-bound data changed after planning. Run a new plan.');
+  }
+}
+
+export function assertQuiescent(state) {
+  if (state.checks.overflow_rows || state.checks.running_or_leased || state.checks.active_writers) {
+    reject('Staging has active writers, research work or metadata overflow risk. No migration was started.');
+  }
+}
+
+export async function executeStagingMigration({ client, url, revision, steps, state, plan, values,
+  observeState = observe, verifySource = source,
+  deploy = value => prismaDeploy(value, { hosted: true }), onStarting = () => {}, isConnected = () => true }) {
+  executionApproval(values, plan);
+  const { rows: [lock] } = await client.query('SELECT pg_try_advisory_lock(73619420, 1) AS acquired');
+  if (!lock.acquired) reject('Another staging migration operator already holds the lock.');
+  await verifySource(revision, steps);
+  const latest = await observeState(client, steps);
+  assertStablePlan(state, latest);
+  assertQuiescent(latest);
+  executionApproval(values, plan);
+  onStarting();
+  await deploy(stagingPrismaUrl(url));
+  if (!isConnected()) reject('The preflight connection was lost during deployment. Inspect the target without retrying.');
+  const final = await observeState(client, steps);
+  if (final.pending.length || (state.applied < 7 && final.applied >= 7 && final.checks.consent_rows)) {
+    reject('Post-migration checks did not confirm the expected state.');
+  }
+  return final;
 }
 
 export async function stagingCommand(command, args) {
@@ -138,8 +185,7 @@ export async function stagingCommand(command, args) {
       revision: { type: 'string' }, approve: { type: 'string' }, branch: { type: 'string' },
       'recovery-point': { type: 'string' }, confirm: { type: 'string' }
     } });
-    const url = stagingUrl(process.env.FL_STAGING_OPERATOR_DATABASE_URL);
-    delete process.env.FL_STAGING_OPERATOR_DATABASE_URL;
+    const url = consumeStagingUrl();
     phase = 'source';
     const { steps } = await reviewedMigration();
     await source(values.revision, steps);
@@ -150,33 +196,22 @@ export async function stagingCommand(command, args) {
     const state = await observe(client, steps);
     const plan = { revision: values.revision, ...state, approval: sha256(JSON.stringify({
       revision: values.revision, identity: state.identity, applied: state.applied, pending: state.pending,
-      consentRows: state.checks.consent_rows
+      schema: state.schema, consentRows: state.checks.consent_rows
     })) };
     if (command === 'staging-plan') { report({ outcome: 'planned', ...plan }); return; }
     if (command === 'staging-verify') {
       if (state.pending.length) reject('Staging verification found pending migrations.');
       report({ outcome: 'verified', ...plan }); return;
     }
-    executionApproval(values, plan);
-    // Serialize this operator workflow separately from Prisma's own migration lock.
-    const { rows: [lock] } = await client.query('SELECT pg_try_advisory_lock(73619420, 1) AS acquired');
-    if (!lock.acquired) reject('Another staging migration operator already holds the lock.');
-    await source(values.revision, steps);
-    const latest = await observe(client, steps);
-    if (JSON.stringify(latest) !== JSON.stringify(state)) reject('Staging changed after planning. Run a new plan.');
-    executionApproval(values, plan);
-    phase = 'deploy';
-    report({ outcome: 'starting', ...plan, operatorAttestations: { branchSelection: values.branch,
-      recoveryPoint: values['recovery-point'], recoveryAvailability: 'attested',
-      staffedWindow: 'attested', externalQuiescence: 'attested' } });
-    started = true;
-    await prismaDeploy(stagingPrismaUrl(url), { hosted: true });
+    const final = await executeStagingMigration({ client, url, revision: values.revision, steps, state, plan, values,
+      onStarting: () => {
+        phase = 'deploy';
+        report({ outcome: 'starting', ...plan, operatorAttestations: { branchSelection: values.branch,
+          recoveryPoint: values['recovery-point'], recoveryAvailability: 'attested',
+          staffedWindow: 'attested', externalQuiescence: 'attested' } });
+        started = true;
+      }, isConnected: () => !disconnected });
     phase = 'post-migration verification';
-    if (disconnected) reject('The preflight connection was lost during deployment. Inspect the target without retrying.');
-    const final = await observe(client, steps);
-    if (final.pending.length || (state.applied < 7 && final.applied >= 7 && final.checks.consent_rows)) {
-      reject('Post-migration checks did not confirm the expected state.');
-    }
     report({ outcome: 'verified', revision: values.revision, ...final });
   } catch (error) {
     report({ outcome: started ? 'uncertain' : 'blocked',
